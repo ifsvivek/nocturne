@@ -2,6 +2,8 @@
 
 One line per change to `docs/api/openapi.yaml` after its first commit (bf51f3f), newest first.
 
+- `POST /api/v1/sources/quickconnect/complete`: 202 `{"pending": true}` while the code is not approved (was 409, which a polling browser logs as an error); optional `id` signs that Jellyfin source in again.
+
 - `ServerConfig.downloads`: `listen_port`, `bind_interface`, `dht` (default on), `lsd` (default off), `upnp` (default off), `max_active_downloads`, `max_active_seeds`; a change of a start-time setting restarts the torrent engine.
 - `TunnelStatus.trusted_proxy_missing`: the sections (`http`, `gateway`) still without `trusted_proxy = "127.0.0.1"`; `error` is cleared when the module is switched off.
 - `GET /api/v1/gateway/status`: `addresses`, every URL clients can use (LAN addresses, a quick tunnel's address that exposes the gateway); `address` is its first entry.
