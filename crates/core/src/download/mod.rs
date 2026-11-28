@@ -218,13 +218,18 @@ impl Queue {
     }
 }
 
-/// `1.4 GB`, `820 MB`, `12 KB`.
+/// Every size the app shows, in binary units like the dashboard's `bytes()`: `4.2 GiB`, `820 MiB`, `12 KiB` (one decimal below 10).
 pub fn bytes(n: u64) -> String {
-    let n = n as f64;
-    match n {
-        n if n >= 1e9 => format!("{:.1} GB", n / 1e9),
-        n if n >= 1e6 => format!("{:.0} MB", n / 1e6),
-        n => format!("{:.0} KB", n / 1e3),
+    const UNITS: [&str; 5] = ["B", "KiB", "MiB", "GiB", "TiB"];
+    let (mut v, mut i) = (n as f64, 0);
+    while v >= 1024.0 && i < UNITS.len() - 1 {
+        v /= 1024.0;
+        i += 1;
+    }
+    if i > 0 && v < 10.0 {
+        format!("{v:.1} {}", UNITS[i])
+    } else {
+        format!("{v:.0} {}", UNITS[i])
     }
 }
 
@@ -394,9 +399,13 @@ mod tests {
 
     #[test]
     fn sizes_read_plainly() {
-        assert_eq!(bytes(18_400_000_000), "18.4 GB");
-        assert_eq!(bytes(820_000_000), "820 MB");
-        assert_eq!(bytes(12_000), "12 KB");
+        assert_eq!(bytes(18_400_000_000), "17 GiB");
+        assert_eq!(bytes(4_500_000_000), "4.2 GiB");
+        assert_eq!(bytes(300 << 20), "300 MiB");
+        assert_eq!(bytes(12_000), "12 KiB");
+        assert_eq!(bytes(1536), "1.5 KiB");
+        assert_eq!(bytes(100), "100 B");
+        assert_eq!(bytes(3 << 40), "3.0 TiB");
     }
 
     #[test]
