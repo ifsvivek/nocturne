@@ -42,11 +42,7 @@ pub fn when(iso: Option<&str>) -> String {
 }
 
 pub fn bytes(n: u64) -> String {
-    match n {
-        n if n < 1024 => format!("{n} B"),
-        n if n < 1 << 20 => format!("{:.1} KB", n as f64 / 1024.0),
-        n => format!("{:.1} MB", n as f64 / 1_048_576.0),
-    }
+    crate::download::bytes(n)
 }
 
 pub fn short(id: &str) -> String {
@@ -72,6 +68,6 @@ mod tests {
         assert_eq!(ago(0, 7300), "2h ago");
         assert_eq!(ago(0, 3 * 86_400 + 5), "3d ago");
         assert_eq!(when(None), "never");
-        assert_eq!(bytes(1536), "1.5 KB");
+        assert_eq!(bytes(1536), "1.5 KiB");
     }
 }

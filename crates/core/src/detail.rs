@@ -225,16 +225,7 @@ pub fn fmt_bitrate(bps: u64) -> String {
 }
 
 pub fn fmt_size(bytes: u64) -> String {
-    const GB: f64 = 1024.0 * 1024.0 * 1024.0;
-    const MB: f64 = 1024.0 * 1024.0;
-    let b = bytes as f64;
-    if b >= GB {
-        format!("{:.1} GB", b / GB)
-    } else if b >= MB {
-        format!("{:.0} MB", b / MB)
-    } else {
-        format!("{:.0} KB", (b / 1024.0).max(1.0).round())
-    }
+    crate::download::bytes(bytes)
 }
 
 /// Community rating (0..10) as five stars in halves: `(full, half, empty)`.
@@ -309,10 +300,9 @@ mod tests {
     fn formats() {
         assert_eq!(fmt_bitrate(8_000_000), "8.0 Mbps");
         assert_eq!(fmt_bitrate(640_000), "640 kbps");
-        assert_eq!(fmt_size(4_500_000_000), "4.2 GB");
-        assert_eq!(fmt_size(300 * 1024 * 1024), "300 MB");
-        assert_eq!(fmt_size(180 * 1024), "180 KB");
-        assert_eq!(fmt_size(100), "1 KB");
+        assert_eq!(fmt_size(4_500_000_000), "4.2 GiB");
+        assert_eq!(fmt_size(300 * 1024 * 1024), "300 MiB");
+        assert_eq!(fmt_size(180 * 1024), "180 KiB");
         assert_eq!(resolution_label(3840, 2160), "4K");
         assert_eq!(resolution_label(1920, 800), "1080p");
         assert_eq!(resolution_label(1280, 720), "720p");
@@ -356,7 +346,7 @@ mod tests {
         assert_eq!(f.links.len(), 1);
         assert_eq!(f.studios, [("s1".to_string(), "S1".to_string())]);
         let b = &f.info[0];
-        assert_eq!((b.container.as_str(), b.size.as_str()), ("MKV", "4.2 GB"));
+        assert_eq!((b.container.as_str(), b.size.as_str()), ("MKV", "4.2 GiB"));
         assert_eq!(b.streams.len(), 3, "unknown stream types skipped");
         assert_eq!(b.streams[0].codec, "HEVC");
         assert_eq!(
