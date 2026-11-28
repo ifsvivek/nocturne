@@ -808,6 +808,8 @@ struct QcBody {
     url: String,
     secret: String,
     label: Option<String>,
+    /// Step 2 only: sign this source in again (keeps its id, label and switch) instead of adding one.
+    id: Option<u64>,
 }
 
 /// Quick Connect, step 1: a code for the user to approve in a client already signed in to that Jellyfin server. The secret comes back to this client only and is needed for step 2.
@@ -822,24 +824,42 @@ async fn qc_start(Extension(c): Extension<Caller>, Json(b): Json<QcBody>) -> Api
     Ok(Json(json!({"code": q.code, "secret": q.secret})))
 }
 
-/// Quick Connect, step 2: once the code is approved, the session becomes a source (409 while it is not approved yet: ask again).
+/// Quick Connect, step 2: once the code is approved, the session becomes a source, or signs `id` in again. While it is not approved yet: 202 `{"pending": true}` (ask again; a success status, so a polling browser logs no error).
 async fn qc_finish(
     State(sh): State<Shared>,
     Extension(c): Extension<Caller>,
     Json(b): Json<QcBody>,
-) -> ApiResult<Value> {
+) -> Result<axum::response::Response, ApiErr> {
+    use axum::response::IntoResponse;
     admin(&c)?;
-    let url = normalize_url(&b.url)?;
+    let old = match b.id {
+        Some(id) => Some(
+            load(&sh)
+                .await
+                .into_iter()
+                .find(|s| s.rec.id == id && s.rec.kind == SourceKind::Jellyfin)
+                .ok_or_else(ApiErr::not_found)?,
+        ),
+        None => None,
+    };
+    let url = match &old {
+        Some(o) => o.rec.url.clone(),
+        None => normalize_url(&b.url)?,
+    };
     let cl = UserClient::anonymous(&url).map_err(jf_err)?;
     if !cl.quick_connect_poll(&b.secret).await.map_err(jf_err)? {
-        return Err(ApiErr::conflict("not approved yet"));
+        return Ok((
+            axum::http::StatusCode::ACCEPTED,
+            Json(json!({"pending": true})),
+        )
+            .into_response());
     }
     let s = cl
         .authenticate_with_quick_connect(&b.secret)
         .await
         .map_err(jf_err)?;
     let (_, name) = jf_public(&url).await?;
-    let rec = SourceRec {
+    let mut rec = SourceRec {
         kind: SourceKind::Jellyfin,
         label: b.label.filter(|l| !l.trim().is_empty()).unwrap_or(name),
         url,
@@ -851,13 +871,22 @@ async fn qc_finish(
         added: now(),
         ..Default::default()
     };
+    if let Some(o) = old {
+        if rec.server_id != o.rec.server_id {
+            return Err(ApiErr::conflict(
+                "that address is now a different server; add it as a new source",
+            ));
+        }
+        (rec.id, rec.label, rec.enabled, rec.added) =
+            (o.rec.id, o.rec.label, o.rec.enabled, o.rec.added);
+    }
     load(&sh).await;
-    if duplicate(&sh, &rec, 0) {
+    if duplicate(&sh, &rec, rec.id) {
         return Err(ApiErr::conflict(
             "this account on this server is already a source",
         ));
     }
-    saved(save(&sh, rec, &s.access_token)?)
+    Ok(saved(save(&sh, rec, &s.access_token)?)?.into_response())
 }
 
 // ---------------------------------------------------------------- module

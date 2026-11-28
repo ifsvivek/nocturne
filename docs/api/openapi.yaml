@@ -396,11 +396,12 @@ paths:
         "200": {description: ok, content: {application/json: {schema: {type: object, properties: {code: {type: string}, secret: {type: string}}}}}}
   /api/v1/sources/quickconnect/complete:
     post:
-      summary: Quick Connect step 2; 409 while the code is not approved yet (ask again)
-      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [url, secret], properties: {url: {type: string}, secret: {type: string}, label: {type: string}}}}}}
+      summary: Quick Connect step 2; 202 while the code is not approved yet (ask again). With `id`, signs that Jellyfin source in again (keeps its id, label and switch; `url` is ignored) instead of adding one.
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [secret], properties: {url: {type: string, description: required without id}, secret: {type: string}, label: {type: string}, id: {type: integer, description: a source to sign in again}}}}}}
       responses:
-        "200": {description: added, content: {application/json: {schema: {$ref: "#/components/schemas/Saved"}}}}
-        "409": {description: not approved yet, or already a source}
+        "200": {description: added or signed in again, content: {application/json: {schema: {$ref: "#/components/schemas/Saved"}}}}
+        "202": {description: not approved yet, content: {application/json: {schema: {type: object, properties: {pending: {type: boolean}}}}}}
+        "409": {description: already a source, or the address is now a different server}
   /api/v1/sources/{id}:
     get:
       summary: One source with its last health
