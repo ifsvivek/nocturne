@@ -127,8 +127,8 @@ impl App {
 
     fn ns_downloads(&self) -> El<'_> {
         let s = &self.ns;
-        if s.queue.is_empty() {
-            return empty_state(
+        let queue = if s.queue.is_empty() {
+            empty_state(
                 "download",
                 if s.loading {
                     "Loading the queue"
@@ -136,9 +136,42 @@ impl App {
                     "Nothing is downloading"
                 },
                 "Releases you grab, and the ones the server finds by itself, show here with their progress.",
-            );
-        }
-        card(s.queue.iter().map(|q| self.ns_queue_row(q)).collect())
+            )
+        } else {
+            card(s.queue.iter().map(|q| self.ns_queue_row(q)).collect())
+        };
+        let Some(c) = &s.dl_cfg else {
+            return queue;
+        };
+        let line =
+            |title: &'static str, note: &'static str, key: &'static str, on: bool| -> El<'_> {
+                row![
+                    column![text(title).size(t::BODY).font(t::semibold()), small(note)]
+                        .spacing(3)
+                        .width(Length::Fill),
+                    switch(on, false, m(Msg::DlSwitch(key, !on))),
+                ]
+                .spacing(t::S3)
+                .align_y(Alignment::Center)
+                .into()
+            };
+        let peers = card(vec![
+            line("DHT", "Find peers without a tracker.", "dht", c.dht),
+            line(
+                "Local peer discovery",
+                "Announce torrents to other computers on this network.",
+                "lsd",
+                c.lsd,
+            ),
+            line(
+                "UPnP port forwarding",
+                "Ask the router to open the incoming port.",
+                "upnp",
+                c.upnp,
+            ),
+            small("Port, network interface (VPN lock), speed limits and seeding are in the server dashboard's Settings. A change restarts the torrent engine.").into(),
+        ]);
+        column![queue, peers].spacing(t::S6).into()
     }
 
     fn ns_queue_row<'a>(&'a self, q: &'a QueueItem) -> El<'a> {
