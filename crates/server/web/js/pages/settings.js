@@ -77,6 +77,18 @@ export async function render(view) {
   const dir = h("input", { type: "text", name: "dir", value: dl.dir || "", placeholder: "default: the server's data folder" });
   const ratio = h("input", { type: "number", min: "0", step: "0.1", name: "seed_ratio", value: dl.seed_ratio ?? 1 });
   const hours = h("input", { type: "number", min: "0", name: "seed_hours", value: dl.seed_hours ?? 168 });
+  const lim = dl.limits || {};
+  const kib = (v) => (v ? Math.round(v / 1024) : 0);
+  const down = h("input", { type: "number", min: "0", name: "down_kib", value: kib(lim.down_bps) });
+  const up = h("input", { type: "number", min: "0", name: "up_kib", value: kib(lim.up_bps) });
+  const listen = h("input", { type: "number", min: "1", max: "65535", name: "listen_port", value: dl.listen_port ?? "", placeholder: "6881–6889" });
+  const iface = h("input", { type: "text", name: "bind_interface", value: dl.bind_interface || "", placeholder: "any", spellcheck: "false" });
+  const maxDl = h("input", { type: "number", min: "0", name: "max_active_downloads", value: dl.max_active_downloads ?? 0 });
+  const maxSeed = h("input", { type: "number", min: "0", name: "max_active_seeds", value: dl.max_active_seeds ?? 0 });
+  const dht = sw("dht", dl.dht !== false, "DHT: find peers without a tracker");
+  const lsd = sw("lsd", !!dl.lsd, "Local peer discovery: announce torrents on this network");
+  const upnp = sw("upnp", !!dl.upnp, "UPnP: open the port on the router");
+  const on = (s) => s.querySelector("input").checked;
   const auto = sw("auto_approve", config.requests?.auto_approve !== false, "Approve requests automatically");
 
   const form = h("form#settings-form.stack", { on: { submit: (ev) => {
@@ -84,7 +96,14 @@ export async function render(view) {
     const next = structuredClone(config);
     for (const [name, input] of switches) next[name] = { ...(next[name] || {}), enabled: input.checked };
     next.http = { ...http, binding: binding.value, port: Number(port.value) || 8100, cert_path: cert.value.trim() || null, key_path: key.value.trim() || null, trusted_proxy: proxy.value.trim() || null };
-    next.downloads = { ...next.downloads, dir: dir.value.trim() || null, seed_ratio: Number(ratio.value), seed_hours: Number(hours.value) };
+    const bps = (i) => (Number(i.value) > 0 ? Math.round(Number(i.value) * 1024) : null);
+    next.downloads = {
+      ...next.downloads, dir: dir.value.trim() || null, seed_ratio: Number(ratio.value), seed_hours: Number(hours.value),
+      limits: { down_bps: bps(down), up_bps: bps(up) },
+      listen_port: Number(listen.value) || null, bind_interface: iface.value.trim() || null,
+      dht: on(dht), lsd: on(lsd), upnp: on(upnp),
+      max_active_downloads: Number(maxDl.value) || 0, max_active_seeds: Number(maxSeed.value) || 0,
+    };
     next.requests = { ...next.requests, auto_approve: auto.querySelector("input").checked };
     act(save, async () => {
       await put("/config", next);
@@ -96,7 +115,14 @@ export async function render(view) {
     h("div.form-grid", field("Reachable from", binding), field("Port", port), field("Certificate (PEM)", cert, "Needed for Internet"), field("Private key (PEM)", key), field("Trusted proxy", proxy, "X-Forwarded-For is believed only from this address")),
     h("p.note", "Address changes take effect when the server restarts.")),
   h("section.card.stack", h("h3", "Downloads"),
-    h("div.form-grid", h("div.full", field("Download folder", dir)), field("Seed until ratio", ratio), field("or hours", hours))),
+    h("div.form-grid", h("div.full", field("Download folder", dir)), field("Seed until ratio", ratio, "0 = no ratio limit"), field("or hours", hours, "0 = no time limit"),
+      field("Download limit (KiB/s)", down, "0 = unlimited"), field("Upload limit (KiB/s)", up, "0 = unlimited"),
+      field("Active downloads", maxDl, "0 = no limit; the rest wait"), field("Active seeds", maxSeed, "0 = no limit")),
+    h("h3", "Network"),
+    h("div.form-grid", field("Incoming port", listen, "Empty = the first free one of 6881–6889"),
+      field("Network interface", iface, "A VPN's interface (wg0, tun0): torrents use only it and pause while it is down")),
+    h("ul.plain.stack", h("li", dht), h("li", lsd), h("li", upnp)),
+    h("p.note", "Port, interface and these switches restart the torrent engine when saved; limits apply at once.")),
   h("section.card.stack", h("h3", "Requests"), auto));
 
   clear(view.body, form, h("p"), accountSection(),

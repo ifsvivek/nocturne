@@ -1,4 +1,4 @@
-import { h, clear, table, KINDS, kindLabel, act, confirm, dialog, field, select } from "../ui.js";
+import { h, clear, table, KINDS, kindLabel, act, confirm, dialog, field, select, bytes } from "../ui.js";
 import { getOr, post, put, del } from "../api.js";
 import { ROUTES, modules, moduleCard } from "../modules.js";
 
@@ -59,7 +59,7 @@ export async function render(view) {
         h("td.actions", edit, " ", rm));
     });
     const dl = config?.downloads;
-    const disks = Array.isArray(status?.disks) ? status.disks : [];
+    const disks = Array.isArray(status?.disk) ? status.disk : [];
     const mounts = await moduleCard(await modules(), "storage", "Network mounts and remote agents", ROUTES.storage.list);
     clear(view.body,
       h("section.stack",
@@ -75,7 +75,7 @@ export async function render(view) {
             h("dt", "Seed until"), h("dd", `ratio ${dl.seed_ratio} or ${dl.seed_hours} h`),
             h("dt", "Module"), h("dd", dl.enabled ? "On" : "Off")) : h("p.muted", "Not available.")),
         h("div.card", h("h3", "Disks"),
-          disks.length ? h("dl.kv", disks.map((d) => [h("dt.mono", d.path), h("dd", `${Math.round((d.free / d.total) * 100)} % free`)]))
+          disks.length ? h("dl.kv", disks.map((d) => [h("dt.mono", d.path), h("dd", `${bytes(d.free)} free of ${bytes(d.total)}`)]))
             : h("p.muted", "This server does not report disk space yet.")),
         mounts));
   }

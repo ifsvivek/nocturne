@@ -1,5 +1,5 @@
 import { h, clear, act, duration, confirm, table } from "../ui.js";
-import { post, onEvent } from "../api.js";
+import { get, put, post, onEvent } from "../api.js";
 import { ROUTES, modules, moduleCard, generic } from "../modules.js";
 
 const BINDING = { local: "This computer only", lan: "Home network (HTTP)", remote: "Internet (HTTPS)" };
@@ -11,6 +11,8 @@ function gatewayView(g) {
   return h("div.stack",
     g.error ? h("div.error-box", { role: "alert" }, g.error) : null,
     h("p", h("span.secret", g.address)),
+    (g.addresses || []).length > 1 ? h("div", h("div.muted.small", "Also reachable at"),
+      h("ul.plain", g.addresses.slice(1).map((a) => h("li.url", a)))) : null,
     h("dl.kv",
       h("dt", "Reachable from"), h("dd", BINDING[g.binding] || g.binding),
       h("dt", "Encryption"), h("dd", g.tls ? "HTTPS" : "none (HTTP)"),
@@ -27,12 +29,37 @@ function gatewayView(g) {
     }), "No sources.")) : null);
 }
 
-function tunnelView(t) {
-  if (!t || typeof t !== "object" || !("connected" in t)) return generic(t);
-  return h("dl.kv",
-    h("dt", "Cloudflare tunnel"), h("dd", t.connected ? h("span.ok-text", "Connected") : h("span.warn-text", t.state || "Not connected")),
-    t.hostname ? [h("dt", "Public name"), h("dd.mono", t.hostname)] : null,
-    t.error ? [h("dt", "Error"), h("dd.danger-text", t.error)] : null);
+const TUNNEL_STATE = { connected: ["Connected", "ok-text"], starting: ["Starting", "warn-text"], restarting: ["Restarting", "warn-text"], stopped: ["Stopped", "warn-text"] };
+const PROXY_SECTION = { http: "the dashboard and API", gateway: "the gateway" };
+
+/** Behind cloudflared every visitor comes from 127.0.0.1: offer to trust it so sign-in limits count per visitor. */
+function proxyHint(missing, reload) {
+  if (!missing || !missing.length) return null;
+  const apply = h("button.btn.small.primary", { type: "button" }, "Trust cloudflared");
+  apply.addEventListener("click", () => act(apply, async () => {
+    const cfg = await get("/config");
+    for (const s of missing) cfg[s] = { ...(cfg[s] || {}), trusted_proxy: "127.0.0.1" };
+    await put("/config", cfg);
+    reload();
+  }, "cloudflared is now the trusted proxy"));
+  return h("div.note.stack",
+    h("p", `Every tunnel visitor reaches ${missing.map((s) => PROXY_SECTION[s] || s).join(" and ")} from 127.0.0.1, so they share one sign-in limit: one visitor's wrong guesses can lock everyone out for ten minutes. Set the trusted proxy to 127.0.0.1 so the visitor's own address counts.`),
+    h("div.row", apply));
+}
+
+function tunnelView(t, reload) {
+  if (!t || typeof t !== "object" || !("state" in t)) return generic(t);
+  const [label, cls] = TUNNEL_STATE[t.state] || [t.state, ""];
+  return h("div.stack",
+    h("dl.kv",
+      h("dt", "Cloudflare tunnel"), h("dd", h("span", { class: cls }, label)),
+      h("dt", "Kind"), h("dd", t.mode === "quick" ? "Quick (a temporary trycloudflare.com address)" : "Your named tunnel"),
+      t.url ? [h("dt", "Public address"), h("dd.wrap-any", h("a", { href: t.url, rel: "noreferrer", target: "_blank" }, t.url))] : null,
+      t.mode !== "quick" ? [h("dt", "Token"), h("dd", t.token_set ? "Stored in the keyring" : "Not set")] : null,
+      (t.targets || []).length && t.mode !== "quick" ? [h("dt", "Point hostnames at"), h("dd", h("ul.plain", t.targets.map((x) => h("li.mono", x))))] : null,
+      t.restarts ? [h("dt", "Restarts"), h("dd", t.restarts)] : null,
+      t.error ? [h("dt", "Error"), h("dd.danger-text", t.error)] : null),
+    proxyHint(t.trusted_proxy_missing, reload));
 }
 
 export async function render(view) {
@@ -47,10 +74,12 @@ export async function render(view) {
 
   async function load() {
     const mods = await modules();
-    restart.disabled = !mods.get("gateway")?.enabled;
+    restart.disabled = !mods.get("gateway")?.running;
+    restart.title = restart.disabled ? "The gateway is off" : "";
+    const reload = () => load().catch(() => {});
     const [gw, tunnel] = await Promise.all([
       moduleCard(mods, "gateway", "Gateway", ROUTES.gateway.status, gatewayView),
-      moduleCard(mods, "tunnel", "Remote access (Cloudflare tunnel)", ROUTES.tunnel.status, tunnelView),
+      moduleCard(mods, "tunnel", "Remote access (Cloudflare tunnel)", ROUTES.tunnel.status, (t) => tunnelView(t, reload)),
     ]);
     clear(view.body,
       h("p.muted", "The gateway gives every Jellyfin client one address over all your sources. Remote access publishes it outside your network."),
