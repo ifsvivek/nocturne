@@ -52,6 +52,20 @@ pub struct DownloadsConfig {
     /// ...or after this many hours (0 = no time limit). Both 0: seed until removed.
     pub seed_hours: u32,
     pub limits: Limits,
+    /// Incoming peer port. `None`: the first free one of 6881-6889.
+    pub listen_port: Option<u16>,
+    /// Bind every torrent socket to this interface (a VPN's `wg0`): traffic never takes another route, and the engine does not start (or pauses every torrent) while it is missing.
+    pub bind_interface: Option<String>,
+    /// Mainline DHT: peers without a tracker.
+    pub dht: bool,
+    /// Local service discovery: multicast announcements on the LAN.
+    pub lsd: bool,
+    /// UPnP port forwarding on the router.
+    pub upnp: bool,
+    /// Torrents downloading at once (0 = no limit); the rest wait.
+    pub max_active_downloads: u32,
+    /// Torrents seeding at once (0 = no limit); the rest wait.
+    pub max_active_seeds: u32,
 }
 
 impl Default for DownloadsConfig {
@@ -62,6 +76,13 @@ impl Default for DownloadsConfig {
             seed_ratio: 1.0,
             seed_hours: 168,
             limits: Limits::default(),
+            listen_port: None,
+            bind_interface: None,
+            dht: true,
+            lsd: false,
+            upnp: false,
+            max_active_downloads: 0,
+            max_active_seeds: 0,
         }
     }
 }
@@ -305,7 +326,15 @@ impl Profile {
         };
         Self {
             id: 0,
-            name: "Standard".into(),
+            name: format!(
+                "{}: Standard",
+                match kind {
+                    MediaKind::Movie => "Movies",
+                    MediaKind::Series => "Shows",
+                    MediaKind::Music => "Music",
+                    MediaKind::Book => "Books",
+                }
+            ),
             kind,
             allowed,
             cutoff,
@@ -675,6 +704,9 @@ mod tests {
         assert!(!c.enabled("gateway") && c.sections.is_empty());
         assert_eq!((c.http.binding, c.http.port), (Binding::Local, 8100));
         assert_eq!((c.downloads.seed_ratio, c.downloads.seed_hours), (1.0, 168));
+        let d = &c.downloads;
+        assert_eq!((d.dht, d.lsd, d.upnp), (true, false, false));
+        assert_eq!((d.listen_port, d.bind_interface.as_deref()), (None, None));
         assert!(c.requests.auto_approve && c.validate().is_ok());
     }
 
@@ -734,7 +766,9 @@ mod tests {
             let p = Profile::standard(k);
             assert!(p.allowed.contains(&p.cutoff), "{k:?}");
             assert!(p.allowed.iter().all(|q| Quality::for_kind(k).contains(q)));
+            assert!(p.name.ends_with(": Standard"), "{}", p.name);
         }
+        assert_eq!(Profile::standard(MediaKind::Series).name, "Shows: Standard");
         assert!(
             !Profile::standard(MediaKind::Movie)
                 .allowed
