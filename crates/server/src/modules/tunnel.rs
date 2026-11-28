@@ -61,6 +61,22 @@ pub struct TunnelStatus {
     pub token_set: bool,
     pub restarts: u32,
     pub error: Option<String>,
+    /// Config sections (`http`, `gateway`) without `trusted_proxy = "127.0.0.1"`: behind cloudflared every visitor comes from loopback, so they share one sign-in limit and one request bucket until it is set.
+    pub trusted_proxy_missing: Vec<String>,
+}
+
+/// The sections that should trust cloudflared on loopback.
+pub fn trusted_proxy_missing(cfg: &nocturne_core::server::ServerConfig) -> Vec<String> {
+    let lo = Some(std::net::IpAddr::from(std::net::Ipv4Addr::LOCALHOST));
+    let gw: nocturne_core::gateway::GatewaySettings = cfg.section("gateway");
+    [
+        ("http", cfg.http.trusted_proxy),
+        ("gateway", gw.trusted_proxy),
+    ]
+    .into_iter()
+    .filter(|(_, p)| *p != lo)
+    .map(|(n, _)| n.to_string())
+    .collect()
 }
 
 #[derive(Default)]
@@ -93,6 +109,15 @@ fn targets(sh: &Shared) -> (String, String) {
     )
 }
 
+/// A quick tunnel's public address while it points at the gateway (a token tunnel's hostnames live in the Cloudflare dashboard, unknown here).
+pub fn gateway_url(sh: &Shared) -> Option<String> {
+    let cfg: TunnelCfg = sh.cfg().section(NAME);
+    if !(cfg.enabled && cfg.mode == Mode::Quick && cfg.expose == Expose::Gateway) {
+        return None;
+    }
+    sh.ext::<Run>().status.lock().unwrap().url.clone()
+}
+
 /// The public address in a line of `cloudflared` output.
 fn quick_url(line: &str) -> Option<String> {
     let i = line.find("https://")?;
@@ -105,9 +130,11 @@ fn quick_url(line: &str) -> Option<String> {
 
 fn update(sh: &Shared, f: impl FnOnce(&mut TunnelStatus)) {
     let run = sh.ext::<Run>();
+    let missing = trusted_proxy_missing(&sh.cfg());
     let s = {
         let mut s = run.status.lock().unwrap();
         f(&mut s);
+        s.trusted_proxy_missing = missing;
         s.clone()
     };
     sh.module_event(NAME, "status", &s);
@@ -239,9 +266,11 @@ async fn down(sh: &Shared) {
         // Let the supervisor kill and reap the child.
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
+    // Off means no stale error from the last run.
     update(sh, |s| {
         s.state = "stopped".into();
         s.url = None;
+        s.error = None;
     });
 }
 
@@ -284,7 +313,9 @@ async fn status(
     Extension(c): Extension<Caller>,
 ) -> ApiResult<TunnelStatus> {
     admin(&c)?;
-    Ok(Json(sh.ext::<Run>().status.lock().unwrap().clone()))
+    let mut s = sh.ext::<Run>().status.lock().unwrap().clone();
+    s.trusted_proxy_missing = trusted_proxy_missing(&sh.cfg());
+    Ok(Json(s))
 }
 
 async fn restart(State(sh): State<Shared>, Extension(c): Extension<Caller>) -> ApiResult<Value> {
@@ -344,6 +375,25 @@ async fn clear_token(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn both_listeners_should_trust_cloudflared_on_loopback() {
+        let mut c = nocturne_core::server::ServerConfig::default();
+        assert_eq!(trusted_proxy_missing(&c), ["http", "gateway"]);
+        c.http.trusted_proxy = Some("127.0.0.1".parse().unwrap());
+        let gw = nocturne_core::gateway::GatewaySettings {
+            trusted_proxy: Some("10.0.0.1".parse().unwrap()),
+            ..Default::default()
+        };
+        c.set_section("gateway", &gw).unwrap();
+        assert_eq!(trusted_proxy_missing(&c), ["gateway"]);
+        let gw = nocturne_core::gateway::GatewaySettings {
+            trusted_proxy: Some("127.0.0.1".parse().unwrap()),
+            ..gw
+        };
+        c.set_section("gateway", &gw).unwrap();
+        assert!(trusted_proxy_missing(&c).is_empty());
+    }
 
     #[test]
     fn the_quick_address_is_found_in_cloudflared_output() {

@@ -291,7 +291,13 @@ fn answer(r: Response) -> ApiResult<Value> {
 
 async fn status(State(sh): State<Shared>, Extension(c): Extension<Caller>) -> ApiResult<Value> {
     admin(&c)?;
-    answer(module(&sh).ask(Request::Status).await?)
+    match module(&sh).ask(Request::Status).await? {
+        Response::Status(mut s) => {
+            s.addresses.extend(super::tunnel::gateway_url(&sh));
+            Ok(Json(json!(s)))
+        }
+        r => answer(r),
+    }
 }
 
 async fn restart(State(sh): State<Shared>, Extension(c): Extension<Caller>) -> ApiResult<Value> {

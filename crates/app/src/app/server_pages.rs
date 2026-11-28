@@ -560,7 +560,11 @@ impl App {
                 ]
                 .spacing(3)
                 .width(Length::Fill),
-                mono(st.address.clone()),
+                mono(if st.addresses.is_empty() {
+                    st.address.clone()
+                } else {
+                    st.addresses.join("\n")
+                }),
             ]
             .spacing(t::S3)
             .align_y(Alignment::Center),
