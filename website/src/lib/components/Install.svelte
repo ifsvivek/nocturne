@@ -1,5 +1,5 @@
 <script>
-  import { RELEASED, REPO, RELEASES, VERSION, shipped } from "#lib/site.js";
+  import { RELEASED, REPO, RELEASES, VERSION, shipped, SPLIT, DEB_SERVER, RPM_SERVER, asset } from "#lib/site.js";
   import Next from "./Next.svelte";
   // [needs, detail, status, version that ships the detail (marked until VERSION reaches it)]
   const flatpak = shipped("0.6.0") ? "Flatpak is not available yet" : "Flatpak is being evaluated";
@@ -47,6 +47,14 @@ makepkg -si</code></pre>
         {#if RELEASED}<pre class="code"><code>sudo apt install nocturne
 sudo dnf install nocturne</code></pre>{/if}
       </div>
+      {#if SPLIT}
+        <div class="lg:col-span-2">
+          <h3 class="role text-ink">Headless server</h3>
+          <p class="m-0 mt-3 text-ink-2">The desktop app package brings <code>nocturne-server</code> with it. On a machine without a screen, install only <code>nocturne-server</code> from the same repositories, or the single files <a class="break-all" href={asset(DEB_SERVER)}>{DEB_SERVER}</a> and <a class="break-all" href={asset(RPM_SERVER)}>{RPM_SERVER}</a>, then start it as a user service; it prints the web dashboard's address.</p>
+          {#if RELEASED}<pre class="code"><code>sudo pacman -Syu nocturne-server   # or apt / dnf install nocturne-server
+nocturne-server install</code></pre>{/if}
+        </div>
+      {/if}
       <div>
         <h3 class="role text-ink">Tarball</h3>
         <p class="m-0 mt-3 text-ink-2">A generic x86_64 build with an install script. Installs to <code>/usr/local</code>, and the same script uninstalls. It also installs the runtime packages, mpv included. <Next /> Installed with <code>PREFIX=~/.local</code> instead, it updates itself from inside the app. <Next v="0.5.0" /></p>
