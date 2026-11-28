@@ -17,8 +17,17 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 - One elevation scale: raised cards and overlays (dialogs, menus, toasts, tooltips, the search panel) get soft shadows over the existing hairline outlines.
 - Empty Requests, Discover, Calendar and My themes views show an icon and a sentence instead of a bare line of text.
 - Linux packages: `nocturne-server` is its own package (Arch, .deb, .rpm) with only the server binary and no desktop dependencies (no mpv, Vulkan, Wayland or fonts), for headless machines; the `nocturne` app package depends on it. The tarball and the in-app updater ship and update `nocturne-server` next to `nocturne`.
+- Downloads: the torrent engine's settings are in `[downloads]`, the dashboard's Settings and (DHT, LSD, UPnP) the app's Downloads page: incoming port, a network interface to bind to (a VPN lock), DHT (on), local peer discovery (now off by default), UPnP (off), speed limits and how many torrents download and seed at once.
+- Dashboard Servers page: add a server (password, Quick Connect with the code shown, API key), sign in again, check, switch on or off and remove sources, and add a server discovery found; dates read as dates, and a scan shows that it is scanning.
+- The gateway status lists every network address of the machine (and a quick tunnel's address when it exposes the gateway).
+- The remote access card suggests trusting cloudflared (`trusted_proxy = "127.0.0.1"` for the server and the gateway) and applies it in one click; the trusted proxy then counts only against the global connection limit.
+- Sizes read in binary units (KiB, MiB, GiB) in the app and the dashboard; the four default quality profiles have distinct names (Movies: Standard, ...).
 
 ### Fixed
+- The dashboard no longer calls the routes of modules that are off (no console errors); it shows the module-off state instead. It also shows disk space again.
+- Switching off a module whose start failed (remote access without cloudflared) clears its error and tells the dashboard.
+- `nocturne-server config set http.port` (and the other listener keys) says the change needs a restart; `--help` lists `agent`.
+- `PUT /storage/roots/{id}` takes a new agent key (checked against the agent) instead of ignoring it.
 - `nocturne-server agent --new-key` while the server runs: the next configuration change no longer drops the agent's key (the agent then refused to start with "no agent key yet").
 - `nocturne-server install` on a machine without a systemd user manager no longer leaves a unit file behind, and says to run `nocturne-server serve` instead.
 - The header is opaque, so page text no longer shows through it while scrolling (Settings content now also starts below the header).

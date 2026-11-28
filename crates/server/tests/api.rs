@@ -362,3 +362,51 @@ async fn agent_key_survives_config_saves_of_a_running_server() {
         sha256_hex(&key)
     );
 }
+
+/// A module whose start always fails (cloudflared missing, say).
+struct Broken;
+
+impl Module for Broken {
+    fn name(&self) -> &'static str {
+        "broken"
+    }
+    fn routes(&self, r: ApiRouter) -> ApiRouter {
+        r
+    }
+    fn start<'a>(&'a self, _: &'a Shared) -> BoxFut<'a, Result<(), String>> {
+        Box::pin(async { Err("no program".into()) })
+    }
+    fn stop<'a>(&'a self, _: &'a Shared) -> BoxFut<'a, ()> {
+        Box::pin(async {})
+    }
+}
+
+#[tokio::test]
+async fn switching_off_a_failed_module_clears_its_error_and_says_so() {
+    use nocturne_core::server::Event;
+    let d = tempfile::tempdir().unwrap();
+    let sh = Shared::new(
+        Paths::under(d.path()),
+        ServerConfig::default(),
+        Secrets::memory(),
+        Registry::new(vec![std::sync::Arc::new(Broken)]),
+    )
+    .unwrap();
+    let set = |on: bool| {
+        let mut c = sh.cfg();
+        c.set_section("broken", &Switch { enabled: on }).unwrap();
+        sh.save_cfg(c).unwrap();
+    };
+    let err = || sh.modules().status(&sh)[0].error.clone();
+    set(true);
+    sh.modules().apply(&sh).await;
+    assert_eq!(err().as_deref(), Some("no program"));
+    let mut ev = sh.subscribe();
+    set(false);
+    sh.modules().apply(&sh).await;
+    assert_eq!(err(), None);
+    match ev.try_recv() {
+        Ok(Event::Health(m)) => assert!(m.name == "broken" && !m.enabled && m.error.is_none()),
+        other => panic!("no health event: {other:?}"),
+    }
+}

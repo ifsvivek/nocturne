@@ -335,14 +335,78 @@ fn public(r: Routes) -> Routes {
 
 // ---------------------------------------------------------------- listeners
 
-/// This machine's address towards the LAN (no packet is sent: a UDP "connect" only picks the route).
-pub fn lan_host(binding: Binding) -> String {
+/// This machine's addresses clients can reach in this mode, the one on the default route first; loopback only for `Local` or when there is no other.
+pub fn lan_hosts(binding: Binding) -> Vec<IpAddr> {
     if binding == Binding::Local {
-        return "127.0.0.1".into();
+        return vec![std::net::Ipv4Addr::LOCALHOST.into()];
     }
-    std::net::UdpSocket::bind("0.0.0.0:0")
+    // No packet is sent: a UDP "connect" only picks the route.
+    let routed = std::net::UdpSocket::bind("0.0.0.0:0")
         .and_then(|s| s.connect("192.0.2.1:9").and_then(|()| s.local_addr()))
-        .map_or_else(|_| "127.0.0.1".into(), |a| a.ip().to_string())
+        .ok()
+        .map(|a| a.ip());
+    pick_hosts(binding, routed, interface_addrs())
+}
+
+fn pick_hosts(binding: Binding, routed: Option<IpAddr>, all: Vec<IpAddr>) -> Vec<IpAddr> {
+    let usable = |ip: &IpAddr| {
+        let link_local_v6 = matches!(ip, IpAddr::V6(v) if (v.segments()[0] & 0xffc0) == 0xfe80);
+        !ip.is_loopback()
+            && !ip.is_unspecified()
+            && !link_local_v6
+            && core_gw::peer_allowed(binding, *ip)
+    };
+    let mut rest: Vec<IpAddr> = all.into_iter().filter(usable).collect();
+    // IPv4 first: the address people type.
+    rest.sort_by_key(IpAddr::is_ipv6);
+    let mut out: Vec<IpAddr> = routed.into_iter().filter(usable).collect();
+    for ip in rest {
+        if !out.contains(&ip) {
+            out.push(ip);
+        }
+    }
+    if out.is_empty() {
+        out.push(std::net::Ipv4Addr::LOCALHOST.into());
+    }
+    out
+}
+
+/// Every address of every network interface.
+#[cfg(unix)]
+fn interface_addrs() -> Vec<IpAddr> {
+    let mut out = vec![];
+    let mut head: *mut libc::ifaddrs = std::ptr::null_mut();
+    // SAFETY: getifaddrs hands out a list freed below; every node's address is checked for null and for its family before the cast to that family's struct.
+    unsafe {
+        if libc::getifaddrs(&mut head) != 0 {
+            return out;
+        }
+        let mut p = head;
+        while !p.is_null() {
+            let a = (*p).ifa_addr;
+            if !a.is_null() {
+                match i32::from((*a).sa_family) {
+                    libc::AF_INET => {
+                        let s = &*(a as *const libc::sockaddr_in);
+                        out.push(std::net::Ipv4Addr::from(u32::from_be(s.sin_addr.s_addr)).into());
+                    }
+                    libc::AF_INET6 => {
+                        let s = &*(a as *const libc::sockaddr_in6);
+                        out.push(std::net::Ipv6Addr::from(s.sin6_addr.s6_addr).into());
+                    }
+                    _ => {}
+                }
+            }
+            p = (*p).ifa_next;
+        }
+        libc::freeifaddrs(head);
+    }
+    out
+}
+
+#[cfg(not(unix))]
+fn interface_addrs() -> Vec<IpAddr> {
+    vec![]
 }
 
 /// Whether a peer is served at all in this mode (checked at accept time, before any bytes are read).
@@ -483,7 +547,7 @@ async fn accept_loop(
         if !admit(&cfg, peer.ip()) {
             continue;
         }
-        let Some(guard) = st.limits.conns.try_acquire(peer.ip()) else {
+        let Some(guard) = st.limits.conns.try_acquire(peer.ip(), cfg.gw.trusted_proxy) else {
             continue;
         };
         let _ = stream.set_nodelay(true);
@@ -621,6 +685,35 @@ async fn housekeeping(st: State) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lan_addresses_come_from_the_interfaces_not_only_the_route() {
+        let ip = |s: &str| s.parse::<IpAddr>().unwrap();
+        let all = vec![
+            ip("127.0.0.1"),
+            ip("fe80::1"),
+            ip("fd00::5"),
+            ip("192.168.1.20"),
+            ip("10.8.0.2"),
+            ip("2001:db8::7"),
+        ];
+        // No default route (a container, an offline box): still the LAN addresses, never loopback.
+        assert_eq!(
+            pick_hosts(Binding::Lan, None, all.clone()),
+            [ip("192.168.1.20"), ip("10.8.0.2"), ip("fd00::5")]
+        );
+        assert_eq!(
+            pick_hosts(Binding::Lan, Some(ip("10.8.0.2")), all.clone())[0],
+            ip("10.8.0.2"),
+            "the routed one first"
+        );
+        assert!(pick_hosts(Binding::Remote, None, all.clone()).contains(&ip("2001:db8::7")));
+        assert_eq!(
+            pick_hosts(Binding::Lan, None, vec![ip("127.0.0.1")]),
+            [ip("127.0.0.1")]
+        );
+        assert_eq!(lan_hosts(Binding::Local), [ip("127.0.0.1")]);
+    }
 
     #[test]
     fn forwarded_for_only_from_the_trusted_proxy() {

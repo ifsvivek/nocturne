@@ -207,8 +207,11 @@ pub struct Status {
     pub tls: bool,
     /// Listening socket addresses, `ip:port`.
     pub listening: Vec<String>,
-    /// The URL to give to clients.
+    /// The URL to give to clients (the first of `addresses`).
     pub address: String,
+    /// Every URL clients can use: one per network address of this machine (the one on the default route first), and a tunnel's public address when a tunnel exposes the gateway.
+    #[serde(default)]
+    pub addresses: Vec<String>,
     pub user_name: String,
     pub devices: usize,
     pub pending_codes: Vec<PendingCode>,

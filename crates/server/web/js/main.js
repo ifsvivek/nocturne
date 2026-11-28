@@ -1,6 +1,6 @@
 // Boot, sign-in/setup gate, shell and client-side router. The server answers index.html for unknown paths outside /api.
 import { h, clear, toast } from "./ui.js";
-import { get, post, token, setUnauthorizedHandler, connectEvents, disconnectEvents, onSocketState, onEvent } from "./api.js";
+import { get, post, token, setUnauthorizedHandler, connectEvents, disconnectEvents, onSocketState, onEvent, refreshModules } from "./api.js";
 
 const NAV = [
   [null, [
@@ -111,9 +111,11 @@ function authScreen(setup) {
   user.focus();
 }
 
-function start() {
+async function start() {
   connectEvents();
   buildShell();
+  // Pages must know which modules run before they ask for module routes.
+  await refreshModules().catch(() => {});
   route();
 }
 

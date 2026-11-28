@@ -35,8 +35,8 @@ async function editDialog(p) {
     h("div.full", field("Preferred terms", preferred, "One per line: term = score. /regex/ allowed; negative scores discourage.")),
     field("Required terms", required, "One per line; at least one must match"),
     field("Ignored terms", ignored, "One per line; none may match"),
-    field("Minimum size (MB per unit)", minMb, "0 = none"),
-    field("Maximum size (MB per unit)", maxMb, "0 = none"),
+    field("Minimum size (MiB per unit)", minMb, "0 = none"),
+    field("Maximum size (MiB per unit)", maxMb, "0 = none"),
     field("Minimum seeders", seeders),
     field("Languages", langs, "ISO 639-1 codes"))],
   [{ label: "Cancel", value: "cancel" }, { label: "Save", value: "save", primary: true }], {

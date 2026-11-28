@@ -72,9 +72,10 @@ export function qualityName(q) {
   return `${src}-${m[2]}p`;
 }
 
+// Binary units, like the desktop app (nocturne_core::download::bytes).
 export function bytes(n) {
   if (n === null || n === undefined) return "";
-  const u = ["B", "KB", "MB", "GB", "TB"];
+  const u = ["B", "KiB", "MiB", "GiB", "TiB"];
   let i = 0;
   let v = Number(n);
   while (v >= 1024 && i < u.length - 1) { v /= 1024; i++; }

@@ -44,8 +44,8 @@ export async function render(view) {
           h("span.muted.nowrap", s ? `${Math.floor(pct * 100)} % · ${rate(s.down_rate)}` : "waiting")),
         h("progress", { max: "1", value: String(pct), "aria-label": `${q.title_name} progress` }));
     });
-    const disk = Array.isArray(status.disks) && status.disks.length
-      ? h("div.card", h("h3", "Disk space"), h("ul.plain", status.disks.map((d) => h("li.stack",
+    const disk = Array.isArray(status.disk) && status.disk.length
+      ? h("div.card", h("h3", "Disk space"), h("ul.plain", status.disk.map((d) => h("li.stack",
         h("div.row", h("span.wrap-any", d.path), h("span.spacer"), h("span.muted", `${bytes(d.free)} free of ${bytes(d.total)}`)),
         h("progress", { max: String(d.total || 1), value: String((d.total || 0) - (d.free || 0)), "aria-label": `${d.path} used` })))))
       : null;

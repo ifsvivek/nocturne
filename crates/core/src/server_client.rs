@@ -488,6 +488,22 @@ impl Client {
         .map(drop)
     }
 
+    /// `[downloads]` of the server's configuration (the torrent engine's settings).
+    pub async fn downloads_config(&self) -> Result<crate::server::DownloadsConfig, Error> {
+        self.get::<crate::server::ServerConfig>("/config")
+            .await
+            .map(|c| c.downloads)
+    }
+
+    /// Switch one of the torrent engine's peer sources (`dht`, `lsd`, `upnp`); the server restarts the engine. Read, change one key, write back: the rest of the configuration is untouched.
+    pub async fn set_downloads_switch(&self, key: &'static str, on: bool) -> Result<(), Error> {
+        let mut v: serde_json::Value = self.get("/config").await?;
+        v["downloads"][key] = on.into();
+        self.call::<serde_json::Value>(Method::PUT, "/config", Some(v))
+            .await
+            .map(drop)
+    }
+
     pub async fn gateway(&self) -> Result<GatewayStatus, Error> {
         self.get("/gateway/status").await
     }
@@ -565,6 +581,8 @@ pub struct SourceHealth {
 #[serde(default)]
 pub struct GatewayStatus {
     pub address: String,
+    /// Every address clients can use (LAN addresses, a tunnel's public address); older servers send only `address`.
+    pub addresses: Vec<String>,
     pub user_name: String,
     pub devices: usize,
     pub pending_codes: Vec<crate::gateway::PendingCode>,
@@ -868,6 +886,12 @@ mod tests {
         )
         .unwrap();
         assert_eq!((g.devices, g.pending_codes[0].code.as_str()), (2, "123456"));
+        assert!(g.addresses.is_empty(), "a 0.7.5 server without the list");
+        let g: GatewayStatus = serde_json::from_str(
+            r#"{"address":"http://192.168.1.5:8099","addresses":["http://192.168.1.5:8099","https://a.trycloudflare.com"]}"#,
+        )
+        .unwrap();
+        assert_eq!(g.addresses.len(), 2);
     }
 
     #[test]

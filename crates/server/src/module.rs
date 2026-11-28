@@ -110,9 +110,10 @@ impl Registry {
             let name = m.name();
             let want = cfg.enabled(name);
             let sec = section(&cfg, name);
-            let (running, applied) = {
+            let (running, failed, applied) = {
                 let st = self.state.lock().unwrap();
-                st.get(name).map_or((false, None), |s| (s.0, s.2.clone()))
+                st.get(name)
+                    .map_or((false, false, None), |s| (s.0, s.1.is_some(), s.2.clone()))
             };
             let result = match (running, want) {
                 (false, true) => Some(m.start(sh).await),
@@ -120,6 +121,8 @@ impl Registry {
                     m.stop(sh).await;
                     Some(Err(String::new()))
                 }
+                // Switched off after a failed start: the old error goes, and clients hear it.
+                (false, false) if failed => Some(Err(String::new())),
                 (true, true) if applied != sec => Some(m.reload(sh).await),
                 _ => None,
             };

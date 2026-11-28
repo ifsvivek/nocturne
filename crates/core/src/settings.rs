@@ -625,7 +625,7 @@ fn fmt_gib(mb: u32) -> String {
     format!("{:.1} GiB", mb as f64 / 1024.0)
 }
 fn fmt_mb(v: u32) -> String {
-    format!("{v} MB")
+    format!("{v} MiB")
 }
 
 /// The value after/before `cur` in `opts` (wrapping); unknown values start from `at`.
