@@ -19,7 +19,16 @@ pub const USAGE: &str = "usage: nocturne-server [command]
   config set <key> <value>  change one key (JSON value or plain text) and apply it
   apikey create <name> | list | revoke <id>
   user add <name>           create the admin (first-run setup); asks for the password
-  user password <name>      set a user's password; asks for it";
+  user password <name>      set a user's password; asks for it
+  agent [--new-key]         run the storage agent ([storage.agent] of server.toml); --new-key prints a new agent key";
+
+/// Keys the running server reads only when it starts (its listeners; `http.trusted_proxy` applies at once).
+pub fn needs_restart(key: &str) -> bool {
+    matches!(
+        key,
+        "http" | "http.binding" | "http.port" | "http.cert_path" | "http.key_path"
+    )
+}
 
 /// What went wrong, for the user.
 pub type Res<T> = Result<T, String>;
@@ -301,8 +310,14 @@ pub fn run(args: &[String]) -> Option<Res<()>> {
         }),
         ["config", "set", key, value] => api(&sock, "GET", "/config", None).and_then(|mut v| {
             set_key(&mut v, key, value)?;
-            api(&sock, "PUT", "/config", Some(v))
-                .map(|v| print(get_key(&v, key).unwrap_or(&Value::Null)))
+            api(&sock, "PUT", "/config", Some(v)).map(|v| {
+                print(get_key(&v, key).unwrap_or(&Value::Null));
+                if needs_restart(key) {
+                    eprintln!(
+                        "Saved. The address changes when the server restarts: nocturne-server restart"
+                    );
+                }
+            })
         }),
         ["apikey", "create", name] => api(&sock, "POST", "/apikeys", Some(json!({"name": name})))
             .map(|v| {
@@ -355,5 +370,12 @@ mod tests {
         assert_eq!(v["http"]["cert_path"], "/etc/c.pem");
         assert_eq!(v["gateway"], json!({"enabled": true}));
         assert!(set_key(&mut v, "http.port.x", "1").is_err());
+    }
+
+    #[test]
+    fn listener_keys_say_a_restart_is_needed() {
+        assert!(needs_restart("http.port") && needs_restart("http.binding"));
+        assert!(!needs_restart("library.enabled") && !needs_restart("http.trusted_proxy"));
+        assert!(USAGE.contains("agent [--new-key]"));
     }
 }
