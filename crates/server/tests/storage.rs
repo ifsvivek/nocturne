@@ -358,6 +358,21 @@ async fn module_roots_health_mount_watch_and_agents() {
     .await;
     assert_eq!(code, 200);
     assert_eq!(h.root(ag).unwrap().label, "Box");
+
+    // A new agent key: checked against the agent, then stored; never accepted for another kind of root.
+    let secret = format!("storage:agent:{ag}");
+    sh.secrets.set(&secret, Some("nsa_old")).unwrap();
+    let (agent_url, smb_url) = (format!("{s}/roots/{ag}"), format!("{s}/roots/{smb}"));
+    let (code, v) = call("PUT", &agent_url, &tok, Some(json!({"key": "nsa_wrong"}))).await;
+    assert_eq!(code, 400, "{v}");
+    assert_eq!(sh.secrets.get(&secret).as_deref(), Some("nsa_old"));
+    let (code, v) = call("PUT", &smb_url, &tok, Some(json!({"key": KEY}))).await;
+    assert_eq!(code, 400, "{v}");
+    let (code, v) = call("PUT", &agent_url, &tok, Some(json!({"key": KEY}))).await;
+    assert_eq!(code, 200, "{v}");
+    assert_eq!(sh.secrets.get(&secret).as_deref(), Some(KEY));
+    let (_, m) = call("GET", &format!("{s}/roots/{ag}"), &tok, None).await;
+    assert_eq!(m["health"]["reachable"], true, "{m}");
     assert_eq!(
         call("DELETE", &format!("{s}/roots/{ag}"), &tok, None)
             .await
