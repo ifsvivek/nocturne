@@ -98,6 +98,7 @@ pub async fn bind(binding: Binding, port: u16) -> io::Result<Vec<tokio::net::Tcp
 }
 
 async fn accept_tcp(
+    sh: Shared,
     l: tokio::net::TcpListener,
     binding: Binding,
     router: Router,
@@ -112,8 +113,8 @@ async fn accept_tcp(
         if !peer_allowed(binding, peer.ip()) {
             continue;
         }
-        // 64 connections per address, 256 in all (the gateway's limits): one peer cannot hold every socket.
-        let Some(slot) = conns.try_acquire(peer.ip()) else {
+        // 64 connections per address, 256 in all (the gateway's limits): one peer cannot hold every socket. The trusted proxy carries every visitor, so it gets only the global cap.
+        let Some(slot) = conns.try_acquire(peer.ip(), sh.cfg().http.trusted_proxy) else {
             continue;
         };
         let _ = stream.set_nodelay(true);
@@ -197,6 +198,7 @@ pub async fn run(
         .into_iter()
         .map(|l| {
             tokio::spawn(accept_tcp(
+                sh.clone(),
                 l,
                 cfg.http.binding,
                 router.clone(),

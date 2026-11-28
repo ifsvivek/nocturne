@@ -2,6 +2,11 @@
 
 One line per change to `docs/api/openapi.yaml` after its first commit (bf51f3f), newest first.
 
+- `ServerConfig.downloads`: `listen_port`, `bind_interface`, `dht` (default on), `lsd` (default off), `upnp` (default off), `max_active_downloads`, `max_active_seeds`; a change of a start-time setting restarts the torrent engine.
+- `TunnelStatus.trusted_proxy_missing`: the sections (`http`, `gateway`) still without `trusted_proxy = "127.0.0.1"`; `error` is cleared when the module is switched off.
+- `GET /api/v1/gateway/status`: `addresses`, every URL clients can use (LAN addresses, a quick tunnel's address that exposes the gateway); `address` is its first entry.
+- `PUT /api/v1/storage/roots/{id}`: `key` gives an agent root a new agent key (400 for other roots or when the agent refuses it).
+
 - `POST /api/v1/setup` over TCP needs `code`, the one-time setup code in `<data>/setup-code` (403 without it); the unix socket needs none. `POST /api/v1/auth/login` answers 429 with `Retry-After` after 5 failures per address and name in 10 minutes.
 - Module `discovery`: `GET /api/v1/discovery/servers` (a two-second LAN scan; the dashboard's guessed path).
 - Module `tunnel`: `GET /api/v1/tunnel/status`, `POST /api/v1/tunnel/restart`, `PUT` and `DELETE /api/v1/tunnel/token`.
