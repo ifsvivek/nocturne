@@ -19,6 +19,10 @@ export function shipped(v) {
 const PKG_VER = shipped("0.4.0") ? VERSION : "0.4.0";
 export const DEB = `nocturne_${PKG_VER}_amd64.deb`;
 export const RPM = `nocturne-${PKG_VER}-1.fc45.x86_64.rpm`;
+// From 0.7.5 the server is its own package (the app depends on it; a headless machine installs only it).
+export const SPLIT = shipped("0.7.5");
+export const DEB_SERVER = `nocturne-server_${PKG_VER}_amd64.deb`;
+export const RPM_SERVER = `nocturne-server-${PKG_VER}-1.fc45.x86_64.rpm`;
 export const asset = (file) => `${REPO}/releases/download/v${PKG_VER}/${file}`;
 // The interface toolkit changed in 0.3 (GPUI -> Iced); credits name the one in the version you can download.
 export const UI = shipped("0.3.0") ? ["Iced", "https://iced.rs"] : ["GPUI, from Zed", "https://www.gpui.rs"];
