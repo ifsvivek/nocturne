@@ -532,6 +532,8 @@ fn reload(sh: &Shared) -> Result<(), String> {
 struct Change {
     label: Option<String>,
     role: Option<Role>,
+    /// Agent roots: a new agent key (after `nocturne-server agent --new-key`), checked against the agent before it replaces the old one.
+    key: Option<String>,
 }
 
 async fn change_root(
@@ -542,6 +544,21 @@ async fn change_root(
 ) -> ApiResult<Value> {
     admin(&c)?;
     let mut r = find(&sh, id)?;
+    if let Some(key) = ch.key.map(|k| k.trim().to_string()) {
+        if r.kind != Kind::Agent {
+            return Err(ApiErr::bad("only an agent root has a key"));
+        }
+        if key.is_empty() {
+            return Err(ApiErr::bad("the new agent key is empty"));
+        }
+        let roots = AgentClient::new(&r.url, &key).roots().await?;
+        if !roots.iter().any(|x| x.name == r.remote) {
+            return Err(ApiErr::bad(format!("the agent has no root {:?}", r.remote)));
+        }
+        sh.secrets
+            .set(&agent_secret(id), Some(&key))
+            .map_err(|e| ApiErr::bad(format!("cannot keep the key in the keyring: {e}")))?;
+    }
     if let Some(l) = ch.label.filter(|l| !l.trim().is_empty()) {
         r.label = l.trim().into();
     }

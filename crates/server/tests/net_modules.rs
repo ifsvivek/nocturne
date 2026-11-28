@@ -470,14 +470,18 @@ async fn sources_sign_in_three_ways_and_feed_the_gateway() {
         .call("POST", "/sources/quickconnect", Some(json!({"url": url_b})))
         .await;
     assert_eq!(code, 200, "{q}");
-    let (code, _) = s
+    let (code, v) = s
         .call(
             "POST",
             "/sources/quickconnect/complete",
             Some(json!({"url": url_b, "secret": q["secret"]})),
         )
         .await;
-    assert_eq!(code, 409, "not approved yet");
+    assert_eq!(
+        (code, &v["pending"]),
+        (202, &json!(true)),
+        "not approved yet"
+    );
     let pw_b = env_value("NOCTURNE_JF_TEST_ENV_2", "NOCTURNE_JF_TEST_ALICE_PW");
     let alice_b = nocturne_jellyfin_user::UserClient::authenticate_by_name(&url_b, "alice", &pw_b)
         .await

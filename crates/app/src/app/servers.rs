@@ -9,7 +9,9 @@ use iced::widget::{Column, column, container, row, text, text_input};
 use iced::{Alignment, Element, Length, Subscription, Task};
 use nocturne_core::gateway::TokenInfo;
 use nocturne_core::server::types::{MediaKind, Release};
-use nocturne_core::server::{Candidate, Event, MediaRequest, QueueItem, Status, Title};
+use nocturne_core::server::{
+    Candidate, DownloadsConfig, Event, MediaRequest, QueueItem, Status, Title,
+};
 use nocturne_core::server_client::{
     self as sc, Client, Error, Feed, Found, GatewayStatus, LOCAL, QueueAct, ServerList, Source,
     StorageRoot, Target,
@@ -99,6 +101,10 @@ pub enum Msg {
     Open(Tab),
     Close,
     Queue(Result<Vec<QueueItem>, String>),
+    /// `[downloads]` of the server (its peer-source switches are on the Downloads page).
+    DlConfig(Result<DownloadsConfig, String>),
+    /// Switch `dht`, `lsd` or `upnp`.
+    DlSwitch(&'static str, bool),
     Titles(Result<Vec<Title>, String>),
     Requests(Result<Vec<MediaRequest>, String>),
     Storage(Result<Vec<StorageRoot>, String>),
@@ -155,6 +161,7 @@ pub struct State {
     pub(super) live: bool,
     pub(super) page: Option<Tab>,
     pub(super) queue: Vec<QueueItem>,
+    pub(super) dl_cfg: Option<DownloadsConfig>,
     pub(super) titles: Vec<Title>,
     pub(super) kind: Option<MediaKind>,
     pub(super) filter: String,
@@ -580,6 +587,32 @@ impl App {
                     Err(e) => s.page_note = Some(e),
                 }
             }
+            Msg::DlConfig(r) => match r {
+                Ok(c) => s.dl_cfg = Some(c),
+                Err(e) => s.page_note = Some(e),
+            },
+            Msg::DlSwitch(key, on) => {
+                if let Some(c) = &mut s.dl_cfg {
+                    match key {
+                        "dht" => c.dht = on,
+                        "lsd" => c.lsd = on,
+                        _ => c.upnp = on,
+                    }
+                }
+                let t = s.active();
+                return call(
+                    t,
+                    QUICK,
+                    move |c| async move { c.set_downloads_switch(key, on).await },
+                    Msg::Done,
+                )
+                .chain(call(
+                    s.active(),
+                    QUICK,
+                    |c| async move { c.downloads_config().await },
+                    Msg::DlConfig,
+                ));
+            }
             Msg::Titles(r) => {
                 s.loading = false;
                 match r {
@@ -806,6 +839,7 @@ impl App {
         s.page = None;
         s.live = false;
         s.queue.clear();
+        s.dl_cfg = None;
         s.titles.clear();
         s.requests.clear();
         s.storage.clear();
@@ -817,7 +851,15 @@ impl App {
         let t = self.ns.active();
         self.ns.loading = true;
         match tab {
-            Tab::Downloads => call(t, QUICK, |c| async move { c.queue().await }, Msg::Queue),
+            Tab::Downloads => Task::batch([
+                call(
+                    t.clone(),
+                    QUICK,
+                    |c| async move { c.downloads_config().await },
+                    Msg::DlConfig,
+                ),
+                call(t, QUICK, |c| async move { c.queue().await }, Msg::Queue),
+            ]),
             Tab::Library => {
                 let k = self.ns.kind;
                 call(

@@ -65,6 +65,8 @@ The complete list is in [docs/FEATURES.md](docs/FEATURES.md).
 
 Linux on x86_64 under Wayland is the supported platform. Arch is the primary test target.
 
+From 0.7.5 there are two Linux packages: `nocturne`, the desktop app, depends on `nocturne-server`, the headless server (library manager, downloads, gateway, web dashboard), so installing the app brings both. A headless machine (a NAS, a home server) installs only `nocturne-server` from the same repositories (`sudo pacman -Syu nocturne-server`, `sudo apt install nocturne-server`, `sudo dnf install nocturne-server`), then runs `nocturne-server install` to start it as a user service and print the dashboard address.
+
 <details>
 <summary><strong>Arch Linux and derivatives</strong> (package repository, recommended)</summary>
 

@@ -24,10 +24,10 @@ const files = (d) => readdirSync(d).flatMap((f) => (statSync(join(d, f)).isDirec
 const read = (dir, f) => readFileSync(join(dir, f), "utf8");
 // Site files only: repo/ holds the generated, signed package repositories (checksums, upstream XML namespaces), not site copy.
 const own = (d) => files(d).filter((f) => !f.startsWith(join(d, "repo/")));
-let off, on, prev, v03, v04, v051, v052, v060, v070;
+let off, on, prev, v03, v04, v051, v052, v060, v070, v075;
 // prev: the same site while VERSION was 0.2.0, when every new-in-0.3 claim must carry its "Coming in 0.3" mark.
 // v03 / v04: the page just before and just after 0.4.0 ships, for the 0.4 marks.
-before(() => { off = build(false); on = build(true); prev = build(true, "0.2.0"); v03 = build(true, "0.3.0"); v04 = build(true, "0.4.0"); v051 = build(true, "0.5.1"); v052 = build(true, "0.5.2"); v060 = build(true, "0.6.0"); v070 = build(true, "0.7.0"); });
+before(() => { off = build(false); on = build(true); prev = build(true, "0.2.0"); v03 = build(true, "0.3.0"); v04 = build(true, "0.4.0"); v051 = build(true, "0.5.1"); v052 = build(true, "0.5.2"); v060 = build(true, "0.6.0"); v070 = build(true, "0.7.0"); v075 = build(true, "0.7.5"); });
 
 test("RELEASED=false: no repo or release links, coming soon", () => {
   for (const f of ["index.html", "privacy.html", "404.html", "repo.html"]) {
@@ -168,6 +168,18 @@ test("0.7.0 copy appears only from 0.7.0, without a mark", () => {
   }
   assert.ok(!/Coming in/.test(read(v070, "index.html")));
   assert.ok(read(v070, "index.html").includes("Early software, version 0.7.0."));
+});
+
+test("0.7.5: the split packages (nocturne needs nocturne-server; headless takes only the server) appear only from 0.7.5", () => {
+  const NEW = ["Headless server", "nocturne-server install", "nocturne-server_0.7.5_amd64.deb", "nocturne-server-0.7.5-1.fc45.x86_64.rpm", "releases/download/v0.7.5/nocturne-server_0.7.5_amd64.deb"];
+  for (const s of NEW) {
+    assert.ok(read(v075, "index.html").includes(s), `0.7.5 index: ${s}`);
+    assert.ok(!read(v070, "index.html").includes(s), `0.7.0 must not show: ${s}`);
+  }
+  for (const s of ["sudo apt install ./nocturne-server_0.7.5_amd64.deb ./nocturne_0.7.5_amd64.deb", "sudo dnf install ./nocturne-server-0.7.5-1.fc45.x86_64.rpm ./nocturne-0.7.5-1.fc45.x86_64.rpm", "brings <code>nocturne-server</code>"]) {
+    assert.ok(read(v075, "repo.html").includes(s), `0.7.5 repo: ${s}`);
+    assert.ok(!read(v070, "repo.html").includes(s), `0.7.0 repo must not show: ${s}`);
+  }
 });
 
 test("content hygiene: no em dashes, no GPU model or compositor advice, every img has alt and size", () => {

@@ -319,14 +319,18 @@ impl State {
         let now = Instant::now();
         let bound = self.bound();
         let port = bound.first().map_or(cfg.gw.port, |a| a.port());
-        let host = crate::server::lan_host(cfg.gw.binding);
+        let addresses: Vec<String> = crate::server::lan_hosts(cfg.gw.binding)
+            .iter()
+            .map(|h| nocturne_core::gateway::address_url(cfg.gw.binding, &h.to_string(), port))
+            .collect();
         Status {
             version: nocturne_core::gateway::ADVERTISED_VERSION.into(),
             server_id: self.users.server_id(),
             binding: cfg.gw.binding,
             tls: cfg.gw.tls(),
             listening: bound.iter().map(|a| a.to_string()).collect(),
-            address: nocturne_core::gateway::address_url(cfg.gw.binding, &host, port),
+            address: addresses[0].clone(),
+            addresses,
             user_name: self.users.name(),
             devices: self.tokens.len(),
             pending_codes: self.qc.pending(now),

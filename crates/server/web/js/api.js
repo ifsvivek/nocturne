@@ -17,7 +17,21 @@ export class ApiError extends Error {
 let onUnauthorized = () => {};
 export function setUnauthorizedHandler(fn) { onUnauthorized = fn; }
 
+// Module states from /status, kept current by health events: a route of a module that is not running answers 503 here, without a request (and without a console error).
+const mods = new Map();
+export function setModules(list) {
+  for (const m of list || []) mods.set(m.name, m);
+}
+export const moduleState = (name) => mods.get(name);
+export async function refreshModules() {
+  const s = await api("GET", "/status");
+  setModules(s.modules);
+  return s;
+}
+
 export async function api(method, path, body) {
+  const mod = mods.get(path.split(/[/?]/)[1]);
+  if (mod && !mod.running) throw new ApiError(503, "That module is switched off.");
   const headers = { Accept: "application/json" };
   const t = token.get();
   if (t) headers.Authorization = `Bearer ${t}`;
@@ -43,6 +57,9 @@ export async function api(method, path, body) {
     if (r.status === 401 && !path.startsWith("/auth/login") && !path.startsWith("/setup")) onUnauthorized();
     throw new ApiError(r.status, msg);
   }
+  if (path === "/status" && data && data.modules) setModules(data.modules);
+  // Modules start and stop during PUT /config; know their states before the next page asks.
+  if (method === "PUT" && path === "/config") await refreshModules().catch(() => {});
   return data;
 }
 
@@ -105,3 +122,5 @@ export function disconnectEvents() {
   socket = null;
   if (s) s.close();
 }
+
+onEvent("health", (m) => m && setModules([m]));

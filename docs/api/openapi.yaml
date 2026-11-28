@@ -396,11 +396,12 @@ paths:
         "200": {description: ok, content: {application/json: {schema: {type: object, properties: {code: {type: string}, secret: {type: string}}}}}}
   /api/v1/sources/quickconnect/complete:
     post:
-      summary: Quick Connect step 2; 409 while the code is not approved yet (ask again)
-      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [url, secret], properties: {url: {type: string}, secret: {type: string}, label: {type: string}}}}}}
+      summary: Quick Connect step 2; 202 while the code is not approved yet (ask again). With `id`, signs that Jellyfin source in again (keeps its id, label and switch; `url` is ignored) instead of adding one.
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [secret], properties: {url: {type: string, description: required without id}, secret: {type: string}, label: {type: string}, id: {type: integer, description: a source to sign in again}}}}}}
       responses:
-        "200": {description: added, content: {application/json: {schema: {$ref: "#/components/schemas/Saved"}}}}
-        "409": {description: not approved yet, or already a source}
+        "200": {description: added or signed in again, content: {application/json: {schema: {$ref: "#/components/schemas/Saved"}}}}
+        "202": {description: not approved yet, content: {application/json: {schema: {type: object, properties: {pending: {type: boolean}}}}}}
+        "409": {description: already a source, or the address is now a different server}
   /api/v1/sources/{id}:
     get:
       summary: One source with its last health
@@ -434,7 +435,7 @@ paths:
 
   /api/v1/gateway/status:
     get:
-      summary: The Jellyfin-compatible gateway (module gateway; administrators), as the 0.7 control socket reported it
+      summary: "The Jellyfin-compatible gateway (module gateway; administrators), as the 0.7 control socket reported it; `addresses` lists every URL clients can use (each LAN address in lan mode, and a quick tunnel's public address while it exposes the gateway), `address` is the first"
       responses:
         "200": {description: ok, content: {application/json: {schema: {type: object}}}}
   /api/v1/gateway/restart:
@@ -522,11 +523,12 @@ paths:
       responses:
         "200": {description: ok, content: {application/json: {schema: {$ref: "#/components/schemas/StorageRoot"}}}}
     put:
-      summary: Change a root's label or role
+      summary: Change a root's label or role, or give an agent root a new agent key (checked against the agent before it replaces the old one in the keyring)
       parameters: [{$ref: "#/components/parameters/Id"}]
-      requestBody: {required: true, content: {application/json: {schema: {type: object, properties: {label: {type: string}, role: {$ref: "#/components/schemas/StorageRole"}}}}}}
+      requestBody: {required: true, content: {application/json: {schema: {type: object, properties: {label: {type: string}, role: {$ref: "#/components/schemas/StorageRole"}, key: {type: string, description: agent roots only}}}}}}
       responses:
         "200": {description: ok, content: {application/json: {schema: {$ref: "#/components/schemas/Saved"}}}}
+        "400": {description: "a key for a root that is not an agent, or the agent refused it"}
     delete:
       summary: Forget a storage root and its login (files untouched)
       parameters: [{$ref: "#/components/parameters/Id"}]
@@ -657,7 +659,8 @@ components:
         targets: {type: array, items: {type: string}, description: dashboard and gateway addresses a token tunnel's hostnames should point at}
         token_set: {type: boolean}
         restarts: {type: integer}
-        error: {type: [string, "null"]}
+        error: {type: [string, "null"], description: cleared when the module is switched off}
+        trusted_proxy_missing: {type: array, items: {type: string, enum: [http, gateway]}, description: "sections without trusted_proxy = \"127.0.0.1\": behind cloudflared every visitor comes from loopback; set it so sign-in limits count per visitor (the proxy then gets only the global connection cap)"}
     FoundServer:
       type: object
       properties: {kind: {type: string, enum: [jellyfin, nocturne]}, id: {type: string}, name: {type: string}, address: {type: string}}
@@ -708,6 +711,13 @@ components:
             seed_ratio: {type: number, default: 1.0}
             seed_hours: {type: integer, default: 168}
             limits: {$ref: "#/components/schemas/Limits"}
+            listen_port: {type: [integer, "null"], description: "incoming peer port; null = the first free one of 6881-6889"}
+            bind_interface: {type: [string, "null"], description: "bind every torrent socket to this interface (a VPN's wg0); the engine does not start, or pauses, without it"}
+            dht: {type: boolean, default: true}
+            lsd: {type: boolean, default: false, description: local service discovery (LAN multicast)}
+            upnp: {type: boolean, default: false, description: UPnP port forwarding on the router}
+            max_active_downloads: {type: integer, default: 0, description: "0 = no limit"}
+            max_active_seeds: {type: integer, default: 0, description: "0 = no limit"}
         requests: {type: object, properties: {enabled: {type: boolean}, auto_approve: {type: boolean, default: true}}}
       additionalProperties:
         type: object

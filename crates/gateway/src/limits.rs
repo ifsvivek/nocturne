@@ -187,12 +187,14 @@ impl ConnLimits {
         }
     }
 
-    pub fn try_acquire(&self, ip: IpAddr) -> Option<ConnGuard> {
+    /// A slot for a connection from `ip`. The `trusted_proxy` (cloudflared, a reverse proxy) carries every visitor's traffic, so only the global cap applies to it.
+    pub fn try_acquire(&self, ip: IpAddr, trusted_proxy: Option<IpAddr>) -> Option<ConnGuard> {
         let ip = limit_key(ip);
+        let proxy = trusted_proxy.map(limit_key) == Some(ip);
         let permit = self.all.clone().try_acquire_owned().ok()?;
         let mut m = self.per_ip.lock().unwrap();
         let n = m.entry(ip).or_insert(0);
-        if *n >= MAX_CONNECTIONS_PER_IP {
+        if *n >= MAX_CONNECTIONS_PER_IP && !proxy {
             return None;
         }
         *n += 1;
@@ -381,18 +383,37 @@ mod tests {
     async fn connection_slots_free_on_drop() {
         let c = ConnLimits::new(3);
         let a = ip("10.0.0.1");
-        let g: Vec<_> = (0..3).map(|_| c.try_acquire(a).unwrap()).collect();
-        assert!(c.try_acquire(ip("10.0.0.2")).is_none(), "global cap");
+        let g: Vec<_> = (0..3).map(|_| c.try_acquire(a, None).unwrap()).collect();
+        assert!(c.try_acquire(ip("10.0.0.2"), None).is_none(), "global cap");
         drop(g);
-        assert!(c.try_acquire(a).is_some());
+        assert!(c.try_acquire(a, None).is_some());
         let c = ConnLimits::new(1000);
         let held: Vec<_> = (0..MAX_CONNECTIONS_PER_IP)
-            .map(|_| c.try_acquire(a).unwrap())
+            .map(|_| c.try_acquire(a, None).unwrap())
             .collect();
-        assert!(c.try_acquire(a).is_none(), "per-IP cap");
-        assert!(c.try_acquire(ip("10.0.0.2")).is_some());
+        assert!(c.try_acquire(a, None).is_none(), "per-IP cap");
+        assert!(c.try_acquire(ip("10.0.0.2"), None).is_some());
         drop(held);
-        assert!(c.try_acquire(a).is_some());
+        assert!(c.try_acquire(a, None).is_some());
+    }
+
+    #[tokio::test]
+    async fn the_trusted_proxy_gets_only_the_global_cap() {
+        let lo = ip("127.0.0.1");
+        let c = ConnLimits::new(MAX_CONNECTIONS_PER_IP + 10);
+        let held: Vec<_> = (0..MAX_CONNECTIONS_PER_IP + 10)
+            .map(|_| c.try_acquire(lo, Some(lo)).unwrap())
+            .collect();
+        assert!(c.try_acquire(lo, Some(lo)).is_none(), "global cap");
+        drop(held);
+        let held: Vec<_> = (0..MAX_CONNECTIONS_PER_IP)
+            .map(|_| c.try_acquire(lo, Some(ip("10.0.0.9"))).unwrap())
+            .collect();
+        assert!(
+            c.try_acquire(lo, Some(ip("10.0.0.9"))).is_none(),
+            "anyone else keeps the per-address cap"
+        );
+        drop(held);
     }
 
     #[test]

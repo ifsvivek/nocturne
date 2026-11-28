@@ -115,6 +115,19 @@ main { min-width: 0; }
 .empty { color: var(--text-2); padding: var(--s6); text-align: center; border: 1px dashed var(--hairline-strong); border-radius: var(--r-panel); }
 .note { border-left: 3px solid var(--warn); background: var(--glass); padding: var(--s3) var(--s4); border-radius: var(--r-xs); color: var(--text-2); font-size: 14px; }
 .error-box { border-left: 3px solid var(--danger); background: var(--danger-tint); padding: var(--s3) var(--s4); border-radius: var(--r-xs); }
+/* Rows of things with their actions (Servers): words never break inside; only addresses may. */
+.list { list-style: none; margin: 0; padding: 0; }
+.list > li { display: flex; gap: var(--s3); align-items: center; flex-wrap: wrap; padding: var(--s3) 0; border-top: 1px solid var(--hairline); }
+.list > li:first-child { border-top: 0; padding-top: 0; }
+.list .main { flex: 1 1 280px; min-width: 0; }
+.list .main > * + * { margin-top: 2px; }
+.url { font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
+.small { font-size: 13px; }
+.qc-code { font: 600 32px var(--mono); letter-spacing: 0.25em; color: var(--text); margin: 0; }
+.qc-code:empty { display: none; }
+.spinner { display: inline-block; width: 12px; height: 12px; border: 2px solid var(--hairline-strong); border-top-color: var(--accent); border-radius: 50%; vertical-align: -1px; animation: spin 0.8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
 
 /* Controls */
 .btn {
