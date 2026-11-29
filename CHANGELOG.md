@@ -1,24 +1,21 @@
 # Changelog
 
-All notable changes are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
+All notable changes to the desktop app (`nocturne`, tags `app-vX.Y.Z`) are documented here; the server has its own, [crates/server/CHANGELOG.md](crates/server/CHANGELOG.md). Up to 0.7.5 both were released together under `vX.Y.Z` and are both in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
 ### Added
-- Server: library folders are scanned for what is already in them. Adding a library (and Scan on the Storage page, Scan folders on the Library page, and every 6 hours) walks the folder read-only, matches each title folder by its `.nfo` ids or by name and year at the metadata providers, and adds the titles (monitored unless the library says otherwise) with their files recorded as on disk, so only missing episodes are searched and found files are upgraded only per profile, never replaced, moved or deleted. Folders nothing matched are listed under Library > Unmatched for a match by hand.
-- The server's gateway serves the library folders from the server's own index: Jellyfin apps browse them with details, posters, backdrops, logos, cast with photos and episode stills from TMDB (with your key), TVmaze and MusicBrainz, cached in the server's data folder (never next to your media), and stream information from ffprobe when it is installed. A title on a Jellyfin server and in a library folder is one item with two versions.
+- The app and the server are released apart from now on, each with its own version: the app under tags `app-vX.Y.Z` (this file), the server under `server-vX.Y.Z` ([crates/server/CHANGELOG.md](crates/server/CHANGELOG.md)). The `nocturne` packages depend on `nocturne-server` of any version; the app checks the server's API generation instead and Settings > NOCTURNE Servers says when a server is too old or too new for it. Settings > About and `nocturne --version` show the generations the app speaks.
+- Settings > NOCTURNE Servers has Update for this computer's server: it runs `nocturne-server update`, which replaces a per-user install itself or names the package manager's command.
 - Online details of local folders now also fetch cast, clear logos and episode stills; the gateway shows them to Jellyfin apps.
-- Quality profiles: a required term can list alternatives with `|` (for example `dual|multi audio|eng`); a release needs only one of them.
 - The app browses your NOCTURNE server's media: with a server in use (Settings > NOCTURNE Servers), its merged catalog becomes a source named "Media from <server>", with playback, artwork, resume and played/favourite (under the usual write settings) going through the server's gateway. The app gets its own gateway key from the server (`POST /api/v1/gateway/client-key`), kept in the keyring; the gateway password is never needed. If the app also connects directly to servers the NOCTURNE server has, it asks once: "Browse through the server (recommended)" switches those direct connections off until you change your mind, "Keep direct connections" leaves things as they were. A gateway that only accepts its own computer says how to allow other devices.
+
+### Changed
+- The in-app updater of a per-user install updates only the app (and its gateway companion); the server updates itself. The app tarball no longer contains `nocturne-server`, which has its own tarball and install script.
 
 ### Fixed
 - Home no longer shows grey loading placeholders forever when there is nothing to load. With no source at all, Home and the library pages offer to add a NOCTURNE server, a Jellyfin server or a local folder.
-- Gateway: local files play on every client, also without any Jellyfin server. PlaybackInfo reads the file with ffprobe (codecs, resolution, HDR type, bit rate, audio and subtitle tracks with languages, sidecar subtitles) and decides direct play, remux or transcode from the client's device profile as a Jellyfin server does. Transcodes are HLS (fMP4 or MPEG-TS segments) from the system `ffmpeg`: seeking restarts ffmpeg at the asked segment, audio track choice, HDR10/HLG tone-mapped to SDR, image subtitles burned in, the client's bit rate and size limits. Text subtitles (embedded or next to the file) are served as WebVTT, SRT or ASS. ffmpeg is optional and never bundled; without it local files play only where the client plays them directly. `[gateway.transcode]` in `server.toml`: `enabled` (default on), `hwaccel` = `none` (default), `vaapi`, `nvenc` or `qsv` (falls back to software when the encoder fails), `max_transcodes` (2), `cache_mb` (10240) and `cache_dir` (default `~/.cache/nocturne/server/transcode`). A transcode stops when the client stops, after 2 minutes without requests or on `DELETE /Videos/ActiveEncodings`; ffmpeg pauses when far ahead of the client.
-
-### Fixed
-- Gateway: a subtitle request for a local file no longer answers with the whole video file.
 - Settings > Gateway with the NOCTURNE server running on this computer no longer starts the old standalone gateway next to the server's one ("The gateway stopped (exit code 1). Another gateway may already hold the port."). When the server's gateway is on, or the standalone one is off, the page shows and controls the server's gateway: on/off, allowed connections, port, caching, remote control, per-server views, announce, status with every address, devices, Quick Connect, password and API keys. "Keep running when NOCTURNE is closed" reads "Runs inside the NOCTURNE server" there, and a still-installed 0.7 gateway service is offered for removal with one click. Without a local server nothing changes.
-- Gateway: a restart or a change of its listener settings no longer fails with "address already in use" on its own port and comes back only seconds later; the old listener is closed before the new one binds, and a bind that finds the port busy retries briefly.
 
 ## [0.7.5] - 2026-11-29
 
