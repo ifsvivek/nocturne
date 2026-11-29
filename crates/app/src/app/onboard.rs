@@ -71,7 +71,17 @@ impl App {
                 Target::Local(_) => "the server on this computer".into(),
                 _ => ns.active_name(),
             });
-        w.nocturne_jf = ns.sources.iter().filter(|s| s.kind == "jellyfin").count();
+        w.nocturne_media = ns
+            .media_source()
+            .and_then(|id| self.sources.get(id))
+            .map(|p| {
+                format!(
+                    "Its media shows in your library as \u{201C}{}\u{201D}.",
+                    p.label
+                )
+            })
+            .or_else(|| ns.media_note());
+        w.nocturne_dups = self.ns_offer_dups();
         w
     }
 
@@ -167,6 +177,7 @@ impl App {
                     }
                 }
                 Outcome::Look => tasks.push(self.ns_refresh()),
+                Outcome::Through(on) => tasks.push(self.ns_msg(super::servers::Msg::Through(on))),
                 Outcome::UseLocal => {
                     tasks.push(self.ns_msg(super::servers::Msg::Activate(LOCAL.into())))
                 }

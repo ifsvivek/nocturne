@@ -1342,12 +1342,13 @@ impl App {
     /// updates the one it already has: an account switch), gets a slot using this token, and Home shows.
     fn activate(&mut self, url: String, s: Session) -> Task<Message> {
         let url = url.trim_end_matches('/').to_string();
-        if self.gateway_owns(&s.server_id) {
+        // The server's catalog comes in through Settings > NOCTURNE Servers, which applies the duplicate rule; a hand-added gateway login would bypass it.
+        if self.gateway_owns(&s.server_id) && !self.ns.is_media_url(&url) {
             // The login was stored when it succeeded: take it back out of the keyring and the remembered accounts.
             let _ = nocturne_session::delete_account(&url, &s.user_id);
             nocturne_session::forget_account(&url, &s.user_id);
             let _ = nocturne_session::delete(&url);
-            self.toast("That address is NOCTURNE's own gateway, which already shows your sources. It cannot be added as a source.");
+            self.toast("That address is your NOCTURNE server's gateway. To browse its media, use Settings > NOCTURNE Servers > Browse through the server.");
             return Task::none();
         }
         let id = self.sources.upsert_server(&url, &s.user_id, &s.user_name);
@@ -2551,7 +2552,11 @@ impl App {
 
     /// The current page.
     fn page_view(&self) -> Element<'_, Message> {
-        match self.stack.last().map(|p| p.view) {
+        let view = self.stack.last().map(|p| p.view);
+        if matches!(view, Some(View::Home | View::Grid)) && self.nothing_to_browse() {
+            return self.no_sources_view();
+        }
+        match view {
             Some(View::Home) => self.home_page(),
             Some(View::Grid) => {
                 #[cfg(feature = "theme-engine")]

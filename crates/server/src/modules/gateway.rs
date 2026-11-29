@@ -205,14 +205,17 @@ impl Run {
         }
     }
 
-    async fn ask(&self, req: Request) -> Result<Response, ApiErr> {
-        let st = self
-            .0
+    async fn state(&self) -> Result<nocturne_gateway::state::State, ApiErr> {
+        self.0
             .lock()
             .await
             .as_ref()
             .map(|r| r.gw.st.clone())
-            .ok_or_else(|| ApiErr::bad("the gateway is not running"))?;
+            .ok_or_else(|| ApiErr::bad("the gateway is not running"))
+    }
+
+    async fn ask(&self, req: Request) -> Result<Response, ApiErr> {
+        let st = self.state().await?;
         Ok(nocturne_gateway::control::handle(&st, req).await.0)
     }
 }
@@ -231,6 +234,7 @@ impl Module for Gateway {
             .post("/password", regenerate)
             .post("/password/reveal", reveal)
             .post("/apikeys", create_key)
+            .post("/client-key", client_key)
     }
 
     fn start<'a>(&'a self, sh: &'a Shared) -> BoxFut<'a, Result<(), String>> {
@@ -353,4 +357,72 @@ async fn create_key(
 ) -> ApiResult<Value> {
     admin(&c)?;
     answer(module(&sh).ask(Request::CreateApiKey(b.name)).await?)
+}
+
+#[derive(Deserialize)]
+struct ClientKeyBody {
+    device: String,
+}
+
+/// The key name of an app device: `NOCTURNE app (<device>)`, the device name cut to fit the gateway's 64-character key names.
+fn client_key_name(device: &str) -> Result<String, ApiErr> {
+    let d = device.trim();
+    if d.is_empty() || d.chars().any(char::is_control) {
+        return Err(ApiErr::bad("device needs a name"));
+    }
+    Ok(format!(
+        "NOCTURNE app ({})",
+        d.chars().take(40).collect::<String>()
+    ))
+}
+
+/// `POST /gateway/client-key`: a gateway API key for the desktop app on `device`, so the app browses the merged catalog through the gateway without the gateway password. Any signed-in caller (the catalog is what the server shows its users anyway). One key per device: asking again replaces the old key, whose value was never stored. Also says where the gateway listens and which servers it merges (the app's duplicate rule).
+async fn client_key(
+    State(sh): State<Shared>,
+    Extension(_): Extension<Caller>,
+    Json(b): Json<ClientKeyBody>,
+) -> ApiResult<Value> {
+    let name = client_key_name(&b.device)?;
+    let st = module(&sh).state().await?;
+    let (key, _) = st.tokens.renew_api_key(&name).map_err(ApiErr::bad)?;
+    let s = st.status();
+    let cfg: GatewayCfg = sh.cfg().section(NAME);
+    let port = s
+        .listening
+        .first()
+        .and_then(|a| a.parse::<std::net::SocketAddr>().ok())
+        .map_or(cfg.gw.port, |a| a.port());
+    let upstreams: Vec<Value> = sources::list(&sh)
+        .into_iter()
+        .filter(|s| s.rec.enabled && s.rec.kind == SourceKind::Jellyfin)
+        .map(|s| json!({"url": s.rec.url, "server_id": s.rec.server_id}))
+        .collect();
+    Ok(Json(json!({
+        "key": key,
+        "name": name,
+        "server_id": s.server_id,
+        "port": port,
+        "tls": s.tls,
+        "binding": s.binding,
+        "upstreams": upstreams,
+    })))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn client_key_names_are_bounded_and_need_a_device() {
+        assert_eq!(
+            super::client_key_name(" desk ").unwrap(),
+            "NOCTURNE app (desk)"
+        );
+        assert!(super::client_key_name(" ").is_err() && super::client_key_name("a\nb").is_err());
+        assert!(
+            super::client_key_name(&"x".repeat(200))
+                .unwrap()
+                .chars()
+                .count()
+                <= 64
+        );
+    }
 }

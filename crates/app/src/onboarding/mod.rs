@@ -144,10 +144,12 @@ pub struct World {
     pub found: Option<Vec<Found>>,
     /// A network scan is running.
     pub scanning: bool,
-    /// The active NOCTURNE server's name, once it answered. Never a source: the app drives its pages.
+    /// The active NOCTURNE server's name, once it answered.
     pub nocturne: Option<String>,
-    /// Jellyfin servers the active NOCTURNE server connects to (their media is not browsed through it).
-    pub nocturne_jf: usize,
+    /// Where its media stands: the source it shows as, or why not yet.
+    pub nocturne_media: Option<String>,
+    /// Direct connections to servers it also has: browse through it or keep them (0: nothing to choose).
+    pub nocturne_dups: usize,
 }
 
 /// State of this computer's NOCTURNE server.
@@ -184,7 +186,8 @@ impl Default for World {
             found: None,
             scanning: false,
             nocturne: None,
-            nocturne_jf: 0,
+            nocturne_media: None,
+            nocturne_dups: 0,
         }
     }
 }
@@ -196,12 +199,17 @@ pub enum Outcome {
     AddServer,
     SetWrites(bool),
     SetSync(bool),
+    /// Browse the NOCTURNE server's media through it (`true`) or keep the direct connections.
+    Through(bool),
     Look,
     UseLocal,
     LocalSetup,
     SignIn(Option<String>),
     AddJellyfin(String),
-    Finish { skipped: bool, add_folders: bool },
+    Finish {
+        skipped: bool,
+        add_folders: bool,
+    },
 }
 
 /// How a trip to another screen ended; answers `AddFolders` / `AddServer`.
@@ -224,6 +232,7 @@ pub enum Item {
     Found(usize),
     EnterAddress,
     LookAgain,
+    Through(bool),
     Writes,
     Sync,
     NewsFolders,
@@ -324,6 +333,8 @@ impl Onboarding {
         self.mode == Mode::Upgrade
             || !matches!(self.choice, Some(FirstRun::Local | FirstRun::Nocturne))
             || !self.world.servers.is_empty()
+            // Its media plays through its gateway: watched marks and progress follow the same switches.
+            || self.world.nocturne.is_some()
     }
 
     fn go(&mut self, to: Step, dir: f32) {
@@ -366,7 +377,11 @@ impl Onboarding {
             ],
             Step::SetUp if self.choice == Some(FirstRun::Nocturne) => {
                 if self.world.nocturne.is_some() {
-                    return vec![Item::Next];
+                    return if self.world.nocturne_dups > 0 {
+                        vec![Item::Through(true), Item::Through(false), Item::Next]
+                    } else {
+                        vec![Item::Next]
+                    };
                 }
                 let mut v = vec![];
                 if matches!(self.world.local, Some(Local::Ready | Local::NeedsSetup)) {
@@ -453,6 +468,7 @@ impl Onboarding {
             },
             Item::EnterAddress => self.ask(Return::Nocturne, Outcome::SignIn(None)),
             Item::LookAgain => self.outcomes.push(Outcome::Look),
+            Item::Through(on) => self.outcomes.push(Outcome::Through(on)),
             Item::AddFolders => self.ask(Return::Folders, Outcome::AddFolders),
             Item::AddServer => self.ask(Return::Server, Outcome::AddServer),
             Item::Writes => {
@@ -948,7 +964,7 @@ mod tests {
     }
 
     #[test]
-    fn connected_nocturne_server_moves_focus_on_and_hides_write_switches() {
+    fn connected_nocturne_server_moves_focus_on_and_shows_write_switches() {
         let mut o = fresh();
         to_setup(&mut o, FirstRun::Nocturne);
         let mut w = nocturne_world(Some(Local::Ready), vec![]);
@@ -964,7 +980,41 @@ mod tests {
         assert_eq!(o.focused(), Item::Next, "connected: Continue");
         o.update(Msg::Press(o.focus));
         assert_eq!(o.step, Step::Behave);
-        assert!(!o.server_in_play(), "no Jellyfin server: no write switches");
+        assert!(
+            o.server_in_play(),
+            "its media plays through it: the write switches apply"
+        );
+        let mut o = fresh();
+        to_setup(&mut o, FirstRun::Nocturne);
+        o.update(Msg::Press(o.at_item(Item::Next)));
+        assert!(!o.server_in_play(), "nothing connected: no write switches");
+    }
+
+    #[test]
+    fn duplicate_connections_ask_through_or_direct() {
+        let mut o = fresh();
+        to_setup(&mut o, FirstRun::Nocturne);
+        let mut w = nocturne_world(Some(Local::Ready), vec![]);
+        w.nocturne = Some("the server on this computer".into());
+        w.nocturne_dups = 2;
+        o.set_world(w.clone());
+        assert_eq!(
+            o.items(),
+            vec![Item::Through(true), Item::Through(false), Item::Next]
+        );
+        assert_eq!(o.focused(), Item::Through(true));
+        take(&mut o);
+        o.update(Msg::Press(1));
+        assert_eq!(take(&mut o), vec![Outcome::Through(false)]);
+        w.nocturne_dups = 0;
+        o.set_world(w);
+        assert_eq!(o.items(), vec![Item::Next]);
+    }
+
+    impl Onboarding {
+        fn at_item(&self, i: Item) -> usize {
+            self.items().iter().position(|x| *x == i).unwrap()
+        }
     }
 
     #[test]

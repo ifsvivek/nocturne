@@ -175,7 +175,9 @@ impl Preview {
                 }
                 Outcome::UseLocal => {
                     w.nocturne = Some("the server on this computer".into());
-                    w.nocturne_jf = 1;
+                    w.nocturne_media =
+                        Some("Its media shows in your library as \u{201C}Media from this computer\u{201D}.".into());
+                    w.nocturne_dups = 1;
                     self.o.set_world(w);
                 }
                 Outcome::SignIn(_) => {
@@ -194,6 +196,7 @@ impl Preview {
                 Outcome::SetWrites(_)
                 | Outcome::SetSync(_)
                 | Outcome::Look
+                | Outcome::Through(_)
                 | Outcome::LocalSetup => {}
                 Outcome::Finish { .. } => return self.quit(),
             }

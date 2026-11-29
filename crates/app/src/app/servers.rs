@@ -8,6 +8,7 @@ use crate::widget::{action_button, chip};
 use iced::widget::{Column, Id, column, container, operation, row, text, text_input};
 use iced::{Alignment, Element, Length, Subscription, Task};
 use nocturne_core::gateway::TokenInfo;
+use nocturne_core::profile::ProfileKind;
 use nocturne_core::server::types::{MediaKind, Release};
 use nocturne_core::server::{
     Candidate, DownloadsConfig, Event, MediaRequest, QueueItem, Status, Title,
@@ -16,6 +17,8 @@ use nocturne_core::server_client::{
     self as sc, Client, Error, Feed, Found, GatewayStatus, LOCAL, QueueAct, ServerList, Source,
     StorageRoot, Target,
 };
+use nocturne_core::source::SourceId;
+use nocturne_jellyfin_user::{Session, UserClient};
 use std::collections::HashMap;
 use std::time::Duration;
 
@@ -139,6 +142,20 @@ pub enum Msg {
     Discovered(Result<Vec<Found>, String>),
     /// Put a found server's address in the add card and check it.
     UseFound(String),
+    /// The active server's catalog, ready to become a source, or why it cannot.
+    Media(Result<Box<Offer>, String>),
+    /// Browse through the server (`true`) or keep the direct connections.
+    Through(bool),
+}
+
+/// The active server's catalog as a Jellyfin-style source: the gateway address, a session made from the app's gateway key, and the servers the gateway merges.
+#[derive(Clone, Debug)]
+pub struct Offer {
+    server: String,
+    url: String,
+    label: String,
+    session: Session,
+    upstreams: Vec<sc::Upstream>,
 }
 
 #[derive(Default)]
@@ -183,6 +200,12 @@ pub struct State {
     /// Servers found on the network (Jellyfin, and NOCTURNE ones not in the list yet); `None` while nobody looked.
     pub(super) found: Option<Vec<Found>>,
     pub(super) scanning: bool,
+    /// The catalog of the active server, held back until the user chooses (it has servers the app also reaches directly).
+    offer: Option<Box<Offer>>,
+    /// Why the active server's catalog is not shown, if it is not.
+    media_note: Option<String>,
+    /// The server whose catalog was asked for in this run (once per run; choosing "Browse through the server" asks again).
+    media_asked: Option<String>,
 }
 
 fn err(e: Error) -> String {
@@ -260,6 +283,22 @@ impl State {
                 .into(),
             None => String::new(),
         }
+    }
+
+    /// `url` is the gateway address of the server's catalog source (the gateway loop rule lets it through).
+    pub fn is_media_url(&self, url: &str) -> bool {
+        self.list.media.as_ref().is_some_and(|m| m.url == url)
+            || self.offer.as_ref().is_some_and(|o| o.url == url)
+    }
+
+    /// The source profile showing the server's catalog.
+    pub fn media_source(&self) -> Option<SourceId> {
+        self.list.media.as_ref().map(|m| SourceId(m.source))
+    }
+
+    /// What Home says while the server's catalog is not there yet.
+    pub fn media_note(&self) -> Option<String> {
+        self.media_note.clone()
     }
 }
 
@@ -400,10 +439,14 @@ impl App {
                     && s.found.is_none()
                     && on("discovery")
                     && (self.settings_open || self.ob.is_some());
-                // First-run setup says whether the newly active server has Jellyfin sources.
-                let jf = active && self.ob.is_some() && on("sources");
                 let who = s.target(&k);
-                s.status.insert(k, r.map(|b| *b));
+                s.status.insert(k.clone(), r.map(|b| *b));
+                let media = if active {
+                    self.ns_media_want(k)
+                } else {
+                    Task::none()
+                };
+                let s = &mut self.ns;
                 // A page whose module went away closes.
                 if let Some(p) = s.page
                     && !s.module_on(p.module())
@@ -411,7 +454,7 @@ impl App {
                 {
                     s.page = None;
                 }
-                let mut tasks = vec![];
+                let mut tasks = vec![media];
                 if scan {
                     s.scanning = true;
                     tasks.push(call(
@@ -419,14 +462,6 @@ impl App {
                         QUICK,
                         |c| async move { c.discover().await },
                         Msg::Discovered,
-                    ));
-                }
-                if jf {
-                    tasks.push(call(
-                        s.active(),
-                        QUICK,
-                        |c| async move { c.sources().await },
-                        Msg::Sources,
                     ));
                 }
                 return Task::batch(tasks);
@@ -547,20 +582,58 @@ impl App {
                 s.tokens.remove(&k);
                 s.status.remove(&k);
                 s.list.remove(&k);
+                let media = self.ns_drop_media(Some(&k));
                 self.ns_save();
                 self.ns_reset_page();
-                return call(
-                    revoke,
-                    QUICK,
-                    |c| async move { c.logout().await },
-                    |_| Msg::Done(Ok(())),
-                );
+                return Task::batch([
+                    media,
+                    call(
+                        revoke,
+                        QUICK,
+                        |c| async move { c.logout().await },
+                        |_| Msg::Done(Ok(())),
+                    ),
+                ]);
             }
             Msg::Activate(k) => {
                 s.list.active = Some(k.clone());
+                // The previous server's catalog leaves with it.
+                let media = self.ns_drop_media(None);
                 self.ns_save();
                 self.ns_reset_page();
-                return self.ns_probe(k);
+                return Task::batch([media, self.ns_probe(k)]);
+            }
+            Msg::Media(r) => {
+                s.media_asked = s.list.active.clone();
+                match r {
+                    Ok(o) if s.list.active.as_deref() == Some(o.server.as_str()) => {
+                        s.media_note = None;
+                        let dups = self.ns_duplicates(&o);
+                        if dups.is_empty() || self.ns.list.through == Some(true) {
+                            return self.ns_use_media(*o, dups);
+                        }
+                        self.ns.offer = Some(o);
+                    }
+                    Ok(_) => {} // the user moved on to another server
+                    Err(e) => s.media_note = Some(e),
+                }
+            }
+            Msg::Through(on) => {
+                s.list.through = Some(on);
+                self.ns_save();
+                if !on {
+                    self.ns.offer = None;
+                    return self.ns_drop_media(None);
+                }
+                if let Some(o) = self.ns.offer.take() {
+                    let dups = self.ns_duplicates(&o);
+                    return self.ns_use_media(*o, dups);
+                }
+                self.ns.media_asked = None;
+                return match self.ns.list.active.clone() {
+                    Some(k) => self.ns_media_want(k),
+                    None => Task::none(),
+                };
             }
             Msg::Dashboard(k) => {
                 if let Some(t) = s.target(&k) {
@@ -869,6 +942,177 @@ impl App {
         s.releases = None;
     }
 
+    // ---- the active server's catalog as a source ----
+
+    /// The active server `key` answered: fetch its catalog as a source unless it already is one, the user kept the direct connections, or it was asked for in this run.
+    fn ns_media_want(&mut self, key: String) -> Task<Message> {
+        let s = &mut self.ns;
+        let Some(Ok(st)) = s.status.get(&key) else {
+            return Task::none();
+        };
+        let have = s.list.media.as_ref().is_some_and(|m| m.server == key)
+            && s.media_source()
+                .is_some_and(|id| self.sources.get(id).is_some());
+        if have
+            || st.setup_needed
+            || s.list.through == Some(false)
+            || s.media_asked.as_deref() == Some(key.as_str())
+            || s.offer.is_some()
+        {
+            return Task::none();
+        }
+        if !sc::module_on(st, "gateway") {
+            s.media_note = Some("Switch on the server's gateway (its dashboard or Settings > Gateway) to browse its media here.".into());
+            return Task::none();
+        }
+        let Some(t) = s.target(&key) else {
+            return Task::none();
+        };
+        s.media_asked = Some(key.clone());
+        s.media_note = Some(format!(
+            "Connecting to the media of {}\u{2026}",
+            s.active_name()
+        ));
+        let fallback = s.active_name();
+        run(
+            async move {
+                let k = client(&t, QUICK)?
+                    .client_key(&sc::device_name())
+                    .await
+                    .map_err(err)?;
+                let url = sc::gateway_url(&t, &k).ok_or("The server's address has no host.")?;
+                let local = matches!(t, Target::Local(_));
+                let info = UserClient::anonymous(&url)
+                    .map_err(|e| e.to_string())?
+                    .public_info()
+                    .await
+                    .map_err(|_| sc::unreachable_hint(local, &k, &url))?;
+                let blank = Session {
+                    access_token: k.key.clone(),
+                    user_id: String::new(),
+                    server_id: info.id,
+                    user_name: String::new(),
+                    is_admin: false,
+                };
+                let mut session = UserClient::from_session(&url, &blank)
+                    .map_err(|e| e.to_string())?
+                    .me(blank)
+                    .await
+                    .map_err(|e| format!("The server's gateway refused the app's key ({e})."))?;
+                // The gateway user administers nothing the app could show; the admin pages stay with real servers.
+                session.is_admin = false;
+                let name = if info.server_name.is_empty() {
+                    fallback
+                } else {
+                    info.server_name
+                };
+                Ok(Box::new(Offer {
+                    server: key,
+                    url,
+                    label: format!("Media from {name}"),
+                    session,
+                    upstreams: k.upstreams,
+                }))
+            },
+            |r| Message::Servers(Msg::Media(r)),
+        )
+    }
+
+    /// The enabled direct server sources that the catalog `o` also merges (the loop rule).
+    /// Direct connections to servers the held-back catalog also has (0: nothing to choose).
+    pub(super) fn ns_offer_dups(&self) -> usize {
+        self.ns
+            .offer
+            .as_deref()
+            .map_or(0, |o| self.ns_duplicates(o).len())
+    }
+
+    fn ns_duplicates(&self, o: &Offer) -> Vec<SourceId> {
+        let mine = self.ns.media_source();
+        let direct: Vec<(SourceId, &str, Option<&str>)> = self
+            .sources
+            .profiles
+            .iter()
+            .filter(|p| p.enabled && Some(p.id) != mine)
+            .filter_map(|p| match &p.kind {
+                ProfileKind::Jellyfin { url, .. } if *url != o.url => Some((
+                    p.id,
+                    url.as_str(),
+                    self.sessions.get(&p.id).map(|(_, s)| s.server_id.as_str()),
+                )),
+                _ => None,
+            })
+            .collect();
+        sc::duplicates(direct, &o.upstreams)
+    }
+
+    /// The catalog becomes a source named "Media from <server>" (its key in the keyring like any source token); the direct duplicates are switched off until browsing through the server stops.
+    fn ns_use_media(&mut self, o: Offer, dups: Vec<SourceId>) -> Task<Message> {
+        // ponytail: keyring writes on the UI thread, as the NOCTURNE server sign-in does.
+        if let Err(e) = nocturne_session::remember_login(&o.url, &o.session) {
+            self.ns.media_note = Some(format!("The keyring refused the server's key: {e}"));
+            return Task::none();
+        }
+        let mut tasks = vec![];
+        for id in dups {
+            tasks.push(self.set_source_enabled(id, false));
+            if !self.ns.list.hidden.contains(&id.0) {
+                self.ns.list.hidden.push(id.0);
+            }
+        }
+        let id = self
+            .sources
+            .upsert_server(&o.url, &o.session.user_id, &o.session.user_name);
+        if let Some(p) = self.sources.profiles.iter_mut().find(|p| p.id == id) {
+            p.label = o.label.clone();
+        }
+        self.ns.list.media = Some(sc::MediaSource {
+            server: o.server,
+            source: id.0,
+            url: o.url.clone(),
+        });
+        self.ns_save();
+        tasks.push(self.activate(o.url, o.session));
+        Task::batch(tasks)
+    }
+
+    /// Stop showing the server's catalog: its source goes (with its key), the hidden direct sources come back. `server`: only when it belongs to that server.
+    fn ns_drop_media(&mut self, server: Option<&str>) -> Task<Message> {
+        self.ns.offer = None;
+        self.ns.media_note = None;
+        self.ns.media_asked = None;
+        let Some(m) = self
+            .ns
+            .list
+            .media
+            .take_if(|m| server.is_none_or(|k| k == m.server))
+        else {
+            return Task::none();
+        };
+        let back = self.ns_unhide();
+        Task::batch([back, self.remove_source(SourceId(m.source))])
+    }
+
+    /// The direct sources switched off for the server's catalog, on again.
+    fn ns_unhide(&mut self) -> Task<Message> {
+        let ids = std::mem::take(&mut self.ns.list.hidden);
+        self.ns_save();
+        Task::batch(
+            ids.into_iter()
+                .map(|i| self.set_source_enabled(SourceId(i), true)),
+        )
+    }
+
+    /// Source `id` is being removed (Settings > Sources): if it is the server's catalog, the user does not want it, so the direct sources come back and it is not fetched again.
+    pub(super) fn ns_media_removed(&mut self, id: SourceId) -> Task<Message> {
+        if self.ns.media_source() != Some(id) {
+            return Task::none();
+        }
+        self.ns.list.media = None;
+        self.ns.list.through = Some(false);
+        self.ns_unhide()
+    }
+
     /// Fetch what page `tab` shows.
     fn ns_load(&mut self, tab: Tab) -> Task<Message> {
         let t = self.ns.active();
@@ -993,6 +1237,9 @@ impl App {
                     )],
                 ),
             );
+        }
+        if s.list.active.is_some() {
+            col = col.push(self.ns_media_card());
         }
         if s.scanning || s.found_nocturne().next().is_some() {
             col = col.push(self.ns_found_card());
@@ -1167,6 +1414,70 @@ impl App {
             buttons = buttons.push(e);
         }
         container(body.push(buttons.wrap().vertical_spacing(t::S2)))
+            .padding(t::S4 + 2.0)
+            .width(Length::Fill)
+            .style(style::card)
+            .into()
+    }
+
+    /// How the app browses the active server's media: through the server (its catalog is one source) or with the direct connections the app already has.
+    fn ns_media_card(&self) -> El<'_> {
+        let s = &self.ns;
+        let shown = s
+            .media_source()
+            .and_then(|id| self.sources.get(id))
+            .map(|p| p.label.clone());
+        let through = shown.is_some();
+        let direct = !through && s.list.through == Some(false);
+        let mut col = column![
+            text("Media from this server").size(t::BODY).font(t::semibold()),
+            note("Through the server you see its merged catalog once, and playback, artwork and resume go through it; direct connections reach each Jellyfin server yourself.".into()),
+        ]
+        .spacing(t::S3);
+        if let Some(o) = &s.offer {
+            let n = self.ns_duplicates(o).len();
+            col = col.push(note(format!(
+                "You also connect directly to {n} of the servers it has. Pick one way, so titles do not show twice."
+            )));
+        }
+        col = col.push(
+            row![
+                action_button(
+                    "Browse through the server (recommended)",
+                    through || s.offer.is_some(),
+                    false,
+                    false,
+                    s.busy,
+                    Message::Servers(Msg::Through(true)),
+                ),
+                action_button(
+                    "Keep direct connections",
+                    direct,
+                    false,
+                    false,
+                    s.busy,
+                    Message::Servers(Msg::Through(false)),
+                ),
+            ]
+            .spacing(t::S2)
+            .wrap()
+            .vertical_spacing(t::S2),
+        );
+        if let Some(l) = shown {
+            let hidden = s.list.hidden.len();
+            col = col.push(note(if hidden == 0 {
+                format!("Shown as \u{201C}{l}\u{201D} in your sources.")
+            } else {
+                format!(
+                    "Shown as \u{201C}{l}\u{201D} in your sources; {hidden} direct connection{} to the same servers {} switched off meanwhile.",
+                    if hidden == 1 { "" } else { "s" },
+                    if hidden == 1 { "is" } else { "are" }
+                )
+            }));
+        } else if let Some(n) = &s.media_note {
+            col = col.push(note(n.clone()));
+        }
+        container(col)
             .padding(t::S4 + 2.0)
             .width(Length::Fill)
             .style(style::card)
