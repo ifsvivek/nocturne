@@ -2,6 +2,15 @@
 
 One line per change to `docs/api/openapi.yaml` after its first commit (bf51f3f), newest first.
 
+- Roles and permissions: every operation has `x-permission` (`public`, `signed_in`, or a permission id); a caller without it gets 403. Users have roles (`owner`, `admin`, `library_manager`, `member`, `restricted`, `guest`, custom); users from before roles are migrated (the admin becomes Owner). The unix-socket local admin is an owner.
+- New: `GET /api/v1/permissions`; `GET`/`POST /api/v1/roles`, `PUT`/`DELETE /api/v1/roles/{key}`; `GET`/`POST /api/v1/users`, `GET /api/v1/users/access`, `GET`/`PUT`/`DELETE /api/v1/users/{id}`, `POST /api/v1/users/{id}/password`, `POST /api/v1/users/{id}/signout`; `GET`/`POST /api/v1/invites`, `DELETE /api/v1/invites/{id}`, public `GET`/`POST /api/v1/invite/{token}`; `GET /api/v1/devices`, `DELETE /api/v1/devices/{id}`; `GET /api/v1/activity`; `GET /api/v1/tasks`, `POST /api/v1/tasks/{id}/run`; `GET /api/v1/backup`, `POST /api/v1/backup/restore`, public `POST /api/v1/setup/restore`; `GET`/`POST /api/v1/notifications`, `PUT`/`DELETE /api/v1/notifications/{id}`, `POST /api/v1/notifications/{id}/test`; `GET /api/v1/info`.
+- `User` (`/auth/me`, sign-in results): `owner`, `roles`, `permissions`; `admin` now means "may manage users".
+- Scoped to the caller: `/auth/sessions` and `DELETE /auth/sessions/{id}`, `/apikeys` and `DELETE /apikeys/{id}` (were every user's), `GET /requests` and `DELETE /requests/{id}` without `requests.manage_all` (or `requests.approve` for the list). `PUT /auth/password` signs out the user's other sessions and Jellyfin apps only (was every session of every user, the caller's included).
+- `MediaRequest.user`: the server user who asked. `POST /api/v1/requests` answers 403 past the user's `request_quota`; requests of a user with `requests.auto_approve` are approved at once.
+- `GET /api/v1/status`: `disk` only with `server.settings`, `jobs` only with `tasks.run`. `/api/v1/events` sends each client only events of data it may read.
+- `PUT /api/v1/config`: changing `http`, `tunnel` or the gateway's address settings needs `server.network`.
+- Gateway: `POST /api/v1/gateway/quickconnect/{code}` approves for the caller's own account (`?user=` with `gateway.manage`); `POST /api/v1/gateway/apikeys` makes a key of the caller's account; `POST /api/v1/gateway/password` sets a new passphrase for the account moved over from 0.7; `POST /api/v1/gateway/password/reveal` answers 400 (apps sign in with server accounts).
+
 - `POST /api/v1/sources/quickconnect/complete`: 202 `{"pending": true}` while the code is not approved (was 409, which a polling browser logs as an error); optional `id` signs that Jellyfin source in again.
 
 - `ServerConfig.downloads`: `listen_port`, `bind_interface`, `dht` (default on), `lsd` (default off), `upnp` (default off), `max_active_downloads`, `max_active_seeds`; a change of a start-time setting restarts the torrent engine.

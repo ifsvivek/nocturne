@@ -171,7 +171,9 @@ pub async fn run(
             format!("cannot listen on port {}: {e}", cfg.http.port),
         )
     })?;
+    crate::auth::migrate(&sh).map_err(io::Error::other)?;
     crate::auth::prepare_setup_code(&sh).map_err(io::Error::other)?;
+    crate::admin::watch(sh.clone());
     if crate::auth::setup_needed(&sh) {
         crate::slog!(
             "first-run setup is waiting: run `nocturne-server open` on this machine (the setup code is in {})",

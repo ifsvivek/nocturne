@@ -1,5 +1,6 @@
-//! Users (Argon2id, same parameters as the gateway), session tokens and named API keys. Tokens are 256 random bits; only their SHA-256 is stored; every one is revocable. The unix-socket peer with the server's uid is the local admin ([`Caller::Local`]) and needs none.
+//! Users (Argon2id, same parameters as the gateway), their roles ([`crate::perm`]), session tokens and named API keys. Tokens are 256 random bits; only their SHA-256 is stored; every one is revocable. The unix-socket peer with the server's uid is the local admin ([`Caller::Local`], an owner) and needs none.
 use crate::db::Res;
+use crate::perm::{Perm, Perms};
 use crate::rec;
 use crate::state::{Shared, now};
 use argon2::Argon2;
@@ -13,8 +14,87 @@ pub struct UserRec {
     pub name: String,
     /// Argon2id PHC string.
     pub hash: String,
-    pub admin: bool,
+    /// Before roles: true for the admin. Read once to give old users a role ([`UserRec::roles`]), never written again.
+    #[serde(default, rename = "admin", skip_serializing)]
+    pub legacy_admin: bool,
     pub created: u64,
+    /// Role keys ([`RoleRec::key`]). Never empty once stored.
+    #[serde(default)]
+    pub roles: Vec<String>,
+    #[serde(default)]
+    pub disabled: bool,
+    /// The user's id towards Jellyfin apps (32 hex digits), stable for the account's life.
+    #[serde(default)]
+    pub gw_id: String,
+    #[serde(default)]
+    pub access: LibAccess,
+    /// Highest age rating they may see through the gateway; `None` = no limit.
+    #[serde(default)]
+    pub max_age: Option<u32>,
+    /// Requests per 7 days; `None` = no limit.
+    #[serde(default)]
+    pub request_quota: Option<u32>,
+    #[serde(default)]
+    pub last_login: u64,
+}
+
+impl UserRec {
+    /// Its roles; a user stored before roles gets Owner (the admin) or Member.
+    pub fn roles(&self) -> Vec<String> {
+        if self.roles.is_empty() {
+            vec![crate::perm::legacy_role(self.legacy_admin).to_string()]
+        } else {
+            self.roles.clone()
+        }
+    }
+    pub fn owner(&self) -> bool {
+        self.roles().iter().any(|r| r == crate::perm::OWNER)
+    }
+}
+
+/// Which libraries a user sees through the gateway: everything, or the listed library-manager folders, Jellyfin sources (ids of the `sources` module) and gateway folders (`[gateway] local` ids).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LibAccess {
+    pub all: bool,
+    pub libraries: Vec<u64>,
+    pub sources: Vec<u64>,
+    pub folders: Vec<u32>,
+}
+
+impl Default for LibAccess {
+    fn default() -> Self {
+        Self {
+            all: true,
+            libraries: vec![],
+            sources: vec![],
+            folders: vec![],
+        }
+    }
+}
+
+/// A role: a named set of permissions. Built-in ones are seeded at start ([`migrate`]) and cannot be deleted; Owner cannot be edited and always has every permission.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RoleRec {
+    pub id: u64,
+    /// Stable key users refer to (`owner`, `admin`, ..., `custom-<n>`).
+    pub key: String,
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    pub perms: Vec<String>,
+    #[serde(default)]
+    pub builtin: bool,
+}
+
+impl RoleRec {
+    pub fn perms(&self) -> Perms {
+        if self.key == crate::perm::OWNER {
+            Perms::all()
+        } else {
+            Perms::parse(&self.perms)
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -39,16 +119,18 @@ pub struct TokenRec {
 
 rec!(UserRec, "users");
 rec!(TokenRec, "tokens");
+rec!(RoleRec, "roles");
 
 /// Who is calling; handlers take `Extension<Caller>`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Caller {
-    /// The unix socket, same uid as the server.
+    /// The unix socket, same uid as the server: an owner.
     Local,
     User {
         user: u64,
         name: String,
-        admin: bool,
+        perms: Perms,
+        owner: bool,
         token: u64,
         kind: TokenKind,
     },
@@ -61,25 +143,90 @@ impl Caller {
             Self::User { name, .. } => name,
         }
     }
-    pub fn admin(&self) -> bool {
-        matches!(self, Self::Local | Self::User { admin: true, .. })
+    pub fn perms(&self) -> Perms {
+        match self {
+            Self::Local => Perms::all(),
+            Self::User { perms, .. } => *perms,
+        }
+    }
+    pub fn has(&self, p: Perm) -> bool {
+        self.perms().has(p)
+    }
+    pub fn owner(&self) -> bool {
+        matches!(self, Self::Local | Self::User { owner: true, .. })
+    }
+    /// The user id; `None` for the local admin.
+    pub fn user(&self) -> Option<u64> {
+        match self {
+            Self::Local => None,
+            Self::User { user, .. } => Some(*user),
+        }
     }
 }
 
-fn random_hex() -> String {
+pub fn roles(sh: &Shared) -> Vec<RoleRec> {
+    sh.db.all::<RoleRec>().unwrap_or_default()
+}
+
+/// What a user may do: the union of their roles' permissions, and whether one of them is Owner.
+pub fn perms_of(roles: &[RoleRec], u: &UserRec) -> (Perms, bool) {
+    if u.owner() {
+        return (Perms::all(), true);
+    }
+    let keys = u.roles();
+    let p = roles
+        .iter()
+        .filter(|r| keys.contains(&r.key))
+        .fold(Perms::NONE, |p, r| p.union(r.perms()));
+    (p, false)
+}
+
+/// Seed missing built-in roles; give users from before roles their role and a gateway id. Idempotent; runs at start.
+pub fn migrate(sh: &Shared) -> Res<()> {
+    let have = roles(sh);
+    for (key, name, desc, perms) in crate::perm::builtin() {
+        if !have.iter().any(|r| r.key == key) {
+            sh.db.put(&mut RoleRec {
+                id: 0,
+                key: key.into(),
+                name: name.into(),
+                description: desc.into(),
+                perms: perms.ids(),
+                builtin: true,
+            })?;
+        }
+    }
+    for mut u in sh.db.all::<UserRec>()? {
+        if u.roles.is_empty() || u.gw_id.is_empty() {
+            save_user(sh, &mut u)?;
+        }
+    }
+    Ok(())
+}
+
+/// Store a user, filling what older records lack (roles, gateway id).
+pub fn save_user(sh: &Shared, u: &mut UserRec) -> Res<u64> {
+    u.roles = u.roles();
+    if u.gw_id.is_empty() {
+        u.gw_id = random_hex().chars().take(32).collect();
+    }
+    sh.db.put(u)
+}
+
+pub fn random_hex() -> String {
     let mut b = [0u8; 32];
     getrandom::fill(&mut b).expect("the system random source works");
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
-fn sha256_hex(s: &str) -> String {
+pub fn sha256_hex(s: &str) -> String {
     Sha256::digest(s.as_bytes())
         .iter()
         .map(|x| format!("{x:02x}"))
         .collect()
 }
 
-fn hash_password(pw: &str) -> String {
+pub fn hash_password(pw: &str) -> String {
     let mut salt = [0u8; 16];
     getrandom::fill(&mut salt).expect("the system random source works");
     let salt = SaltString::encode_b64(&salt).expect("16 bytes is a valid salt");
@@ -101,40 +248,56 @@ pub fn check_password(pw: &str) -> Res<()> {
     Ok(())
 }
 
-pub fn setup_needed(sh: &Shared) -> bool {
-    sh.db.all::<UserRec>().map_or(true, |u| u.is_empty())
-}
-
-pub async fn create_user(sh: &Shared, name: &str, pw: &str, admin: bool) -> Res<UserRec> {
+pub fn check_name(sh: &Shared, name: &str, except: u64) -> Res<String> {
     let name = name.trim();
-    if name.is_empty() {
-        return Err("a user name is needed".into());
+    if name.is_empty() || name.chars().count() > 64 || name.chars().any(char::is_control) {
+        return Err("a user name of 1 to 64 characters is needed".into());
     }
-    check_password(pw)?;
     if sh
         .db
         .all::<UserRec>()?
         .iter()
-        .any(|u| u.name.eq_ignore_ascii_case(name))
+        .any(|u| u.id != except && u.name.eq_ignore_ascii_case(name))
     {
         return Err("that user name is taken".into());
     }
+    Ok(name.into())
+}
+
+pub fn setup_needed(sh: &Shared) -> bool {
+    sh.db.all::<UserRec>().map_or(true, |u| u.is_empty())
+}
+
+pub async fn hash_async(pw: &str) -> Res<String> {
     let pw = pw.to_string();
-    let hash = tokio::task::spawn_blocking(move || hash_password(&pw))
+    tokio::task::spawn_blocking(move || hash_password(&pw))
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| e.to_string())
+}
+
+/// A new user with these roles (the first-run account gets Owner).
+pub async fn create_user(sh: &Shared, name: &str, pw: &str, roles: Vec<String>) -> Res<UserRec> {
+    let name = check_name(sh, name, 0)?;
+    check_password(pw)?;
     let mut u = UserRec {
         id: 0,
-        name: name.into(),
-        hash,
-        admin,
+        name,
+        hash: hash_async(pw).await?,
+        legacy_admin: false,
         created: now(),
+        roles,
+        disabled: false,
+        gw_id: String::new(),
+        access: LibAccess::default(),
+        max_age: None,
+        request_quota: None,
+        last_login: 0,
     };
-    sh.db.put(&mut u)?;
+    save_user(sh, &mut u)?;
     Ok(u)
 }
 
-/// The user with that name and password. Argon2 runs off the async threads.
+/// The enabled user with that name and password. Argon2 runs off the async threads.
 pub async fn verify(sh: &Shared, name: &str, pw: &str) -> Option<UserRec> {
     let u = sh
         .db
@@ -153,17 +316,14 @@ pub async fn verify(sh: &Shared, name: &str, pw: &str) -> Option<UserRec> {
     })
     .await
     .unwrap_or(false);
-    u.filter(|_| ok)
+    u.filter(|u| ok && !u.disabled)
 }
 
 pub async fn set_password(sh: &Shared, user: u64, pw: &str) -> Res<()> {
     check_password(pw)?;
     let mut u = sh.db.get::<UserRec>(user)?.ok_or("no such user")?;
-    let pw = pw.to_string();
-    u.hash = tokio::task::spawn_blocking(move || hash_password(&pw))
-        .await
-        .map_err(|e| e.to_string())?;
-    sh.db.put(&mut u)?;
+    u.hash = hash_async(pw).await?;
+    save_user(sh, &mut u)?;
     Ok(())
 }
 
@@ -194,7 +354,7 @@ pub fn mint(sh: &Shared, user: u64, kind: TokenKind, name: &str) -> Res<(String,
 /// A session unused this long (seconds) is gone; API keys stay until revoked.
 pub const SESSION_IDLE: u64 = 30 * 86_400;
 
-/// The caller a presented token stands for.
+/// The caller a presented token stands for; `None` for an unknown, expired or revoked token or a disabled user.
 pub fn lookup(sh: &Shared, token: &str) -> Option<Caller> {
     if token.len() < 20 {
         return None;
@@ -212,32 +372,38 @@ pub fn lookup(sh: &Shared, token: &str) -> Option<Caller> {
         return None;
     }
     let u = sh.db.get::<UserRec>(t.user).ok()??;
+    if u.disabled {
+        return None;
+    }
     if now() > t.last_used + 60 {
         t.last_used = now();
         let _ = sh.db.put(&mut t);
     }
+    let (perms, owner) = perms_of(&roles(sh), &u);
     Some(Caller::User {
         user: u.id,
         name: u.name,
-        admin: u.admin,
+        perms,
+        owner,
         token: t.id,
         kind: t.kind,
     })
 }
 
-pub fn list(sh: &Shared, kind: TokenKind) -> Res<Vec<TokenRec>> {
+/// Tokens of a kind, of one user or (`None`) of everyone.
+pub fn list(sh: &Shared, kind: TokenKind, user: Option<u64>) -> Res<Vec<TokenRec>> {
     Ok(sh
         .db
         .all::<TokenRec>()?
         .into_iter()
-        .filter(|t| t.kind == kind)
+        .filter(|t| t.kind == kind && user.is_none_or(|u| t.user == u))
         .collect())
 }
 
-/// Revoke one token of a kind; false if there was none.
-pub fn revoke(sh: &Shared, kind: TokenKind, id: u64) -> Res<bool> {
+/// Revoke one token of a kind, if it belongs to `user` (`None`: anyone's); false if there was none.
+pub fn revoke(sh: &Shared, kind: TokenKind, id: u64, user: Option<u64>) -> Res<bool> {
     match sh.db.get::<TokenRec>(id)? {
-        Some(t) if t.kind == kind => {
+        Some(t) if t.kind == kind && user.is_none_or(|u| t.user == u) => {
             sh.db.delete::<TokenRec>(&[id])?;
             Ok(true)
         }
@@ -245,9 +411,15 @@ pub fn revoke(sh: &Shared, kind: TokenKind, id: u64) -> Res<bool> {
     }
 }
 
-/// Revoke every session (password change); API keys stay.
-pub fn revoke_sessions(sh: &Shared) -> Res<()> {
-    let ids: Vec<u64> = list(sh, TokenKind::Session)?.iter().map(|t| t.id).collect();
+/// Revoke one user's tokens of a kind (`None`: both kinds).
+pub fn revoke_user(sh: &Shared, user: u64, kind: Option<TokenKind>) -> Res<()> {
+    let ids: Vec<u64> = sh
+        .db
+        .all::<TokenRec>()?
+        .iter()
+        .filter(|t| t.user == user && kind.is_none_or(|k| t.kind == k))
+        .map(|t| t.id)
+        .collect();
     sh.db.delete::<TokenRec>(&ids)
 }
 
@@ -292,5 +464,27 @@ pub fn setup_code_ok(p: &crate::state::Paths, given: Option<&str>) -> bool {
     match (setup_code(p), given) {
         (Some(c), Some(g)) => sha256_hex(&c) == sha256_hex(g.trim()),
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_user_from_before_roles_keeps_what_it_could_do() {
+        let old: UserRec =
+            serde_json::from_str(r#"{"id":1,"name":"a","hash":"x","admin":true,"created":0}"#)
+                .unwrap();
+        assert!(old.owner() && old.access.all);
+        let plain: UserRec =
+            serde_json::from_str(r#"{"id":2,"name":"b","hash":"x","admin":false,"created":0}"#)
+                .unwrap();
+        assert_eq!(plain.roles(), vec!["member"]);
+        let text = serde_json::to_string(&old).unwrap();
+        assert!(
+            !text.contains("\"admin\""),
+            "the legacy flag is not written"
+        );
     }
 }

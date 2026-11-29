@@ -5,7 +5,19 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 ## [Unreleased]
 
 ### Added
+- Server: users with roles. Owner, Administrator, Library manager, Member, Restricted / Kids and Guest are built in, and you can make your own roles from permissions. Each user has their own library access, parental limit and request quota; you can disable, sign out, reset or delete them, and invite people with a one-time link where they choose their own password.
+- Jellyfin apps sign in with each person's own NOCTURNE server account (password, Quick Connect or their own API key) and see only their libraries within their parental limit, with their own watched, resume and favourites. Remote control reaches only your own devices unless your role allows everyone's. The gateway account of 0.7 becomes a user of its own, and its phones and TVs stay signed in.
+- Dashboard: new Users, Roles, Devices, Activity, Scheduled tasks, Backup & restore, Logs, Notifications and Server info pages, and a Profile page where everyone changes their password and manages their API keys and devices.
+- Activity log of sign-ins, failed sign-ins, playback, downloads, requests and every settings, user and role change.
+- Backup & restore: the whole server as one file (no tokens or keys), restorable on a fresh server instead of the first-run setup.
+- Notifications by webhook, ntfy or Discord when a request is approved, a download finishes or something fails; the address stays in the keyring.
 - Quality profiles: a required term can list alternatives with `|` (for example `dual|multi audio|eng`); a release needs only one of them.
+
+### Changed
+- Server: a password change signs out only that user's other sessions and Jellyfin apps (it used to sign out everyone, you included). Session and API key lists show only your own.
+
+### Security
+- Server: every API route now checks a permission, and a user can reach only their own sessions, API keys, devices, requests and activity (the open item of the 0.7.5 security review).
 
 ### Fixed
 - Settings > Gateway with the NOCTURNE server running on this computer no longer starts the old standalone gateway next to the server's one ("The gateway stopped (exit code 1). Another gateway may already hold the port."). When the server's gateway is on, or the standalone one is off, the page shows and controls the server's gateway: on/off, allowed connections, port, caching, remote control, per-server views, announce, status with every address, devices, Quick Connect, password and API keys. "Keep running when NOCTURNE is closed" reads "Runs inside the NOCTURNE server" there, and a still-installed 0.7 gateway service is offered for removal with one click. Without a local server nothing changes.

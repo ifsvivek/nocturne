@@ -1,7 +1,7 @@
 //! The storage module: storage roots (local folders, SMB/NFS shares, remote agents) with role, space and health, user-space SMB mounting through GVfs, mount instructions for what needs root, and a mount watch that announces a lost share (`mount_lost` / `mount_back` module events) so dependent work pauses. Other modules use [`StorageHandle`] through `sh.ext::<StorageHandle>()`.
 use crate::api::{ApiErr, ApiResult, ok, saved};
 use crate::auth::Caller;
-use crate::module::{ApiRouter, BoxFut, Module};
+use crate::module::{ApiRouter, BoxFut, Module, Perm};
 use crate::rec;
 use crate::state::Shared;
 use axum::extract::{Path as UrlPath, Query, State};
@@ -293,14 +293,14 @@ impl Module for Storage {
     }
 
     fn routes(&self, r: ApiRouter) -> ApiRouter {
-        r.get("/roots", list_roots)
-            .post("/roots", add_root)
-            .get("/roots/{id}", get_root)
-            .put("/roots/{id}", change_root)
-            .delete("/roots/{id}", delete_root)
-            .post("/roots/{id}/mount", mount_root)
-            .get("/roots/{id}/browse", browse)
-            .get("/mounts", list_mounts)
+        r.get("/roots", Perm::StorageManage, list_roots)
+            .post("/roots", Perm::StorageManage, add_root)
+            .get("/roots/{id}", Perm::StorageManage, get_root)
+            .put("/roots/{id}", Perm::StorageManage, change_root)
+            .delete("/roots/{id}", Perm::StorageManage, delete_root)
+            .post("/roots/{id}/mount", Perm::StorageManage, mount_root)
+            .get("/roots/{id}/browse", Perm::StorageManage, browse)
+            .get("/mounts", Perm::StorageManage, list_mounts)
     }
 
     fn start<'a>(&'a self, sh: &'a Shared) -> BoxFut<'a, Result<(), String>> {
@@ -325,7 +325,7 @@ impl Module for Storage {
 }
 
 fn admin(c: &Caller) -> Result<(), ApiErr> {
-    if c.admin() {
+    if c.has(Perm::StorageManage) {
         Ok(())
     } else {
         Err(ApiErr::forbidden("storage is for administrators"))
