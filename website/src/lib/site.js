@@ -82,6 +82,12 @@ const ALT = {
   gallery: "Settings, Themes, Gallery view, Official tab: a grid of theme cards with previews, NOCTURNE applied and Classic, Daylight, Feed, Glass, High contrast, Marquee and Spotlight with Install buttons",
   gateway: "Settings, Gateway: the gateway switched on, its status Online at a loopback address, a QR code, and the sign-in with Regenerate password",
   discover: "Requests, Discover: search, All, Movies and Shows filters, Trending, Popular and Upcoming, genre buttons and a grid of poster cards marked Available on your servers, Pending or Not requested",
+  dashboard: "The server's web dashboard: counters for titles, missing, downloading and speeds, module health with Downloads, Library manager, Requests, Storage, Sources and Gateway running, one download in progress, disk space, scheduled jobs and recent activity",
+  queue: "The dashboard's Queue: one film seeding at 100 percent and another downloading at 80 percent, with Pause and Remove",
+  "web-library": "The dashboard's Library: films, shows, an artist and an author as cards with All, Movies, Shows, Music and Books tabs and an Add title button",
+  "web-servers": "The dashboard's Servers page with the Add a server dialog: kind Jellyfin, address, and sign-in by password, Quick Connect or API key",
+  "app-servers": "The app's Settings, NOCTURNE Servers: this computer's server online at version 0.7.5 with its modules, Use this server, Open dashboard and Install, and a field to add another server by address",
+  "app-downloads": "The app's Server pages, Downloads: two films downloading with progress, Pause and Remove, and the DHT, local peer discovery and UPnP switches",
   "sections-crop": "Home of Living room: the server's home sections, each with On or Off and up and down arrows, view-only until server changes are on",
 };
 // Image props for one screenshot: src (largest), srcset, intrinsic size and alt, so layout never shifts.
