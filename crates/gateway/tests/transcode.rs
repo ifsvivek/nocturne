@@ -159,7 +159,10 @@ async fn start() -> Gw {
     st.set_upstreams(vec![Upstream {
         id: SourceId(3),
         label: "Local".into(),
-        kind: UpKind::Local { roots: vec![media] },
+        kind: UpKind::Local {
+            roots: vec![media],
+            index: None,
+        },
         state: UpState::Ready,
     }]);
     let pw = st.users.take_unseen().unwrap();
