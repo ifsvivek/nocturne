@@ -4,6 +4,25 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+## [0.7.5] - 2026-11-29
+
+NOCTURNE is now an app and a server. `nocturne-server` runs your library manager, downloads, requests and the Jellyfin-compatible gateway in one background service with a web dashboard, and the desktop app connects to it, on this computer or another one.
+
+### Highlights
+- `nocturne-server`: one headless binary and one user service with modules you switch on one by one: a library manager for movies, shows, music and books (monitoring, quality profiles, search, grab and import with naming templates), downloads with a built-in torrent engine, requests, the gateway for Jellyfin apps, sources (other Jellyfin and NOCTURNE servers), storage (local folders, SMB/NFS shares without root, remote agents), optional Cloudflare Tunnel and LAN discovery. A web dashboard on port 8100 and a CLI (`nocturne-server install`, `status`, `logs`, `apikey`, ...) manage it.
+- Downloads are off by default. NOCTURNE ships no indexers or trackers: you add your own Torznab/Newznab addresses. Imports go into a folder NOCTURNE manages or into your existing folders, and never delete or overwrite a file NOCTURNE did not import.
+- The desktop app connects to local and remote servers (Settings > NOCTURNE Servers) and shows their downloads, library, requests, storage, sources and gateway; without a server it works as before.
+- The gateway now runs inside the server, works with the Jellyfin web client and the apps built on it, merges every library of every server, serves artwork as a server does, and signs in with API keys too.
+- Settings is redesigned: a sidebar of sections with search, settings grouped in cards, and a drill-in list on narrow windows. Dialogs, menus and cards have depth, and empty pages say what to do.
+- Linux packages are split: `nocturne-server` alone for a headless machine, `nocturne` (the desktop app) depends on it.
+
+### Security
+- First-run setup over the network needs a one-time code that only the machine's owner can read; sign-in limits hold against parallel guesses; connections are capped per address; the server's state file is private; idle sessions expire after 30 days. See SECURITY.md.
+
+### Known limitations
+- The server is Linux only. Newznab (Usenet) results are found but not grabbed; there is no Usenet hand-off yet. Peer exchange cannot be turned off. One admin account. The library manager was tested with local torrents and fake indexers, not real ones.
+- The keyring stays locked until you log in, so a server started at boot reads indexer keys and server sign-ins only after login.
+
 ### Added
 - `nocturne-server`: a headless server with independently enabled modules behind one REST + WebSocket API, first-run admin setup, session tokens and API keys, a local-admin unix socket, and a CLI (`install`, `status`, `config`, `apikey`, ...).
 - Library manager in the server: monitored movies, shows, music and books, quality profiles, user-added Torznab / Newznab indexers, automatic and interactive search, a download queue on the built-in torrent engine, import into your library folders under naming templates, failed-download handling, RSS, missing and upgrade searches, and native requests.
