@@ -791,7 +791,8 @@ pub fn user_dto_of(st: &State, a: &Account) -> Value {
         "Policy": {
             "IsAdministrator": a.admin, "IsHidden": true, "IsDisabled": false, "BlockedTags": [],
             "MaxParentalRating": a.max_age, "EnableContentDownloading": a.download,
-            "EnableUserPreferenceAccess": true, "AccessSchedules": [], "BlockUnratedItems": [],
+            "EnableUserPreferenceAccess": true, "AccessSchedules": [],
+            "BlockUnratedItems": if a.allow_unrated { json!([]) } else { json!(["Movie", "Series"]) },
             "EnableRemoteControlOfOtherUsers": remote, "EnableSharedDeviceControl": remote,
             "EnableRemoteAccess": true, "EnableLiveTvManagement": false, "EnableLiveTvAccess": false,
             "EnableMediaPlayback": true, "EnableAudioPlaybackTranscoding": true,

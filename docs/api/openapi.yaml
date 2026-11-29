@@ -194,7 +194,7 @@ paths:
     post:
       x-permission: users.manage
       summary: Create a user (default role Member). Guard rails apply (see SERVER_PLAN.md section 10)
-      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [name, password], properties: {name: {type: string}, password: {type: string, minLength: 8}, roles: {type: array, items: {type: string}}, access: {$ref: "#/components/schemas/LibAccess"}, max_age: {type: [integer, "null"]}, request_quota: {type: [integer, "null"]}}}}}}
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [name, password], properties: {name: {type: string}, password: {type: string, minLength: 8}, roles: {type: array, items: {type: string}}, access: {$ref: "#/components/schemas/LibAccess"}, max_age: {type: [integer, "null"]}, allow_unrated: {type: [boolean, "null"], description: "absent or null: the default (off for Restricted / Kids and with a parental limit)"}, request_quota: {type: [integer, "null"]}}}}}}
       responses:
         "200": {description: created, content: {application/json: {schema: {type: object, properties: {id: {type: integer}}}}}}
         "403": {description: a role the caller may not give}
@@ -215,7 +215,7 @@ paths:
       x-permission: users.manage
       summary: Change name, roles, disabled, library access, parental limit (`null` removes it) or request quota. Disabling signs the user out everywhere
       parameters: [{$ref: "#/components/parameters/Id"}]
-      requestBody: {required: true, content: {application/json: {schema: {type: object, properties: {name: {type: string}, roles: {type: array, items: {type: string}}, disabled: {type: boolean}, access: {$ref: "#/components/schemas/LibAccess"}, max_age: {type: [integer, "null"]}, request_quota: {type: [integer, "null"]}}}}}}
+      requestBody: {required: true, content: {application/json: {schema: {type: object, properties: {name: {type: string}, roles: {type: array, items: {type: string}}, disabled: {type: boolean}, access: {$ref: "#/components/schemas/LibAccess"}, max_age: {type: [integer, "null"]}, allow_unrated: {type: [boolean, "null"], description: "absent or null: the default (off for Restricted / Kids and with a parental limit)"}, request_quota: {type: [integer, "null"]}}}}}}
       responses:
         "200": {description: ok}
         "403": {description: guard rail (owner, last owner, own users.manage, own account, missing permission)}
@@ -1094,7 +1094,7 @@ components:
       properties: {all: {type: boolean}, libraries: {type: array, items: {type: integer}}, sources: {type: array, items: {type: integer}}, folders: {type: array, items: {type: integer}}}
     UserView:
       type: object
-      properties: {id: {type: integer}, name: {type: string}, roles: {type: array, items: {type: string}}, permissions: {type: array, items: {type: string}}, owner: {type: boolean}, disabled: {type: boolean}, created: {type: integer}, last_login: {type: integer}, access: {$ref: "#/components/schemas/LibAccess"}, max_age: {type: [integer, "null"], description: "highest age rating shown in Jellyfin apps"}, request_quota: {type: [integer, "null"], description: "requests per 7 days"}, devices: {type: integer}, jellyfin_id: {type: string}}
+      properties: {id: {type: integer}, name: {type: string}, roles: {type: array, items: {type: string}}, permissions: {type: array, items: {type: string}}, owner: {type: boolean}, disabled: {type: boolean}, created: {type: integer}, last_login: {type: integer}, access: {$ref: "#/components/schemas/LibAccess"}, max_age: {type: [integer, "null"], description: "highest age rating shown in Jellyfin apps"}, allow_unrated: {type: boolean, description: "movies and series without a known age rating are shown in Jellyfin apps (in effect: the user's choice, else off for Restricted / Kids and with a parental limit)"}, request_quota: {type: [integer, "null"], description: "requests per 7 days"}, devices: {type: integer}, jellyfin_id: {type: string}}
     Invite:
       type: object
       properties: {id: {type: integer}, roles: {type: array, items: {type: string}}, access: {$ref: "#/components/schemas/LibAccess"}, max_age: {type: [integer, "null"]}, request_quota: {type: [integer, "null"]}, expires: {type: integer}, created_by: {type: string}, created: {type: integer}, note: {type: string}}

@@ -358,6 +358,7 @@ pub fn account_of(roles: &[auth::RoleRec], u: &auth::UserRec) -> Option<Account>
         control_all: p.has(Perm::GatewayRemoteControlAll),
         sources,
         max_age: u.max_age,
+        allow_unrated: u.allows_unrated(),
         shared: p.has(Perm::MediaSharedHistory),
     })
 }
@@ -466,6 +467,7 @@ fn migrate_account(sh: &Shared, gw: &GwState, had_account: bool) {
             gw_id: id,
             access: auth::LibAccess::default(),
             max_age: None,
+            allow_unrated: None,
             request_quota: None,
             last_login: 0,
         };

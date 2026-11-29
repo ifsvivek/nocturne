@@ -20,6 +20,7 @@ Changes to `nocturne-server`, released under tags `server-vX.Y.Z`. The desktop a
 - `POST /api/v1/gateway/client-key` gives a NOCTURNE app its own gateway key, so the app browses the server's merged catalog without the gateway password.
 
 ### Fixed
+- The parental limit applies to library folders: their titles carry an age rating from the `.nfo` (`<mpaa>`, `<certification>`) or from TMDB (US certification first, with your key; refresh online details for titles fetched before). Each user has "Allow unrated items" (movies and series without a known rating), off by default for Restricted / Kids and anyone with a parental limit, on otherwise; `allow_unrated` in the user API (`null` returns to the default).
 - Library scans read `movie.nfo` (or `<folder>.nfo`) for the only video in a folder also when the file name has no year (`Folder/feature.mkv`), so its ids match the title instead of listing it under Unmatched.
 - `nocturne-server status | head` (any command whose output goes to a pipe that closes early) ends quietly instead of panicking with "Broken pipe".
 - A library whose folder is the same as, inside or above another library's folder is refused (409) instead of scanning the same files into two libraries.

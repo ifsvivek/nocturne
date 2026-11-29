@@ -304,6 +304,8 @@ pub struct UserView {
     last_login: u64,
     access: LibAccess,
     max_age: Option<u32>,
+    /// In effect (the user's choice or the default for their roles and limit).
+    allow_unrated: bool,
     request_quota: Option<u32>,
     /// Sessions, API keys and Jellyfin devices.
     devices: usize,
@@ -324,6 +326,7 @@ fn user_view(sh: &Shared, roles: &[RoleRec], u: &UserRec, devs: &[Device]) -> Us
         last_login: u.last_login,
         access: u.access.clone(),
         max_age: u.max_age,
+        allow_unrated: u.allows_unrated(),
         request_quota: u.request_quota,
         devices: devs.iter().filter(|d| d.user_id == u.id).count(),
         jellyfin_id: {
@@ -419,6 +422,8 @@ struct NewUser {
     #[serde(default)]
     max_age: Option<u32>,
     #[serde(default)]
+    allow_unrated: Option<bool>,
+    #[serde(default)]
     request_quota: Option<u32>,
 }
 
@@ -438,6 +443,7 @@ async fn create_user(
     let mut u = auth::create_user(&sh, &b.name, &b.password, roles).await?;
     u.access = b.access.unwrap_or_default();
     u.max_age = b.max_age;
+    u.allow_unrated = b.allow_unrated;
     u.request_quota = b.request_quota;
     auth::save_user(&sh, &mut u)?;
     activity::record(
@@ -461,6 +467,7 @@ fn blank() -> UserRec {
         gw_id: String::new(),
         access: LibAccess::default(),
         max_age: None,
+        allow_unrated: None,
         request_quota: None,
         last_login: 0,
     }
@@ -475,6 +482,9 @@ struct UserPatch {
     /// `null` removes the limit; absent leaves it.
     #[serde(default, deserialize_with = "some")]
     max_age: Option<Option<u32>>,
+    /// `null` returns to the default for the user's roles and limit.
+    #[serde(default, deserialize_with = "some")]
+    allow_unrated: Option<Option<bool>>,
     #[serde(default, deserialize_with = "some")]
     request_quota: Option<Option<u32>>,
 }
@@ -536,6 +546,16 @@ async fn put_user(
             });
         }
         u.max_age = m;
+    }
+    if let Some(a) = b.allow_unrated {
+        u.allow_unrated = a;
+        if u.allows_unrated() != cur.allows_unrated() {
+            what.push(if u.allows_unrated() {
+                "unrated items allowed".into()
+            } else {
+                "unrated items hidden".into()
+            });
+        }
     }
     if let Some(q) = b.request_quota {
         u.request_quota = q;

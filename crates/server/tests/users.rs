@@ -517,6 +517,31 @@ async fn invites_let_someone_choose_their_own_password_once() {
         .find(|u| u["name"] == "kid")
         .unwrap();
     assert_eq!(kid["max_age"], 10);
+    // "Allow unrated items": off by default for Restricted / Kids, settable, and `null` returns to the default.
+    assert_eq!(kid["allow_unrated"], false);
+    let kid_id = kid["id"].as_u64().unwrap();
+    let unrated = async |body: Value| {
+        let (c, v) = s
+            .as_(&s.owner, "PUT", &format!("/users/{kid_id}"), Some(body))
+            .await;
+        assert_eq!(c, 200, "{v}");
+        let (_, u) = s
+            .as_(&s.owner, "GET", &format!("/users/{kid_id}"), None)
+            .await;
+        u["allow_unrated"].clone()
+    };
+    assert_eq!(unrated(json!({"allow_unrated": true})).await, true);
+    assert_eq!(unrated(json!({"allow_unrated": null})).await, false);
+    let (_, users) = s.as_(&s.owner, "GET", "/users", None).await;
+    assert!(
+        users
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|u| u["name"] != "kid")
+            .all(|u| u["allow_unrated"] == true),
+        "{users}"
+    );
     assert_eq!(
         call("GET", &format!("{}/invite/{token}", s.base), None, None)
             .await

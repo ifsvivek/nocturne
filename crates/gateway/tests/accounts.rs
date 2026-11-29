@@ -57,6 +57,12 @@ struct Gw {
 }
 
 async fn start() -> Gw {
+    let mut bob = account(&bob_id(), "bob", false);
+    bob.sources = Some(vec![SourceId(2)]);
+    start_with(vec![account(&alice_id(), "alice", true), bob]).await
+}
+
+async fn start_with(accounts: Vec<Account>) -> Gw {
     let d = tempfile::tempdir().unwrap();
     let paths = Paths {
         data: d.path().join("data"),
@@ -73,10 +79,8 @@ async fn start() -> Gw {
         ..Default::default()
     };
     let st = State::open(paths, cfg).unwrap();
-    let mut bob = account(&bob_id(), "bob", false);
-    bob.sources = Some(vec![SourceId(2)]);
     let dir = Arc::new(Dir {
-        accounts: vec![account(&alice_id(), "alice", true), bob],
+        accounts,
         ..Default::default()
     });
     st.set_directory(Some(dir.clone()));
@@ -336,5 +340,76 @@ async fn an_account_sees_only_its_sources_and_old_tokens_stay_the_legacy_account
     g.st.set_directory(None);
     let (_, me) = g.call("GET", &old, "/Users/Me", None).await;
     assert_eq!(me["Name"], "nocturne");
+    g.st.stop();
+}
+
+/// Library folders carry their age rating (`.nfo` `<mpaa>`), so the parental limit applies to them; unrated movies are hidden from an account without "Allow unrated items" (they used to pass every limit).
+#[tokio::test]
+async fn parental_limit_and_unrated_items_apply_to_library_folders() {
+    let kid = Account {
+        max_age: Some(12),
+        allow_unrated: false,
+        ..account(&alice_id(), "kid", false)
+    };
+    let teen = Account {
+        max_age: Some(12),
+        ..account(&bob_id(), "teen", false)
+    };
+    let g = start_with(vec![kid, teen]).await;
+    let media = g._d.path().join("media");
+    for (name, rating) in [
+        ("Grown (2001)", "Rated R"),
+        ("Small (2002)", "G"),
+        ("Plain (2003)", ""),
+    ] {
+        let dir = media.join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(format!("{name}.mkv")), name).unwrap();
+        if !rating.is_empty() {
+            std::fs::write(
+                dir.join(format!("{name}.nfo")),
+                format!("<movie><mpaa>{rating}</mpaa></movie>"),
+            )
+            .unwrap();
+        }
+    }
+    let index = g._d.path().join("index");
+    nocturne_local::Library::open(&index)
+        .unwrap()
+        .scan(
+            std::slice::from_ref(&media),
+            &std::sync::atomic::AtomicBool::new(false),
+            |_| {},
+        )
+        .unwrap();
+    g.st.set_upstreams(vec![Upstream {
+        id: SourceId(3),
+        label: "Local".into(),
+        kind: UpKind::Local {
+            roots: vec![media],
+            index: Some(index),
+        },
+        state: UpState::Ready,
+    }]);
+    let names = async |who: &str| -> Vec<String> {
+        let (_, tok) = g.login(who, who).await;
+        let (code, v) = g
+            .call(
+                "GET",
+                &tok,
+                "/Items?Recursive=true&IncludeItemTypes=Movie&SortBy=SortName",
+                None,
+            )
+            .await;
+        assert_eq!(code, 200, "{v}");
+        v["Items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| i["Name"].as_str().unwrap().to_string())
+            .collect()
+    };
+    assert_eq!(names("kid").await, ["Small"]);
+    assert_eq!(names("teen").await, ["Plain", "Small"]);
     g.st.stop();
 }

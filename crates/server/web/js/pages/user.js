@@ -43,6 +43,8 @@ export async function render(view, id) {
     h("span", h("strong", r.name), r.builtin ? null : [" ", h("span.badge", "Custom")], h("br"), h("span.muted.small", r.description || `${r.permissions.length} permissions`))))));
   const access = accessEditor(options, u.access);
   const age = select("max_age", AGES, u.max_age ?? "");
+  const unrated = sw("allow_unrated", u.allow_unrated, "Allow unrated items");
+  const unratedInput = unrated.querySelector("input");
   const quota = h("input", { type: "number", min: "0", name: "quota", value: u.request_quota ?? "", placeholder: "No limit" });
   const name = h("input", { type: "text", name: "name", value: u.name, maxlength: 64 });
   const save = h("button.btn.primary", { type: "submit", form: "user-form" }, "Save");
@@ -57,6 +59,8 @@ export async function render(view, id) {
       await put(`/users/${u.id}`, {
         name: name.value.trim(), roles: picked, access: access.value(),
         max_age: age.value === "" ? null : Number(age.value),
+        // Sent only when changed: otherwise the default (off for Restricted / Kids and with a parental limit) keeps following roles and limit.
+        allow_unrated: unratedInput.checked === u.allow_unrated ? undefined : unratedInput.checked,
         request_quota: quota.value === "" ? null : Number(quota.value),
       });
       view.navigate(`/users/${u.id}`, true);
@@ -73,8 +77,9 @@ export async function render(view, id) {
     h("p.muted.small", "What they see in Jellyfin apps through the gateway."),
     access.el),
   h("section.card.stack", h("h3", "Limits"),
-    h("div.form-grid", field("Parental limit", age, "Titles rated above it are hidden in Jellyfin apps; unrated titles stay visible"),
-      field("Requests per week", quota, "Empty: no limit"))));
+    h("div.form-grid", field("Parental limit", age, "Titles rated above it are hidden in Jellyfin apps"),
+      field("Requests per week", quota, "Empty: no limit")),
+    field("Unrated movies and series", unrated, "Titles without a known age rating. Off by default for Restricted / Kids and anyone with a parental limit.")));
 
   // Actions.
   const reset = h("button.btn", { type: "button" }, "Reset password");
