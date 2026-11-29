@@ -18,7 +18,7 @@ optdepends=('gnome-keyring: Secret Service provider for indexer keys and source 
             'ffmpeg: stream details, transcoding and subtitle conversion of local files in the gateway'
             'jellyfin-web: the web client the official Jellyfin phone apps load from the gateway when no Jellyfin server is a source')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/server-v$pkgver.tar.gz")
-sha256sums=('SKIP') # set to the sha256 of the server-v$pkgver tag archive at release (scripts/publish-repo.sh server refuses SKIP)
+sha256sums=('14971c13997ea7d22424d43e22fb98c7620a1f1726778de5bba8061a80316bf5') # set to the sha256 of the server-v$pkgver tag archive at release (scripts/publish-repo.sh server refuses SKIP)
 
 # The tag archive unpacks to one directory named after the repository and tag.
 _src() { cd "$srcdir"/nocturne-*/; }
