@@ -311,6 +311,8 @@ pub enum Message {
     Onboarding(crate::onboarding::Msg),
     /// Settings > Run setup again.
     RunSetup,
+    /// First-run setup: back from the NOCTURNE server sign-in.
+    ObBack,
     // header
     GoHome,
     OpenLibrary(usize),

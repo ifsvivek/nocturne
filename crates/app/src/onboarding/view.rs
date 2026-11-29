@@ -1,6 +1,6 @@
 //! Rendering of the walkthrough: plates in trays (hairline shell, raised core), one accent, mono
 //! micro-labels, generous spacing. State lives in `mod.rs`; nothing here decides anything.
-use super::{Item, Msg, Onboarding, Step, count};
+use super::{Item, Local, Msg, Onboarding, Step, count};
 use crate::motion::ease_out;
 use crate::style::{border, fill, glow_shadow};
 use crate::theme as t;
@@ -9,6 +9,7 @@ use crate::widget::{action_button, icon, label, mono, pulse, rule, switch, wordm
 use iced::widget::button::{Status, Style};
 use iced::widget::{Container, column, container, mouse_area, row, space, stack, text};
 use iced::{Alignment, Background, Color, Element, Length, Padding, Shadow, mouse};
+use nocturne_core::sources::FirstRun;
 use std::time::Instant;
 
 const COPY_W: f32 = 520.0;
@@ -55,7 +56,7 @@ impl Onboarding {
             Step::News1 => self.news1(),
             Step::News2 => self.news2(),
         };
-        if self.win.height < 680.0 {
+        if self.win.height < 680.0 || self.tall() {
             iced::widget::scrollable(
                 container(inner)
                     .center_x(Length::Fill)
@@ -120,7 +121,24 @@ impl Onboarding {
 
     /// Short windows (min size is 800x560) trade air for fit.
     fn compact(&self) -> bool {
-        self.win.height < 760.0
+        self.win.height < 760.0 || self.tall()
+    }
+
+    /// The choice cards: four in a row when they fit at 220 px each, else two by two (which scrolls).
+    fn where_cols(&self) -> f32 {
+        if self.win.width - 2.0 * t::PAGE_PAD >= 4.0 * 220.0 + 3.0 * t::S4 {
+            4.0
+        } else {
+            2.0
+        }
+    }
+
+    /// The NOCTURNE server step grows with what it finds: less air, and it scrolls in any window.
+    fn tall(&self) -> bool {
+        (self.step == Step::Where && self.where_cols() < 4.0)
+            || self.step == Step::SetUp
+                && self.choice == Some(FirstRun::Nocturne)
+                && self.world.nocturne.is_none()
     }
 
     fn card_w(&self) -> f32 {
@@ -166,24 +184,32 @@ impl Onboarding {
     }
 
     fn where_step(&self) -> Element<'_, Msg> {
-        const CHOICES: [(&str, &str, &str); 3] = [
+        const CHOICES: [(&str, &str, &str); 4] = [
             (
                 "folder",
                 "Local folders",
-                "Movies, shows, music and photos already on this computer. No account needed.",
+                "Media on this computer. No account needed.",
             ),
             (
                 "server",
                 "A Jellyfin server",
-                "Sign in to a Jellyfin server you run, or one a friend shares with you.",
+                "Sign in to your own server or a friend\u{2019}s.",
+            ),
+            (
+                "broadcast",
+                "A NOCTURNE server",
+                "nocturne-server here or on your network.",
             ),
             (
                 "layers",
                 "Both",
-                "Folders and servers side by side, shown together as one library.",
+                "Folders and servers together in one library.",
             ),
         ];
-        let w = self.card_w();
+        // Four in a row when they fit at a readable width, else two by two.
+        let avail = self.win.width - 2.0 * t::PAGE_PAD;
+        let cols = self.where_cols();
+        let w = ((avail - (cols - 1.0) * t::S4) / cols).clamp(220.0, 300.0);
         let mut cards = row![].spacing(t::S4);
         for (i, (ic, title, body)) in CHOICES.iter().enumerate() {
             let active = self.focus == i;
@@ -212,12 +238,15 @@ impl Onboarding {
             ]
             .spacing(t::S2);
             cards = cards.push(
-                mouse_area(plate(inner, w.into(), 232.0.into(), active))
+                // Fixed height so the cards line up: keep each description to three lines at the narrowest card (220 px).
+                mouse_area(plate(inner, w.into(), 264.0.into(), active))
                     .on_enter(Msg::Hover(i))
                     .on_press(Msg::Press(i))
                     .interaction(mouse::Interaction::Pointer),
             );
         }
+        let cards = container(cards.wrap().vertical_spacing(t::S4))
+            .max_width(cols * w + (cols - 1.0) * t::S4 + 1.0);
         let head = column![
             self.mark(),
             label(&format!("Step {} of {}", self.index() + 1, self.total())),
@@ -239,6 +268,9 @@ impl Onboarding {
     }
 
     fn setup(&self, now: Instant) -> Element<'_, Msg> {
+        if self.choice == Some(FirstRun::Nocturne) {
+            return self.setup_nocturne();
+        }
         let kinds = self
             .items()
             .into_iter()
@@ -388,6 +420,169 @@ impl Onboarding {
         ]
         .spacing(t::S3);
         plate(inner, w.into(), 270.0.into(), focused).into()
+    }
+
+    fn setup_nocturne(&self) -> Element<'_, Msg> {
+        let w = (self.win.width - 2.0 * t::PAGE_PAD).clamp(300.0, 560.0);
+        let btn = |label: &str, primary: bool, item: Item| {
+            action_button(
+                label,
+                primary,
+                false,
+                self.focused_at(item),
+                false,
+                Msg::Press(self.at(item)),
+            )
+        };
+        let line = |s: String| {
+            text(s)
+                .size(t::BODY)
+                .line_height(1.4)
+                .color(t::text_secondary())
+        };
+        let mut col = column![
+            row![
+                badge("broadcast", self.world.nocturne.is_some()),
+                text("NOCTURNE server").size(18).font(t::semibold())
+            ]
+            .spacing(t::S3)
+            .align_y(Alignment::Center),
+        ]
+        .spacing(t::S3);
+        if let Some(name) = &self.world.nocturne {
+            col = col.push(
+                row![
+                    icon("check", 15.0, t::accent_text()),
+                    text(format!("Using {name}")).size(t::BODY)
+                ]
+                .spacing(t::S2)
+                .align_y(Alignment::Center),
+            );
+            if let Some(m) = &self.world.nocturne_media {
+                col = col.push(line(m.clone()));
+            }
+            if self.world.nocturne_dups > 0 {
+                let n = self.world.nocturne_dups;
+                col = col.push(line(format!(
+                    "You also connect directly to {n} of the servers it has. Pick one way, so titles do not show twice."
+                )));
+                col = col.push(
+                    row![
+                        btn(
+                            "Browse through the server (recommended)",
+                            true,
+                            Item::Through(true)
+                        ),
+                        btn("Keep direct connections", false, Item::Through(false)),
+                    ]
+                    .spacing(t::S2)
+                    .wrap()
+                    .vertical_spacing(t::S2),
+                );
+            }
+            col = col.push(line(
+                "Its downloads, library and requests pages appear in the header while they are switched on.".into(),
+            ));
+        }
+        // This computer and the network; once connected only Continue is left (Back chooses again).
+        if self.world.nocturne.is_none() {
+            col = self.nocturne_choices(col, &btn, &line);
+        }
+        let go = if self.world.nocturne.is_some() || !self.world.servers.is_empty() {
+            "Continue"
+        } else {
+            "Skip for now"
+        };
+        let active = self.focused() != Item::Next;
+        let body = column![
+            plate(col, w.into(), Length::Shrink, active),
+            space().height(t::S2),
+            self.next_cta(go)
+        ]
+        .spacing(t::S4)
+        .align_x(Alignment::Center);
+        self.page(
+            self.head(
+                "Connect a NOCTURNE server",
+                "Use the one on this computer, or sign in to another.",
+            ),
+            body.into(),
+            "ENTER to choose      TAB to move      ESC to go back",
+        )
+    }
+
+    fn nocturne_choices<'a>(
+        &'a self,
+        mut col: iced::widget::Column<'a, Msg>,
+        btn: &dyn Fn(&str, bool, Item) -> Element<'a, Msg>,
+        line: &dyn Fn(String) -> iced::widget::Text<'a>,
+    ) -> iced::widget::Column<'a, Msg> {
+        col = col.push(rule());
+        col = col.push(label("This computer"));
+        let (say, act) = match &self.world.local {
+            None => ("No NOCTURNE server runs here.".to_string(), None),
+            Some(Local::Checking) => ("Looking\u{2026}".to_string(), None),
+            Some(Local::Ready) => (
+                "nocturne-server runs here. No password needed.".to_string(),
+                Some("Use the server on this computer"),
+            ),
+            Some(Local::NeedsSetup) => (
+                "nocturne-server runs here and waits for its first-run setup. Finish it in the browser, then look again.".to_string(),
+                Some("Open its setup page"),
+            ),
+            Some(Local::Down(e)) => (e.clone(), None),
+        };
+        col = col.push(line(say));
+        if let Some(a) = act {
+            col = col.push(btn(a, true, Item::UseLocal));
+        }
+        // The network.
+        col = col.push(rule());
+        col = col.push(label("On your network"));
+        match &self.world.found {
+            None if self.world.scanning => col = col.push(line("Looking\u{2026}".into())),
+            None => {
+                col = col.push(line(
+                    "A NOCTURNE server on this computer can look for others.".into(),
+                ))
+            }
+            Some(v) if v.is_empty() => col = col.push(line("Nothing found.".into())),
+            Some(_) => {}
+        }
+        for i in self.items() {
+            let Item::Found(n) = i else { continue };
+            let Some(f) = self.found(n) else { continue };
+            let name = if f.name.is_empty() {
+                f.address.clone()
+            } else {
+                f.name.clone()
+            };
+            col = col.push(
+                row![
+                    column![
+                        text(name).size(t::BODY).wrapping(text::Wrapping::None),
+                        mono(format!(
+                            "{}  {}",
+                            if f.jellyfin { "JELLYFIN" } else { "NOCTURNE" },
+                            f.address
+                        )),
+                    ]
+                    .spacing(2)
+                    .width(Length::Fill),
+                    btn(if f.jellyfin { "Connect" } else { "Sign in" }, false, i),
+                ]
+                .spacing(t::S3)
+                .align_y(Alignment::Center),
+            );
+        }
+        col = col.push(
+            row![
+                btn("Enter an address", false, Item::EnterAddress),
+                btn("Look again", false, Item::LookAgain),
+            ]
+            .spacing(t::S2),
+        );
+        col
     }
 
     fn behave(&self) -> Element<'_, Msg> {

@@ -769,6 +769,8 @@ pub struct SourceHealth {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(default)]
 pub struct GatewayStatus {
+    /// The gateway's Jellyfin `ServerId`.
+    pub server_id: String,
     pub address: String,
     /// Every address clients can use (LAN addresses, a tunnel's public address); older servers send only `address`.
     pub addresses: Vec<String>,

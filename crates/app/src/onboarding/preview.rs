@@ -5,8 +5,9 @@
 //! `NOCTURNE_PREVIEW=onboarding` plus any of:
 //! - `NOCTURNE_PREVIEW_MODE=upgrade`: the two-step "What's new in 0.3" path.
 //! - `NOCTURNE_PREVIEW_STEP=where|setup|behave|ready|news2` and `NOCTURNE_PREVIEW_CHOICE=local|server|both`:
-//!   start on that step.
-//! - `NOCTURNE_PREVIEW_WORLD=demo`: three folders (indexing), one connected server.
+//!   start on that step (`nocturne` too).
+//! - `NOCTURNE_PREVIEW_WORLD=demo`: three folders (indexing), one connected server. `network`: a NOCTURNE
+//!   server on this computer and two servers found on the network (`setup` waits for its first-run setup).
 //! - `NOCTURNE_PREVIEW_EXTERNAL_VIDEO=1`: show the external-mpv playback line.
 //! - `NOCTURNE_PREVIEW_KEYS="right@600,enter@900"` injects named keys; `NOCTURNE_PREVIEW_SIZE=1280x800`.
 //!
@@ -14,7 +15,7 @@
 //! and call `returned`; SetWrites / SetSync flip the world; Finish prints it and exits.
 //! `NOCTURNE_SNAP=/tmp/x.png` + `NOCTURNE_SNAP_AFTER_MS=1500,3000` write window screenshots
 //! (`x.png`, `x-2.png`, ...), through Iced's own `window::screenshot`.
-use super::{Mode, Msg, Onboarding, Outcome, Return, Server, Step, World};
+use super::{Found, Local, Mode, Msg, Onboarding, Outcome, Return, Server, Step, World};
 use crate::{keys, theme};
 use iced::widget::{container, image, space, stack};
 use iced::{Element, Length, Size, Subscription, Task, window};
@@ -66,6 +67,25 @@ fn boot() -> (Preview, Task<M>) {
             user: "ana".into(),
         }];
     }
+    if let Some(w @ ("network" | "setup")) = env("NOCTURNE_PREVIEW_WORLD").as_deref() {
+        world.local = Some(if w == "setup" {
+            Local::NeedsSetup
+        } else {
+            Local::Ready
+        });
+        world.found = Some(vec![
+            Found {
+                jellyfin: false,
+                name: "Attic".into(),
+                address: "http://192.168.1.20:8200".into(),
+            },
+            Found {
+                jellyfin: true,
+                name: "Living room".into(),
+                address: "http://192.168.1.31:8096".into(),
+            },
+        ]);
+    }
     let mode = if env("NOCTURNE_PREVIEW_MODE").as_deref() == Some("upgrade") {
         Mode::Upgrade
     } else {
@@ -77,6 +97,7 @@ fn boot() -> (Preview, Task<M>) {
         Some("local") => Some(FirstRun::Local),
         Some("both") => Some(FirstRun::Both),
         Some("server") => Some(FirstRun::Server),
+        Some("nocturne") => Some(FirstRun::Nocturne),
         _ => None,
     };
     let step = match env("NOCTURNE_PREVIEW_STEP").as_deref() {
@@ -152,7 +173,31 @@ impl Preview {
                     self.o.set_world(w);
                     self.o.returned(Return::Server);
                 }
-                Outcome::SetWrites(_) | Outcome::SetSync(_) => {}
+                Outcome::UseLocal => {
+                    w.nocturne = Some("the server on this computer".into());
+                    w.nocturne_media =
+                        Some("Its media shows in your library as \u{201C}Media from this computer\u{201D}.".into());
+                    w.nocturne_dups = 1;
+                    self.o.set_world(w);
+                }
+                Outcome::SignIn(_) => {
+                    w.nocturne = Some("nas.local:8100".into());
+                    self.o.set_world(w);
+                    self.o.returned(Return::Nocturne);
+                }
+                Outcome::AddJellyfin(_) => {
+                    w.servers.push(Server {
+                        name: "Den".into(),
+                        user: "ana".into(),
+                    });
+                    self.o.set_world(w);
+                    self.o.returned(Return::Server);
+                }
+                Outcome::SetWrites(_)
+                | Outcome::SetSync(_)
+                | Outcome::Look
+                | Outcome::Through(_)
+                | Outcome::LocalSetup => {}
                 Outcome::Finish { .. } => return self.quit(),
             }
         }
