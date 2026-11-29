@@ -39,6 +39,8 @@ Recommends:     gnome-keyring
 Suggests:       cloudflared
 Suggests:       gvfs-smb
 Suggests:       nfs-utils
+# The web client the official Jellyfin phone apps load from the gateway when no Jellyfin server is a source (Jellyfin's or RPM Fusion's repository).
+Suggests:       jellyfin-web
 
 %description server
 Library manager, downloads, requests, gateway and storage modules behind one

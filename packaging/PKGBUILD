@@ -41,7 +41,8 @@ package_nocturne-server() {
   optdepends=('gnome-keyring: Secret Service provider for indexer keys and source tokens (or kwallet / KeePassXC)'
               'cloudflared: the tunnel module'
               'gvfs-smb: SMB mounts in the storage module'
-              'nfs-utils: NFS mounts in the storage module')
+              'nfs-utils: NFS mounts in the storage module'
+              'jellyfin-web: the web client the official Jellyfin phone apps load from the gateway when no Jellyfin server is a source')
   cd "$pkgbase-$pkgver"
   install -Dm755 target/release/nocturne-server "$pkgdir/usr/bin/nocturne-server"
   install -Dm644 LICENSE THIRD_PARTY_NOTICES.md -t "$pkgdir/usr/share/licenses/$pkgname"
