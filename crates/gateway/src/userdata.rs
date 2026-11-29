@@ -33,17 +33,21 @@ pub struct Ov {
     pub ts: u64,
 }
 
+/// `userdata.json`: version 2 keeps one map per account; version 1 (one map) belonged to the `users.toml` account and is read as its map.
 #[derive(Serialize, Deserialize, Default)]
 struct File {
     version: u32,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     items: HashMap<String, Ov>,
+    #[serde(default)]
+    users: HashMap<String, HashMap<String, Ov>>,
 }
 
-/// The overlay, loaded from `userdata.json` on first use. One shared instance per process (`state.ext::<Overlay>()`).
+/// The overlay, loaded from `userdata.json` on first use, one map per account. One shared instance per process (`state.ext::<Overlay>()`). Every read and write is the current request's account's ([`crate::policy::current`]; outside a request the `users.toml` account's).
 #[derive(Default)]
 pub struct Overlay {
-    map: Mutex<HashMap<String, Ov>>,
-    loaded: std::sync::OnceLock<()>,
+    map: Mutex<HashMap<String, HashMap<String, Ov>>>,
+    legacy: std::sync::OnceLock<String>,
 }
 
 fn path(st: &State) -> std::path::PathBuf {
@@ -52,33 +56,63 @@ fn path(st: &State) -> std::path::PathBuf {
 
 pub fn overlay(st: &State) -> std::sync::Arc<Overlay> {
     let o = st.ext::<Overlay>();
-    o.loaded.get_or_init(|| {
-        if let Some(f) = std::fs::read(path(st))
+    o.legacy.get_or_init(|| {
+        let legacy = st.users.user_id();
+        if let Some(mut f) = std::fs::read(path(st))
             .ok()
             .and_then(|b| serde_json::from_slice::<File>(&b).ok())
         {
-            *o.map.lock().unwrap() = f.items;
+            if !f.items.is_empty() {
+                f.users
+                    .entry(legacy.clone())
+                    .or_default()
+                    .extend(std::mem::take(&mut f.items));
+            }
+            *o.map.lock().unwrap() = f.users;
         }
+        legacy
     });
     o
 }
 
 impl Overlay {
-    pub fn get(&self, gid: Gid) -> Option<Ov> {
-        self.map.lock().unwrap().get(&gid.to_string()).cloned()
+    fn who(&self) -> String {
+        crate::policy::current()
+            .map(|a| a.id)
+            .unwrap_or_else(|| self.legacy.get().cloned().unwrap_or_default())
     }
 
-    /// Change one item's entry and write the file (0600, atomic). Entries unread for a long time are not pruned: one small record per watched item.
+    pub fn get(&self, gid: Gid) -> Option<Ov> {
+        self.map
+            .lock()
+            .unwrap()
+            .get(&self.who())?
+            .get(&gid.to_string())
+            .cloned()
+    }
+
+    /// Change one item's entry and write the file (0600, atomic). Entries unread for a long time are not pruned: one small record per watched item. For an account that keeps no history (a guest) nothing is written and the entry is only what it would be.
     pub fn update(&self, st: &State, gid: Gid, f: impl FnOnce(&mut Ov)) -> Ov {
+        if !crate::policy::history() {
+            let mut o = self.get(gid).unwrap_or_default();
+            f(&mut o);
+            return o;
+        }
+        let who = self.who();
         let (ov, bytes) = {
             let mut m = self.map.lock().unwrap();
-            let e = m.entry(gid.to_string()).or_default();
+            let e = m
+                .entry(who)
+                .or_default()
+                .entry(gid.to_string())
+                .or_default();
             f(e);
             e.ts = unix_now();
             let ov = e.clone();
             let bytes = serde_json::to_vec(&File {
-                version: 1,
-                items: m.clone(),
+                version: 2,
+                items: HashMap::new(),
+                users: m.clone(),
             })
             .unwrap_or_default();
             (ov, bytes)
@@ -93,6 +127,9 @@ impl Overlay {
     /// Items the overlay marks favourite.
     pub fn favourites(&self) -> Vec<Gid> {
         let m = self.map.lock().unwrap();
+        let Some(m) = m.get(&self.who()) else {
+            return vec![];
+        };
         m.iter()
             .filter(|(_, o)| o.favorite == Some(true))
             .filter_map(|(k, _)| Gid::parse(k))
@@ -102,6 +139,9 @@ impl Overlay {
     /// Items with a stop position (a played title watched again included, as on a real server), most recent first (the Continue Watching of a gateway client when no server knows the position).
     pub fn resumable(&self, n: usize) -> Vec<(Gid, Ov)> {
         let m = self.map.lock().unwrap();
+        let Some(m) = m.get(&self.who()) else {
+            return vec![];
+        };
         let mut v: Vec<(Gid, Ov)> = m
             .iter()
             .filter(|(_, o)| o.ticks.unwrap_or(0) > 0)
@@ -214,6 +254,11 @@ pub async fn apply_mark(st: &State, item: &str, mark: Mark) -> Result<Ov, Status
         }
         Mark::Favorite(f) => o.favorite = Some(f),
     });
+    // A guest's marks are not kept anywhere; only an account that owns the shared watched state writes the local state file and the servers.
+    if !crate::policy::shared() {
+        announce(st, gid, &ov);
+        return Ok(ov);
+    }
     // Local copies follow without the master switch (they write the library's own state file).
     for m in members.iter().filter(|m| m.source == local_dto::SRC) {
         if let (Mark::Played(p), Some((src, _))) = (mark, local_dto::parse_item(&m.id)) {
@@ -524,7 +569,9 @@ mod tests {
         let o = Overlay::default();
         let g = Gid::of("a");
         {
-            let mut m = o.map.lock().unwrap();
+            // Outside a request the overlay is the legacy account's (here "").
+            let mut all = o.map.lock().unwrap();
+            let m = all.entry(String::new()).or_default();
             m.insert(
                 g.to_string(),
                 Ov {
@@ -568,10 +615,25 @@ mod tests {
             &serde_json::to_vec(&File {
                 version: 1,
                 items: HashMap::from([("x".into(), Ov::default())]),
+                users: HashMap::new(),
             })
             .unwrap(),
         )
         .unwrap();
         assert_eq!(f.items.len(), 1);
+        // Another account sees none of it.
+        let mut kid = crate::policy::Account::full("k".into(), "kid".into());
+        kid.shared = false;
+        let seen = futures_lite_block(crate::policy::scope(kid, async {
+            (o.get(g), o.resumable(10).len())
+        }));
+        assert_eq!(seen, (None, 0));
+    }
+
+    fn futures_lite_block<F: std::future::Future>(f: F) -> F::Output {
+        tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(f)
     }
 }

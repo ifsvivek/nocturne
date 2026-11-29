@@ -516,12 +516,15 @@ pub struct Native {
     pub play_state: Option<Value>,
     pub playing: Option<Value>,
     pub last_activity: u64,
+    /// The account signed in on it.
+    pub user: String,
     conns: Vec<Conn>,
 }
 
 impl Native {
     fn new(c: &AuthCtx) -> Self {
         Self {
+            user: c.user.clone(),
             token_id: c.token_id.clone(),
             client: c.client.clone(),
             device_name: c.device_name.clone(),
@@ -1097,8 +1100,21 @@ async fn with_playing(st: &State, mut v: Vec<Native>) -> Vec<Native> {
 /// The table for one caller: with remote control off only the caller's own session, nothing is asked of any server.
 pub async fn list(st: &State, caller: &AuthCtx) -> Vec<Value> {
     let hub = st.ext::<Hub>();
-    let (uid, name, sid) = (st.users.user_id(), st.users.name(), st.users.server_id());
+    let me = crate::auth::me_account(st);
+    let (uid, name, sid) = (me.id.clone(), me.name.clone(), st.users.server_id());
     let c = merge_ctx(st, &uid, &name, &sid);
+    // Without control of everyone: the caller's own devices; sessions on the sources' servers belong to the source account, not to them.
+    if !me.control_all {
+        let own: Vec<Native> = hub
+            .snapshot(Some(caller))
+            .into_iter()
+            .filter(|n| {
+                n.token_id == caller.token_id
+                    || (st.cfg().gw.remote_control && n.user == caller.user)
+            })
+            .collect();
+        return merge(&c, &with_playing(st, own).await, &[]).0;
+    }
     if !st.cfg().gw.remote_control {
         let own: Vec<Native> = hub
             .snapshot(Some(caller))
@@ -1233,6 +1249,22 @@ pub async fn dispatch(st: &State, ctx: &AuthCtx, session_id: &str, cmd: Cmd) -> 
         Target::Native(_) => Kind::Native,
         Target::Upstream(_) => Kind::Upstream,
     };
+    // Only one's own devices, unless the account may control everyone's.
+    if !crate::auth::me_account(st).control_all {
+        let own = match &target {
+            Target::Native(t) => hub
+                .snapshot(None)
+                .iter()
+                .any(|n| &n.token_id == t && n.user == ctx.user),
+            Target::Upstream(_) => false,
+        };
+        if !own {
+            return Err((
+                StatusCode::FORBIDDEN,
+                "That session belongs to someone else".into(),
+            ));
+        }
+    }
     gate(kind, cfg.gw.remote_control, cfg.allow_server_writes)
         .map_err(|(c, m)| (c, m.to_string()))?;
     // Every item must be an id this gateway handed out.
@@ -1246,7 +1278,7 @@ pub async fn dispatch(st: &State, ctx: &AuthCtx, session_id: &str, cmd: Cmd) -> 
                 .ok_or_else(|| (StatusCode::NOT_FOUND, "Unknown item".to_string()))
         })
         .collect::<Result<_, _>>()?;
-    let (uid, sid) = (st.users.user_id(), st.users.server_id());
+    let (uid, sid) = (crate::auth::me_account(st).id, st.users.server_id());
     match target {
         Target::Native(token_id) => {
             let gids: Vec<String> = cmd
@@ -1489,6 +1521,7 @@ mod tests {
             device_name: "Phone".into(),
             device_id: dev.into(),
             version: "1".into(),
+            user: String::new(),
         });
         n.last_activity = at;
         n.caps.media_control = true;
@@ -1929,6 +1962,7 @@ mod tests {
             device_name: d.into(),
             device_id: d.into(),
             version: "1".into(),
+            user: String::new(),
         };
         let (a, b) = (who("ta", "da"), who("tb", "db"));
         let (conn, mut rx) = hub.attach(&a);

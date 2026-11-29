@@ -35,6 +35,7 @@ pub mod local_dto;
 pub mod log;
 pub mod misc;
 pub mod playback;
+pub mod policy;
 pub mod rewrite;
 pub mod server;
 pub mod sessions;

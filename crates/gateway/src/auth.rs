@@ -1,6 +1,7 @@
 //! Who may call the gateway: client token extraction (every spelling the plan lists), the one gateway user (Argon2id), tokens
 //! (256 random bits, only SHA-256 stored, revocable), Quick Connect, and the sign-in routes.
 //! Nothing here ever sees a server password or a server token.
+use crate::policy::Account;
 use crate::server::{Access, ClientIp, Routes};
 use crate::state::State;
 use argon2::Argon2;
@@ -228,6 +229,9 @@ pub struct TokenRec {
     /// A named API key: never evicted for room, kept when the password is regenerated.
     #[serde(default)]
     pub api_key: bool,
+    /// The account's id ([`crate::policy::Account::id`]); empty for tokens from before accounts (the `users.toml` account).
+    #[serde(default)]
+    pub user: String,
 }
 
 impl TokenRec {
@@ -281,18 +285,30 @@ impl Tokens {
 
     /// A new token for this device (a second sign-in of the same device id replaces its old token). Returns the token (shown once, never stored) and its record.
     pub fn mint(&self, ci: &ClientInfo) -> (String, TokenRec) {
-        self.insert(ci, false)
+        self.insert(ci, false, "")
+    }
+
+    /// [`Tokens::mint`] for one account.
+    pub fn mint_for(&self, ci: &ClientInfo, user: &str) -> (String, TokenRec) {
+        self.insert(ci, false, user)
     }
 
     /// A named API key (64 hex digits like a device token, so every token spelling a client uses works). `Err` for an empty or overlong name, a name in use, or too many keys.
     pub fn create_api_key(&self, name: &str) -> Result<(String, TokenRec), String> {
+        self.create_api_key_for(name, "")
+    }
+
+    /// [`Tokens::create_api_key`] for one account (names are unique per account).
+    pub fn create_api_key_for(&self, name: &str, user: &str) -> Result<(String, TokenRec), String> {
         let name = name.trim();
         if name.is_empty() || name.chars().count() > 64 || name.chars().any(char::is_control) {
             return Err("an API key needs a name of 1 to 64 characters".into());
         }
         {
             let v = self.inner.lock().unwrap();
-            if v.iter().any(|t| t.api_key && t.device_name == name) {
+            if v.iter()
+                .any(|t| t.api_key && t.device_name == name && t.user == user)
+            {
                 return Err("an API key with that name exists".into());
             }
             if v.iter().filter(|t| t.api_key).count() >= MAX_API_KEYS {
@@ -304,10 +320,10 @@ impl Tokens {
             device: name.into(),
             ..Default::default()
         };
-        Ok(self.insert(&ci, true))
+        Ok(self.insert(&ci, true, user))
     }
 
-    fn insert(&self, ci: &ClientInfo, api_key: bool) -> (String, TokenRec) {
+    fn insert(&self, ci: &ClientInfo, api_key: bool, user: &str) -> (String, TokenRec) {
         let token = random_hex::<32>();
         let hash = sha256_hex(&token);
         let now = unix_now();
@@ -328,6 +344,7 @@ impl Tokens {
             created: now,
             last_used: now,
             api_key,
+            user: user.into(),
         };
         {
             let mut v = self.inner.lock().unwrap();
@@ -375,6 +392,30 @@ impl Tokens {
             let _ = self.persist();
         }
         gone
+    }
+
+    /// One account's device sign-ins (and with `keys` its API keys). `legacy`: the account that owns tokens with an empty user.
+    pub fn revoke_user(&self, user: &str, legacy: &str, keys: bool) -> usize {
+        let mut v = self.inner.lock().unwrap();
+        let n = v.len();
+        v.retain(|t| {
+            let owner = if t.user.is_empty() { legacy } else { &t.user };
+            owner != user || (t.api_key && !keys)
+        });
+        let gone = n - v.len();
+        drop(v);
+        if gone > 0 {
+            self.dirty.store(true, Ordering::Relaxed);
+            let _ = self.persist();
+        }
+        gone
+    }
+
+    /// Every record (with its account), most recently used first.
+    pub fn all(&self) -> Vec<TokenRec> {
+        let mut l = self.inner.lock().unwrap().clone();
+        l.sort_by_key(|t| std::cmp::Reverse(t.last_used));
+        l
     }
 
     /// Every device sign-in (the password changed); named API keys stay, as on a server.
@@ -506,6 +547,10 @@ impl Users {
     pub fn server_id(&self) -> String {
         self.f.lock().unwrap().server_id.clone()
     }
+    /// The Argon2id hash of the account's password (the server takes it over when it migrates this account).
+    pub fn password_hash(&self) -> String {
+        self.f.lock().unwrap().hash.clone()
+    }
 
     /// Whether the name matches (case-insensitively) and the password is right. The hash is always checked, so the time does not tell a wrong name from a wrong password.
     pub async fn verify(&self, name: &str, pw: &str) -> bool {
@@ -562,6 +607,8 @@ struct Qc {
     who: ClientInfo,
     created: Instant,
     approved: bool,
+    /// The account that approved it: the device signs in as them.
+    user: String,
 }
 
 #[derive(Default)]
@@ -604,6 +651,7 @@ impl QuickConnect {
                 who: who.clone(),
                 created: now,
                 approved: false,
+                user: String::new(),
             },
         );
         Some(QcView {
@@ -627,24 +675,25 @@ impl QuickConnect {
         })
     }
 
-    /// Approve the request showing `code` (from Settings or an already signed-in client).
-    pub fn approve(&self, code: &str, now: Instant) -> bool {
+    /// Approve the request showing `code` for the account `user` (`""`: the `users.toml` account): from the dashboard or an already signed-in client.
+    pub fn approve(&self, code: &str, user: &str, now: Instant) -> bool {
         let mut m = self.inner.lock().unwrap();
         Self::prune(&mut m, now);
         m.values_mut()
-            .find(|q| q.code == code.trim())
+            .find(|q| q.code == code.trim() && !q.approved)
             .is_some_and(|q| {
                 q.approved = true;
+                q.user = user.into();
                 true
             })
     }
 
-    /// Consume an approved request: the client may now sign in with its secret, once.
-    pub fn redeem(&self, secret: &str, now: Instant) -> Option<ClientInfo> {
+    /// Consume an approved request: the client may now sign in with its secret, once, as the account that approved it.
+    pub fn redeem(&self, secret: &str, now: Instant) -> Option<(ClientInfo, String)> {
         let mut m = self.inner.lock().unwrap();
         Self::prune(&mut m, now);
         if m.get(secret)?.approved {
-            m.remove(secret).map(|q| q.who)
+            m.remove(secret).map(|q| (q.who, q.user))
         } else {
             None
         }
@@ -682,6 +731,8 @@ pub struct AuthCtx {
     pub device_name: String,
     pub device_id: String,
     pub version: String,
+    /// The account's id (the gate fills it; never empty there).
+    pub user: String,
 }
 
 impl From<TokenRec> for AuthCtx {
@@ -692,19 +743,29 @@ impl From<TokenRec> for AuthCtx {
             device_name: t.device_name,
             device_id: t.device_id,
             version: t.version,
+            user: t.user,
         }
     }
+}
+
+/// The current request's account (the standalone account outside one).
+pub fn me_account(st: &State) -> Account {
+    crate::policy::current().unwrap_or_else(|| Account::full(st.users.user_id(), st.users.name()))
 }
 
 // ---------------------------------------------------------------- JSON shapes
 
 pub fn user_dto(st: &State) -> Value {
+    user_dto_of(st, &me_account(st))
+}
+
+pub fn user_dto_of(st: &State, a: &Account) -> Value {
     let now = iso(unix_now());
-    let remote = st.cfg().gw.remote_control;
+    let remote = st.cfg().gw.remote_control && a.control_all;
     let mut v = json!({
-        "Name": st.users.name(),
+        "Name": a.name,
         "ServerId": st.users.server_id(),
-        "Id": st.users.user_id(),
+        "Id": a.id,
         "HasPassword": true,
         "HasConfiguredPassword": true,
         "HasConfiguredEasyPassword": false,
@@ -719,14 +780,15 @@ pub fn user_dto(st: &State) -> Value {
             "RememberSubtitleSelections": true, "EnableNextEpisodeAutoPlay": true
         },
         "Policy": {
-            "IsAdministrator": false, "IsHidden": true, "IsDisabled": false, "BlockedTags": [],
+            "IsAdministrator": a.admin, "IsHidden": true, "IsDisabled": false, "BlockedTags": [],
+            "MaxParentalRating": a.max_age, "EnableContentDownloading": a.download,
             "EnableUserPreferenceAccess": true, "AccessSchedules": [], "BlockUnratedItems": [],
             "EnableRemoteControlOfOtherUsers": remote, "EnableSharedDeviceControl": remote,
             "EnableRemoteAccess": true, "EnableLiveTvManagement": false, "EnableLiveTvAccess": false,
             "EnableMediaPlayback": true, "EnableAudioPlaybackTranscoding": true,
             "EnableVideoPlaybackTranscoding": true, "EnablePlaybackRemuxing": true,
             "ForceRemoteSourceTranscoding": false, "EnableContentDeletion": false,
-            "EnableContentDeletionFromFolders": [], "EnableContentDownloading": false,
+            "EnableContentDeletionFromFolders": [],
             "EnableSyncTranscoding": false, "EnableMediaConversion": false, "EnabledDevices": [],
             "EnableAllDevices": true, "EnabledChannels": [], "EnableAllChannels": true,
             "EnabledFolders": [], "EnableAllFolders": true, "InvalidLoginAttemptCount": 0,
@@ -750,7 +812,7 @@ pub fn user_dto(st: &State) -> Value {
 }
 
 /// The session object of the sign-in result. The session module owns the live session table; this is only the shape clients read right after signing in.
-fn session_stub(st: &State, t: &TokenRec) -> Value {
+fn session_stub(st: &State, a: &Account, t: &TokenRec) -> Value {
     json!({
         "PlayState": {"CanSeek": false, "IsPaused": false, "IsMuted": false, "RepeatMode": "RepeatNone", "PlaybackOrder": "Default"},
         "AdditionalUsers": [],
@@ -758,8 +820,8 @@ fn session_stub(st: &State, t: &TokenRec) -> Value {
         "RemoteEndPoint": "",
         "PlayableMediaTypes": [],
         "Id": &sha256_hex(&format!("session:{}", t.id))[..32],
-        "UserId": st.users.user_id(),
-        "UserName": st.users.name(),
+        "UserId": a.id,
+        "UserName": a.name,
         "Client": t.client,
         "LastActivityDate": iso(t.last_used),
         "LastPlaybackCheckIn": "0001-01-01T00:00:00.0000000Z",
@@ -777,10 +839,10 @@ fn session_stub(st: &State, t: &TokenRec) -> Value {
     })
 }
 
-fn auth_result(st: &State, token: &str, rec: &TokenRec) -> Value {
+fn auth_result(st: &State, a: &Account, token: &str, rec: &TokenRec) -> Value {
     json!({
-        "User": user_dto(st),
-        "SessionInfo": session_stub(st, rec),
+        "User": user_dto_of(st, a),
+        "SessionInfo": session_stub(st, a, rec),
         "AccessToken": token,
         "ServerId": st.users.server_id(),
     })
@@ -814,12 +876,25 @@ async fn by_name(
     if let Err(wait) = st.limits.login.begin(ip.0, &name, now) {
         return too_many(wait);
     }
-    if !st.users.verify(&name, &pw).await {
+    let Some(a) = st.sign_in(&name, &pw).await else {
+        let who: String = name.trim().chars().take(64).collect();
+        st.record(
+            "signin_failed",
+            &who,
+            "failed sign-in from a Jellyfin app",
+            Some(ip.0),
+        );
         return status_json(StatusCode::UNAUTHORIZED, "Invalid username or password");
-    }
+    };
     st.limits.login.succeeded(ip.0, &name);
-    let (token, rec) = st.tokens.mint(&ci);
-    Json(auth_result(&st, &token, &rec)).into_response()
+    let (token, rec) = st.tokens.mint_for(&ci, &a.id);
+    st.record(
+        "signin",
+        &a.name,
+        &format!("signed in from {} on {}", rec.client, rec.device_name),
+        Some(ip.0),
+    );
+    Json(auth_result(&st, &a, &token, &rec)).into_response()
 }
 
 fn too_many(wait: Duration) -> Response {
@@ -882,8 +957,13 @@ struct CodeQuery {
     code: String,
 }
 
-async fn qc_authorize(St(st): St<State>, Query(q): Query<CodeQuery>) -> Response {
-    Json(st.qc.approve(&q.code, Instant::now())).into_response()
+/// A signed-in app approves a code: the new device signs in as the same account.
+async fn qc_authorize(
+    St(st): St<State>,
+    Extension(a): Extension<AuthCtx>,
+    Query(q): Query<CodeQuery>,
+) -> Response {
+    Json(st.qc.approve(&q.code, &a.user, Instant::now())).into_response()
 }
 
 #[derive(Deserialize)]
@@ -900,13 +980,25 @@ async fn qc_login(
         return status_json(StatusCode::BAD_REQUEST, "Invalid request");
     };
     match st.qc.redeem(&b.secret, Instant::now()) {
-        Some(mut who) => {
+        Some((mut who, user)) => {
             // The device the pairing request named wins; fall back to the headers of this call.
             if who.device_id.is_empty() {
                 who = ci;
             }
-            let (token, rec) = st.tokens.mint(&who);
-            Json(auth_result(&st, &token, &rec)).into_response()
+            let Some(a) = st.account(&user) else {
+                return status_json(StatusCode::UNAUTHORIZED, "Not authorized");
+            };
+            let (token, rec) = st.tokens.mint_for(&who, &a.id);
+            st.record(
+                "signin",
+                &a.name,
+                &format!(
+                    "signed in with Quick Connect from {} on {}",
+                    rec.client, rec.device_name
+                ),
+                None,
+            );
+            Json(auth_result(&st, &a, &token, &rec)).into_response()
         }
         None => status_json(StatusCode::UNAUTHORIZED, "Not authorized yet"),
     }
@@ -916,13 +1008,15 @@ async fn me(St(st): St<State>) -> Response {
     Json(user_dto(&st)).into_response()
 }
 
+/// Only the caller's own record (as a non-admin on a real server).
 async fn user_by_id(
     St(st): St<State>,
     axum::extract::Path(id): axum::extract::Path<String>,
 ) -> Response {
+    let a = me_account(&st);
     match crate::idmap::Gid::parse(&id) {
-        Some(g) if Some(g) == crate::idmap::Gid::parse(&st.users.user_id()) => {
-            Json(user_dto(&st)).into_response()
+        Some(g) if Some(g) == crate::idmap::Gid::parse(&a.id) => {
+            Json(user_dto_of(&st, &a)).into_response()
         }
         _ => status_json(StatusCode::NOT_FOUND, "Not found"),
     }
@@ -1243,10 +1337,15 @@ mod tests {
         assert!(!q.peek(&a.secret, t).unwrap().approved);
         assert!(q.redeem(&a.secret, t).is_none(), "not approved yet");
         assert_eq!(q.pending(t)[0].device, "TV");
-        assert!(!q.approve("nope", t));
-        assert!(q.approve(&a.code, t));
+        assert!(!q.approve("nope", "", t));
+        assert!(q.approve(&a.code, "u1", t));
         assert!(q.peek(&a.secret, t).unwrap().approved && q.pending(t).is_empty());
-        assert_eq!(q.redeem(&a.secret, t).unwrap().device_id, "tv1");
+        assert_eq!(
+            q.redeem(&a.secret, t)
+                .map(|(c, u)| (c.device_id, u))
+                .unwrap(),
+            ("tv1".into(), "u1".into())
+        );
         assert!(q.redeem(&a.secret, t).is_none(), "once");
         // At most three open codes, five minute lifetime.
         for _ in 0..3 {
