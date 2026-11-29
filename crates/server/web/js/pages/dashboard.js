@@ -2,7 +2,7 @@ import { h, clear, duration, rate, when, table, act, bytes } from "../ui.js";
 import { get, getOr, post, onEvent } from "../api.js";
 import { historyRow } from "./history.js";
 
-const JOBS = { rss_sync: "RSS sync", missing_search: "Search missing", upgrade_search: "Search upgrades", refresh_metadata: "Refresh metadata" };
+const JOBS = { rss_sync: "RSS sync", missing_search: "Search missing", upgrade_search: "Search upgrades", refresh_metadata: "Refresh metadata", library_scan: "Scan library folders" };
 const MODULES = { library: "Library manager", downloads: "Downloads", requests: "Requests", gateway: "Gateway", tunnel: "Remote access", discovery: "Discovery", sources: "Sources", storage: "Storage" };
 
 export async function render(view) {
