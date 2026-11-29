@@ -5,6 +5,9 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 ## [Unreleased]
 
 ### Added
+- Server: library folders are scanned for what is already in them. Adding a library (and Scan on the Storage page, Scan folders on the Library page, and every 6 hours) walks the folder read-only, matches each title folder by its `.nfo` ids or by name and year at the metadata providers, and adds the titles (monitored unless the library says otherwise) with their files recorded as on disk, so only missing episodes are searched and found files are upgraded only per profile, never replaced, moved or deleted. Folders nothing matched are listed under Library > Unmatched for a match by hand.
+- The server's gateway serves the library folders from the server's own index: Jellyfin apps browse them with details, posters, backdrops, logos, cast with photos and episode stills from TMDB (with your key), TVmaze and MusicBrainz, cached in the server's data folder (never next to your media), and stream information from ffprobe when it is installed. A title on a Jellyfin server and in a library folder is one item with two versions.
+- Online details of local folders now also fetch cast, clear logos and episode stills; the gateway shows them to Jellyfin apps.
 - Quality profiles: a required term can list alternatives with `|` (for example `dual|multi audio|eng`); a release needs only one of them.
 
 ### Fixed
