@@ -1247,6 +1247,10 @@ impl App {
             Message::PageRetry => self.retry_page(),
             Message::Onboarding(m) => self.ob_msg(m),
             Message::RunSetup => self.run_setup_again(),
+            Message::ObBack => {
+                self.ob_back_from_ns();
+                Task::none()
+            }
             Message::DiskReady(d) => {
                 self.disk = d;
                 self.apply_disk();
@@ -1328,6 +1332,7 @@ impl App {
                 }
                 AcctEvent::BackToPicker if self.picker.is_some() => tasks.push(self.show_picker()),
                 AcctEvent::BackToPicker => tasks.push(self.leave_account()),
+                AcctEvent::UseNocturne(addr) => tasks.push(self.ns_from_account(addr)),
             }
         }
         Task::batch(tasks)
@@ -1465,7 +1470,7 @@ impl App {
     }
 
     /// Esc on an account screen opened from inside the app (or from the first-run choice).
-    fn leave_account(&mut self) -> Task<Message> {
+    pub(super) fn leave_account(&mut self) -> Task<Message> {
         match self.account_back.take() {
             Some(AccountBack::Ready) => {
                 let load = self
@@ -2015,6 +2020,17 @@ impl App {
         if self.ob_visible() {
             return self.ob_key(&k);
         }
+        if self.ob_away == Some(crate::onboarding::Return::Nocturne) {
+            return match key {
+                "escape" | "backspace" => {
+                    self.ob_back_from_ns();
+                    Task::none()
+                }
+                "tab" if k.shift => iced::widget::operation::focus_previous(),
+                "tab" => iced::widget::operation::focus_next(),
+                _ => Task::none(),
+            };
+        }
         if matches!(self.phase, Phase::Picker) {
             return self.picker_key(key);
         }
@@ -2332,6 +2348,9 @@ impl App {
                 ),
                 false,
             ),
+            Phase::Ready if self.ob_away == Some(crate::onboarding::Return::Nocturne) => {
+                self.ns_sign_in_page()
+            }
             Phase::Ready if self.folders.is_some() => self.folders_page(),
             Phase::Ready if self.th.open => self.themes_page(),
             Phase::Ready if self.src_open => self.sources_page(),

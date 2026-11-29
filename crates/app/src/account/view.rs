@@ -133,6 +133,24 @@ fn connect_screen(a: &Accounts, now: Instant) -> El<'_> {
         field(&form.fields[0], Where::Connect),
     ];
     items.extend(note(st.msg));
+    if let Some(o) = &st.other {
+        let label = match o {
+            Other::Nocturne(_) => "Connect it as a NOCTURNE server",
+            Other::Local => "Use the server on this computer",
+        };
+        let at = form.fields.len() + form.buttons - 1;
+        items.push(
+            row![action_button(
+                label,
+                false,
+                false,
+                form.focus == at,
+                false,
+                Msg::UseOther
+            )]
+            .into(),
+        );
+    }
     let mut go = row![action_button(
         "Connect",
         true,

@@ -77,12 +77,40 @@ async fn disclaimer(url: &str) -> Option<String> {
     (!t.is_empty()).then_some(t)
 }
 
+/// Not Jellyfin: perhaps a NOCTURNE server (its public `GET /api/v1/setup` answers).
+async fn not_jellyfin(url: &str) -> ConnectFail {
+    use crate::server_client::{Client, Target};
+    let t = Target::Remote {
+        url: url.trim_end_matches('/').into(),
+        token: None,
+    };
+    match Client::new(&t, std::time::Duration::from_secs(5)) {
+        Ok(c) if c.setup_needed().await.is_ok() => ConnectFail::Nocturne,
+        _ => ConnectFail::NotServer,
+    }
+}
+
+/// The `ServerId` of the gateway of this computer's NOCTURNE server, if one runs (asked over its socket).
+async fn own_gateway_id() -> Option<String> {
+    use crate::server_client::{Client, Target};
+    let c = Client::new(&Target::local()?, std::time::Duration::from_secs(2)).ok()?;
+    let id = c.gateway().await.ok()?.server_id;
+    (!id.is_empty()).then_some(id)
+}
+
 /// Is `url` a server, what is it called, and does the keyring hold a session that still works?
 pub async fn probe(url: String, restore: bool) -> Result<(Probe, Option<Session>), ConnectFail> {
     let c = UserClient::anonymous(&url).map_err(|e| classify(&e))?;
-    let info = c.public_info().await.map_err(|e| classify(&e))?;
-    if info.id.is_empty() {
-        return Err(ConnectFail::NotServer);
+    let info = match c.public_info().await {
+        Ok(i) if !i.id.is_empty() => i,
+        Ok(_) => return Err(not_jellyfin(&url).await),
+        Err(e) => match classify(&e) {
+            ConnectFail::NotServer => return Err(not_jellyfin(&url).await),
+            f => return Err(f),
+        },
+    };
+    if own_gateway_id().await.is_some_and(|id| id == info.id) {
+        return Err(ConnectFail::Gateway);
     }
     let mut p = Probe {
         name: info.server_name,

@@ -5,7 +5,7 @@ use crate::style;
 use crate::task::run;
 use crate::theme as t;
 use crate::widget::{action_button, chip};
-use iced::widget::{Column, column, container, row, text, text_input};
+use iced::widget::{Column, Id, column, container, operation, row, text, text_input};
 use iced::{Alignment, Element, Length, Subscription, Task};
 use nocturne_core::gateway::TokenInfo;
 use nocturne_core::profile::ProfileKind;
@@ -30,6 +30,8 @@ const BINARY: &str = "nocturne-server";
 /// Interactive searches ask every indexer: give them time.
 const SLOW: Duration = Duration::from_secs(120);
 const QUICK: Duration = Duration::from_secs(15);
+/// The add card's address field.
+const URL_ID: &str = "ns-url";
 
 /// A module page of the active server.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -163,7 +165,7 @@ pub struct State {
     tokens: HashMap<String, String>,
     /// Last answer per server key ([`LOCAL`] or URL): its status, or why there is none.
     pub(super) status: HashMap<String, Result<Status, String>>,
-    url: String,
+    pub(super) url: String,
     user: String,
     pass: String,
     key: String,
@@ -195,9 +197,9 @@ pub struct State {
     pub(super) key_name: String,
     /// A gateway API key just made: shown once.
     pub(super) new_key: Option<String>,
-    /// NOCTURNE servers found on the network that are not in the list yet; `None` while nobody looked.
-    found: Option<Vec<Found>>,
-    scanning: bool,
+    /// Servers found on the network (Jellyfin, and NOCTURNE ones not in the list yet); `None` while nobody looked.
+    pub(super) found: Option<Vec<Found>>,
+    pub(super) scanning: bool,
     /// The catalog of the active server, held back until the user chooses (it has servers the app also reaches directly).
     offer: Option<Box<Offer>>,
     /// Why the active server's catalog is not shown, if it is not.
@@ -264,6 +266,11 @@ impl State {
             .into_iter()
             .filter(|t| self.module_on(t.module()))
             .collect()
+    }
+
+    /// The NOCTURNE servers among the found ones (Settings lists only these).
+    fn found_nocturne(&self) -> impl Iterator<Item = &Found> {
+        self.found.iter().flatten().filter(|f| f.kind == "nocturne")
     }
 
     /// The display name of the active server.
@@ -427,9 +434,11 @@ impl App {
                     s.live = false;
                     s.page_note = Some(e.clone());
                 }
+                let on = |m: &str| matches!(&r, Ok(st) if sc::module_on(st, m));
                 let scan = !s.scanning
                     && s.found.is_none()
-                    && matches!(&r, Ok(st) if sc::module_on(st, "discovery"));
+                    && on("discovery")
+                    && (self.settings_open || self.ob.is_some());
                 let who = s.target(&k);
                 s.status.insert(k.clone(), r.map(|b| *b));
                 let media = if active {
@@ -437,18 +446,6 @@ impl App {
                 } else {
                     Task::none()
                 };
-                if scan && self.settings_open {
-                    self.ns.scanning = true;
-                    return Task::batch([
-                        media,
-                        call(
-                            who,
-                            QUICK,
-                            |c| async move { c.discover().await },
-                            Msg::Discovered,
-                        ),
-                    ]);
-                }
                 let s = &mut self.ns;
                 // A page whose module went away closes.
                 if let Some(p) = s.page
@@ -457,7 +454,17 @@ impl App {
                 {
                     s.page = None;
                 }
-                return media;
+                let mut tasks = vec![media];
+                if scan {
+                    s.scanning = true;
+                    tasks.push(call(
+                        who,
+                        QUICK,
+                        |c| async move { c.discover().await },
+                        Msg::Discovered,
+                    ));
+                }
+                return Task::batch(tasks);
             }
             Msg::Url(v) => {
                 s.url = v;
@@ -557,6 +564,7 @@ impl App {
                         s.checked = None;
                         self.ns_save();
                         self.ns_reset_page();
+                        self.ob_back_from_ns();
                         return self.ns_probe(url);
                     }
                     Err(e) => s.form_note = Some(e),
@@ -882,9 +890,11 @@ impl App {
                 s.found = Some(
                     r.unwrap_or_default()
                         .into_iter()
-                        .filter(|f| f.kind == "nocturne")
                         .filter(|f| {
-                            sc::normalize_url(&f.address).is_ok_and(|u| !known.contains(&u))
+                            f.kind == "jellyfin"
+                                || f.kind == "nocturne"
+                                    && sc::normalize_url(&f.address)
+                                        .is_ok_and(|u| !known.contains(&u))
                         })
                         .collect(),
                 );
@@ -1009,6 +1019,14 @@ impl App {
     }
 
     /// The enabled direct server sources that the catalog `o` also merges (the loop rule).
+    /// Direct connections to servers the held-back catalog also has (0: nothing to choose).
+    pub(super) fn ns_offer_dups(&self) -> usize {
+        self.ns
+            .offer
+            .as_deref()
+            .map_or(0, |o| self.ns_duplicates(o).len())
+    }
+
     fn ns_duplicates(&self, o: &Offer) -> Vec<SourceId> {
         let mine = self.ns.media_source();
         let direct: Vec<(SourceId, &str, Option<&str>)> = self
@@ -1223,10 +1241,48 @@ impl App {
         if s.list.active.is_some() {
             col = col.push(self.ns_media_card());
         }
-        if s.scanning || s.found.as_ref().is_some_and(|f| !f.is_empty()) {
+        if s.scanning || s.found_nocturne().next().is_some() {
             col = col.push(self.ns_found_card());
         }
         col.push(self.ns_add_card()).into()
+    }
+
+    /// First-run setup's sign-in to a NOCTURNE server by address: the add card alone, with a way back. `addr` is checked at once.
+    pub(super) fn ns_sign_in(&mut self, addr: Option<String>) -> Task<Message> {
+        let s = &mut self.ns;
+        (s.checked, s.form_note) = (None, None);
+        let focus = operation::focus(Id::from(URL_ID));
+        match addr {
+            Some(a) => {
+                s.url = a;
+                Task::batch([focus, self.ns_msg(Msg::Check)])
+            }
+            None => focus,
+        }
+    }
+
+    pub(super) fn ns_sign_in_page(&self) -> El<'_> {
+        let col = column![
+            text("Sign in to a NOCTURNE server")
+                .size(t::TITLE)
+                .font(t::bold()),
+            self.ns_add_card(),
+            row![action_button(
+                "Back to setup",
+                false,
+                false,
+                false,
+                false,
+                Message::ObBack
+            )],
+            crate::widget::mono("TAB to move      ENTER to check or sign in      ESC to go back"),
+        ]
+        .spacing(t::S4)
+        .max_width(640);
+        container(col)
+            .center(Length::Fill)
+            .padding(t::PAGE_PAD)
+            .into()
     }
 
     fn ns_local_card(&self) -> El<'_> {
@@ -1439,8 +1495,8 @@ impl App {
         .spacing(t::S3);
         match &s.found {
             None => col = col.push(note("Looking for NOCTURNE servers\u{2026}".into())),
-            Some(v) => {
-                for f in v {
+            Some(_) => {
+                for f in s.found_nocturne() {
                     col = col.push(
                         row![
                             column![
@@ -1491,7 +1547,9 @@ impl App {
                 .size(t::CONTROL_TEXT)
                 .color(t::text_secondary()),
             row![
-                field("Server address", &s.url, Msg::Url).on_submit(Message::Servers(Msg::Check)),
+                field("Server address", &s.url, Msg::Url)
+                    .id(Id::from(URL_ID))
+                    .on_submit(Message::Servers(Msg::Check)),
                 action_button("Check", s.checked.is_none(), false, false, s.busy, Message::Servers(Msg::Check)),
             ]
             .spacing(t::S2)
