@@ -79,6 +79,7 @@ What NOCTURNE does today. Items marked (partial) work with the limits stated; it
 - Jellyfin layout mode draws Home, the header, the library and the item page with the server's own stylesheets (the web client's CSS, the stylesheets its plugins add to the start page, and its branding CSS), so most server web themes look as they do in the browser. Scripts never run. A server with custom branding uses its own look by default; Settings > Sources can choose NOCTURNE's look or another server's look for any source and for All sources.
 - Settings > Themes reports, per theme and per server, what the engine read and skipped, with a Copy button for bug reports.
 - Safe look: Ctrl+Shift+0, or starting with `NOCTURNE_SAFE_THEME=1`, restores the built-in look. `NOCTURNE_ENGINE_UI=0` shows the hand-written screens instead of the theme engine.
+- Settings is a two-pane page (0.7.5): a sidebar of sections with icons and a search field (or `/`) that filters rows across all sections, and the selected section's rows in cards; Tab and Shift+Tab move between sections, and narrow windows drill into one section.
 - Settings cover server changes, progress sync, buffering, grid density, home sections, home banner, language preferences, and reduce motion (follows the desktop).
 - Real text editing in every field: selection with mouse and keyboard, copy, cut and paste.
 
@@ -112,9 +113,34 @@ Administrator accounts only. The admin screens are view-only while server change
 
 ## Gateway (0.7)
 
+From 0.7.5 the gateway is a module of the server (above); the 0.7 helper below is still built for Settings > Gateway.
+
 - Settings > Gateway starts and stops the optional `nocturne-gateway` helper, shows its status and address (Copy, QR code), the sign-in (a generated password shown once, Quick Connect approval) and the signed-in devices with Revoke. Off by default; with it off nothing runs. Modes: this computer only, local network (plain HTTP, private addresses only) or remote over HTTPS with your own certificate. "Keep running when NOCTURNE is closed" installs a systemd user service (Linux).
 - Remote control through the gateway (off by default): apps list the players of every signed-in server and of other gateway clients and send play, pause, seek, next, volume, track and message commands. Commands to a device on a real server also need server changes on. Checked in process, against throwaway servers and with jellyfin-mpv-shim, not yet from the official phone and TV apps.
 - One address over everything: your servers and local folders as one library for Jellyfin apps, merged by provider id with one media source per server; streams are proxied (Range and HLS supported) so no server token, address or file path reaches a client. Local files direct play only (no transcoding). Watched and resume state is kept in the gateway and forwarded to the item's own server only with the write switches on. A change made directly on a server reaches connected apps after a short delay. Linux only for now: not in the Windows and macOS previews. Details and the security review: [dev/GATEWAY_PLAN.md](dev/GATEWAY_PLAN.md).
+
+## Server (0.7.5)
+
+`nocturne-server` is one headless program and one systemd user service. Every module is off until you switch it on, and each can be switched on and off on its own. Linux only for now. Design and API: [dev/SERVER_PLAN.md](dev/SERVER_PLAN.md), [api/openapi.yaml](api/openapi.yaml).
+
+- **Setup and access**: `nocturne-server install` starts the service and prints the dashboard address with a one-time setup code; first-run setup over the network needs that code, so nobody else can claim the admin account. The dashboard and API listen on port 8100, on this computer only by default (local network or HTTPS with your own certificate on request). Sign-in with a password (5 failures per address and name in 10 minutes), session tokens that expire after 30 days unused, and named API keys, each revocable. On the same computer the app and the CLI are the administrator over a private socket, without a password.
+- **Web dashboard** (port 8100): Dashboard (module states, queue, disk space), Library, Calendar, Queue, History, Requests, Indexers, Profiles, Storage, Servers, Gateway, API keys and Settings.
+- **Library manager** for movies, shows, music and books: monitored titles, quality profiles (four defaults), automatic and interactive search, a download queue, import into the library folder under naming templates, failed-download handling (blocklist and search again), RSS sync, missing and upgrade searches. A library is either a folder NOCTURNE manages or one of your existing folders. The import writes only below a library root you chose, by hardlink or copy through a temporary name, and never overwrites or deletes a file it did not import; an upgrade replaces only its own files, after the new one is in place.
+- **Indexers**: only Torznab and Newznab addresses you add (Prowlarr and Jackett expose them); their keys stay in the keyring. NOCTURNE ships no indexer, tracker or site definition. Usenet releases are found but not grabbed: there is no Usenet download client yet.
+- **Downloads** (off by default): a built-in torrent engine with an incoming port, a network interface to bind to (a VPN lock), DHT, local peer discovery and UPnP switches, speed limits, active download and seed counts, and seeding goals (ratio or time). With the module off nothing is downloaded or seeded and no peer is contacted. PEX cannot be switched off.
+- **Requests**: a request list on the server; a request becomes a monitored title and is searched at once (or waits for an administrator's approval), and its status follows the title until it is available.
+- **Gateway**: the 0.7 gateway runs inside the server (port 8099) with named API keys for clients that sign in with a key. The Jellyfin web client and the official phone apps that wrap it work through it: sign-in by password or Quick Connect, Home, libraries, item pages, search, favourites, playback with transcoding when the browser needs it, track changes, resume, and the client's own settings (kept by the gateway, never written to a server). On first start the server takes over the 0.7 gateway's settings, devices and ids.
+- **Sources**: Jellyfin servers (password, Quick Connect or API key) and other NOCTURNE servers, tokens in the keyring; the app's Jellyfin accounts are taken over on first start without changing the app's own files.
+- **Storage**: local folders, SMB and NFS shares (detected, or mounted in user space through GVfs, no root) and remote storage agents (`nocturne-server agent` on another machine), with free space and health.
+- **Remote access** (optional): through your own installed `cloudflared`, a tunnel you made in the Cloudflare dashboard or a quick test address; the card suggests trusting cloudflared as a proxy and applies it in one click.
+- **Discovery**: a scan of the local network for Jellyfin and NOCTURNE servers.
+- **CLI**: `nocturne-server install | uninstall | start | stop | restart | status | logs [-f] | update | open | config get|set | apikey create|list|revoke | user add|password | agent | serve`. `update` only reports a newer version; installing stays with the package manager.
+
+## The app as a server client (0.7.5)
+
+- Settings > NOCTURNE Servers lists this computer's server (found by its local socket, where you are the administrator) and servers added by address (user and password, or an API key), with status, version and modules; it opens a server's dashboard, links to first-run setup when a server has no administrator yet, installs, starts or stops this computer's service, and offers NOCTURNE servers found on the network. Tokens stay in the keyring.
+- A Server button in the header opens the active server's pages, each only while its module runs: Downloads (live progress, pause, resume, retry, remove; DHT, LSD and UPnP), Library (titles per kind, monitor, search now, releases with grab), Requests (approve, cancel), Storage (roots, health, free space), Sources (check, switch on or off) and Gateway (address, Quick Connect approval, API keys, signed-in devices).
+- Without a server the app works as before: local folders and Jellyfin servers need no server.
 
 ## Not implemented
 
