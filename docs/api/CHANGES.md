@@ -2,6 +2,7 @@
 
 One line per change to `docs/api/openapi.yaml` after its first commit (bf51f3f), newest first.
 
+- New `POST /api/v1/gateway/web/install` (admin): downloads a pinned jellyfin-web into the server's data dir for the gateway's `/web`. `GET /api/v1/gateway/status` carries `web` (`GatewayWeb`: `source` `local`, `downloaded`, `passthrough` or `none`, `path`, `version`). New `[gateway] web_dir`.
 - New `POST /api/v1/gateway/client-key` `{device}` (any signed-in caller): a gateway API key named `NOCTURNE app (<device>)` for the desktop app, replaced on each call, with the gateway's `server_id`, `port`, `tls`, `binding` and the `upstreams` it merges (`url`, `server_id`).
 - Library scan: `POST /api/v1/library/libraries/{id}/scan` (also started by adding a library or changing its root, and by the new `library_scan` job every 6 hours); `GET /api/v1/library/unmatched` and `POST /api/v1/library/unmatched/{id}/match` (a `LookupHit`); `Library.monitor_found` (default true); `FileRecord.found` (a file the scan found: never replaced, moved or deleted); `GET /api/v1/library/titles` rows carry `units` and `on_disk`; module events `library` / `scan` with `{library, phase, done, total}` and a final `{phase: "done", summary}`.
 

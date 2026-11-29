@@ -43,16 +43,19 @@ pub struct GatewayCfg {
     pub local: Vec<LocalSource>,
     /// `[gateway.transcode]`: transcoding of local files with the system ffmpeg.
     pub transcode: nocturne_gateway::transcode::Settings,
+    /// A jellyfin-web directory for `/web`; unset: the distribution's package, then the downloaded copy, then pass-through from a Jellyfin source.
+    pub web_dir: Option<PathBuf>,
 }
 
 impl GatewayCfg {
-    fn config(&self) -> Config {
+    fn config(&self, sh: &Shared) -> Config {
         Config {
             gw: self.gw.clone(),
             allow_server_writes: self.allow_server_writes,
             sync_progress: self.sync_progress,
             sync_watched: self.sync_watched,
             transcode: self.transcode.clone(),
+            web: nocturne_gateway::web::find(self.web_dir.as_deref(), Some(&web_dir(sh))),
         }
     }
 }
@@ -64,6 +67,11 @@ pub fn data_dir(sh: &Shared) -> PathBuf {
         .parent()
         .unwrap_or(&sh.paths.data)
         .join("gateway")
+}
+
+/// The jellyfin-web copy `POST /gateway/web/install` downloads (`web/` and `version`).
+pub fn web_dir(sh: &Shared) -> PathBuf {
+    sh.paths.data.join("jellyfin-web")
 }
 
 /// The gateway's sources: the enabled Jellyfin servers of `sources` in id order, then the library manager's libraries (each with the server's own scanned index), then the local folders of the section that no library already covers.
@@ -128,7 +136,7 @@ pub async fn libraries_changed(sh: &Shared) {
         .map(|r| r.gw.st.clone());
     if let Some(st) = st {
         let cfg: GatewayCfg = sh.cfg().section(NAME);
-        let _ = st.apply(cfg.config(), upstreams(sh, &cfg));
+        let _ = st.apply(cfg.config(sh), upstreams(sh, &cfg));
     }
 }
 
@@ -212,7 +220,7 @@ impl Run {
     async fn up(&self, sh: &Shared) -> Result<(), String> {
         let cfg: GatewayCfg = sh.cfg().section(NAME);
         sources::load(sh).await;
-        let gw = embed::start(data_dir(sh), cfg.config(), upstreams(sh, &cfg)).await?;
+        let gw = embed::start(data_dir(sh), cfg.config(sh), upstreams(sh, &cfg)).await?;
         let (tx, mut rx) = watch::channel(false);
         let (st, sh2) = (gw.st.clone(), sh.clone());
         let mut changes = sources::subscribe(sh);
@@ -224,7 +232,7 @@ impl Run {
                     r = changes.changed() => {
                         if r.is_err() { return }
                         let cfg: GatewayCfg = sh2.cfg().section(NAME);
-                        let _ = st.apply(cfg.config(), upstreams(&sh2, &cfg));
+                        let _ = st.apply(cfg.config(&sh2), upstreams(&sh2, &cfg));
                     }
                 }
             }
@@ -270,6 +278,7 @@ impl Module for Gateway {
             .post("/password/reveal", reveal)
             .post("/apikeys", create_key)
             .post("/client-key", client_key)
+            .post("/web/install", install_web)
     }
 
     fn start<'a>(&'a self, sh: &'a Shared) -> BoxFut<'a, Result<(), String>> {
@@ -288,7 +297,7 @@ impl Module for Gateway {
             let run = sh.ext::<Run>();
             let st = run.0.lock().await.as_ref().map(|r| r.gw.st.clone());
             match st {
-                Some(st) => st.apply(cfg.config(), upstreams(sh, &cfg)),
+                Some(st) => st.apply(cfg.config(sh), upstreams(sh, &cfg)),
                 None => run.up(sh).await,
             }
         })
@@ -333,7 +342,9 @@ async fn status(State(sh): State<Shared>, Extension(c): Extension<Caller>) -> Ap
     match module(&sh).ask(Request::Status).await? {
         Response::Status(mut s) => {
             s.addresses.extend(super::tunnel::gateway_url(&sh));
-            Ok(Json(json!(s)))
+            let mut v = json!(s);
+            v["web"] = nocturne_gateway::web::report(&module(&sh).state().await?);
+            Ok(Json(v))
         }
         r => answer(r),
     }
@@ -378,6 +389,24 @@ async fn regenerate(State(sh): State<Shared>, Extension(c): Extension<Caller>) -
 async fn reveal(State(sh): State<Shared>, Extension(c): Extension<Caller>) -> ApiResult<Value> {
     admin(&c)?;
     answer(module(&sh).ask(Request::RevealPassword).await?)
+}
+
+/// `POST /gateway/web/install`: download the pinned jellyfin-web into the server's data dir ([`crate::jfweb`]) and serve it at `/web` unless a local copy comes first. Answers the new `web` status.
+async fn install_web(
+    State(sh): State<Shared>,
+    Extension(c): Extension<Caller>,
+) -> ApiResult<Value> {
+    admin(&c)?;
+    static BUSY: Mutex<()> = Mutex::const_new(());
+    let _g = BUSY
+        .try_lock()
+        .map_err(|_| ApiErr::conflict("a download is already running"))?;
+    crate::jfweb::install(&crate::jfweb::client(), &crate::jfweb::PIN, &web_dir(&sh))
+        .await
+        .map_err(ApiErr::bad)?;
+    libraries_changed(&sh).await;
+    let st = module(&sh).state().await?;
+    Ok(Json(nocturne_gateway::web::report(&st)))
 }
 
 #[derive(Deserialize)]
