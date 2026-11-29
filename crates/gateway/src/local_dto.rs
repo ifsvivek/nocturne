@@ -1,4 +1,4 @@
-//! Local library items as Jellyfin items (plan sections 1 and 3, decision 3): direct play only, files opened read-only and only through the index, never by a client-supplied path.
+//! Local library items as Jellyfin items (plan sections 1 and 3): files opened read-only and only through the index, never by a client-supplied path.
 //! The gateway opens the same `$XDG_DATA_HOME/nocturne/local/<source id>/` the app maintains; it never scans and never writes anywhere but that library's own `state.json` (resume and watched).
 //!
 //! The index is the app's `$XDG_DATA_HOME/nocturne/local/<source id>/`, or the directory the source names (`UpKind::Local::index`: the server's own index of a library it scanned).
@@ -299,6 +299,14 @@ pub fn file_dto(lib: &Library, v: &View, c: &Ctx, full: bool) -> Value {
         });
         if let Some(r) = m.get("RunTimeTicks") {
             s["RunTimeTicks"] = r.clone();
+        }
+        // The tracks, for the audio and subtitle pickers of the detail page (PlaybackInfo decides how it plays).
+        if let Some(md) = crate::transcode::local_media(&v.path, lib.subtitles(v.id)) {
+            s["MediaStreams"] = crate::transcode::streams_json(&md).into();
+            s["SupportsTranscoding"] = crate::transcode::tools().is_some().into();
+            if md.bitrate > 0 {
+                s["Bitrate"] = md.bitrate.into();
+            }
         }
         m.insert("MediaSources".into(), json!([s]));
         m.insert("Container".into(), ext.into());
