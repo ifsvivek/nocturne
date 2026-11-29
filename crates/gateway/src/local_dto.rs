@@ -1,7 +1,9 @@
-//! Local library items as Jellyfin items (plan sections 1 and 3, decision 3): direct play only, files opened read-only and only through the index, never by a client-supplied path.
+//! Local library items as Jellyfin items (plan sections 1 and 3): files opened read-only and only through the index, never by a client-supplied path.
 //! The gateway opens the same `$XDG_DATA_HOME/nocturne/local/<source id>/` the app maintains; it never scans and never writes anywhere but that library's own `state.json` (resume and watched).
 //!
-//! Member ids (the id map's `Member::id` for source `"local"`): `<src>:<local id>` for a file, `series:<src>:<show>`, `season:<src>:<show>:<n>`, `view:<src>:<movies|shows|music>`.
+//! The index is the app's `$XDG_DATA_HOME/nocturne/local/<source id>/`, or the directory the source names (`UpKind::Local::index`: the server's own index of a library it scanned).
+//!
+//! Member ids (the id map's `Member::id` for source `"local"`): `<src>:<local id>` for a file, `series:<src>:<show>`, `season:<src>:<show>:<n>`, `view:<src>:<movies|shows|music>`, `person:<src>:<photo file name>` (a cast member's picture).
 use crate::idmap::{Gid, IdMap, Member, key_local};
 use crate::rewrite::Aliases;
 use crate::state::State;
@@ -22,11 +24,17 @@ struct Loaded {
     lib: Library,
 }
 
-/// The opened libraries, one per local source, reopened when the app rescanned (the index file's mtime changed).
+/// The opened libraries, one per local source, reopened when the app or the server rescanned (an index file's mtime changed).
 #[derive(Default)]
 pub struct Libs(Mutex<HashMap<u32, Arc<Mutex<Loaded>>>>);
 
 pub fn dir(st: &State, id: SourceId) -> PathBuf {
+    let ups = st.upstreams();
+    if let Some(crate::state::UpKind::Local { index: Some(d), .. }) =
+        ups.iter().find(|u| u.id == id).map(|u| &u.kind)
+    {
+        return d.clone();
+    }
     st.paths
         .data
         .parent()
@@ -38,9 +46,11 @@ pub fn dir(st: &State, id: SourceId) -> PathBuf {
 /// Run `f` on the library of `id` (blocking: call from `spawn_blocking` or accept the stall for a small index). `None` when it cannot be opened.
 pub fn with_lib<T>(st: &State, id: SourceId, f: impl FnOnce(&mut Library) -> T) -> Option<T> {
     let d = dir(st, id);
-    let stamp = std::fs::metadata(d.join("index.json"))
-        .and_then(|m| m.modified())
-        .ok();
+    // Details and artwork land in online.json after the scan saved the index: either file changing reopens it.
+    let stamp = ["index.json", "online.json", "overrides.json"]
+        .iter()
+        .filter_map(|f| std::fs::metadata(d.join(f)).and_then(|m| m.modified()).ok())
+        .max();
     let libs = st.ext::<Libs>();
     let slot = {
         let mut g = libs.0.lock().unwrap();
@@ -73,13 +83,17 @@ pub enum Target {
     Series(SourceId, String),
     Season(SourceId, String, u32),
     View(SourceId, LibraryKind),
+    /// A cast member's photo (a file name in the index's `online-art/`).
+    Person(SourceId, String),
 }
 
 pub fn src_of(t: &Target) -> SourceId {
     match t {
-        Target::File(s, _) | Target::Series(s, _) | Target::Season(s, ..) | Target::View(s, _) => {
-            *s
-        }
+        Target::File(s, _)
+        | Target::Series(s, _)
+        | Target::Season(s, ..)
+        | Target::View(s, _)
+        | Target::Person(s, _) => *s,
     }
 }
 
@@ -96,6 +110,10 @@ pub fn parse_member(s: &str) -> Option<Target> {
             show.into(),
             n.parse().ok()?,
         ));
+    }
+    if let Some(r) = s.strip_prefix("person:") {
+        let (a, name) = r.split_once(':')?;
+        return Some(Target::Person(SourceId(a.parse().ok()?), name.into()));
     }
     if let Some(r) = s.strip_prefix("view:") {
         let (a, k) = r.split_once(':')?;
@@ -158,6 +176,25 @@ fn base(c: &Ctx, member: &str, name: &str, kind: &str) -> Map<String, Value> {
     m
 }
 
+/// Jellyfin `People`: cast with a picture tag when a photo was downloaded (served as `person:<src>:<file>`).
+fn people(m: &mut Map<String, Value>, c: &Ctx, ps: &[nocturne_local::Person]) {
+    let out: Vec<Value> = ps
+        .iter()
+        .map(|p| {
+            let mut v = json!({"Name": p.name, "Type": "Actor", "Role": p.role.clone().unwrap_or_default()});
+            v["Id"] = match &p.photo {
+                Some(f) => {
+                    v["PrimaryImageTag"] = "local".into();
+                    c.gid(&format!("person:{}:{f}", c.src.0)).to_string().into()
+                }
+                None => format!("person-{}", fold(&p.name)).into(),
+            };
+            v
+        })
+        .collect();
+    m.insert("People".into(), Value::Array(out));
+}
+
 fn art(m: &mut Map<String, Value>, a: &nocturne_local::Art) {
     let mut tags = Map::new();
     if a.poster.is_some() {
@@ -207,6 +244,7 @@ pub fn file_dto(lib: &Library, v: &View, c: &Ctx, full: bool) -> Value {
     m.insert("ProviderIds".into(), ids_json(&v.ids));
     m.insert("DateCreated".into(), iso(v.added).into());
     art(&mut m, &v.art);
+    people(&mut m, c, &v.people);
     if let (Kind::Episode, Some(show)) = (v.kind, &v.show) {
         let sm = format!("series:{}:{show}", c.src.0);
         m.insert("SeriesName".into(), show.clone().into());
@@ -257,15 +295,56 @@ pub fn file_dto(lib: &Library, v: &View, c: &Ctx, full: bool) -> Value {
             "Id": member, "Protocol": "File", "Container": ext, "Size": size, "Name": v.title,
             "IsRemote": false, "Type": "Default", "ReadAtNativeFramerate": false,
             "SupportsDirectPlay": true, "SupportsDirectStream": true, "SupportsTranscoding": false,
-            "MediaStreams": [], "MediaAttachments": [], "Formats": [], "RequiredHttpHeaders": {},
+            "MediaStreams": streams(lib.probe_of(v.id)), "MediaAttachments": [], "Formats": [], "RequiredHttpHeaders": {},
         });
         if let Some(r) = m.get("RunTimeTicks") {
             s["RunTimeTicks"] = r.clone();
+        }
+        // The tracks, for the audio and subtitle pickers of the detail page (PlaybackInfo decides how it plays).
+        if let Some(md) = crate::transcode::local_media(&v.path, lib.subtitles(v.id)) {
+            s["MediaStreams"] = crate::transcode::streams_json(&md).into();
+            s["SupportsTranscoding"] = crate::transcode::tools().is_some().into();
+            if md.bitrate > 0 {
+                s["Bitrate"] = md.bitrate.into();
+            }
         }
         m.insert("MediaSources".into(), json!([s]));
         m.insert("Container".into(), ext.into());
     }
     Value::Object(m)
+}
+
+/// Jellyfin `MediaStreams` from the index's ffprobe result (empty when the file was never probed).
+fn streams(p: Option<&nocturne_local::Probe>) -> Value {
+    let Some(p) = p else { return json!([]) };
+    Value::Array(
+        p.streams
+            .iter()
+            .enumerate()
+            .filter_map(|(i, s)| {
+                let kind = match s.kind.as_str() {
+                    "video" => "Video",
+                    "audio" => "Audio",
+                    "subtitle" => "Subtitle",
+                    _ => return None,
+                };
+                let mut v =
+                    json!({"Index": i, "Type": kind, "IsExternal": false, "IsDefault": false});
+                for (k, x) in [
+                    ("Codec", s.codec.clone().map(Value::from)),
+                    ("Language", s.language.clone().map(Value::from)),
+                    ("Width", s.width.map(Value::from)),
+                    ("Height", s.height.map(Value::from)),
+                    ("Channels", s.channels.map(Value::from)),
+                ] {
+                    if let Some(x) = x {
+                        v[k] = x;
+                    }
+                }
+                Some(v)
+            })
+            .collect(),
+    )
 }
 
 pub fn series_dto(s: &Series, c: &Ctx) -> Value {
@@ -290,6 +369,7 @@ pub fn series_dto(s: &Series, c: &Ctx) -> Value {
         json!({"PlaybackPositionTicks": 0, "PlayCount": 0, "IsFavorite": false, "Played": false, "Key": member}),
     );
     art(&mut m, &s.art);
+    people(&mut m, c, &s.people);
     Value::Object(m)
 }
 
@@ -509,7 +589,7 @@ pub fn member_dto(lib: &Library, member: &str, c: &Ctx, full: bool) -> Option<Va
             .seasons(&show)
             .contains(&n)
             .then(|| season_dto(lib, &show, n, c)),
-        Target::View(..) => None,
+        Target::View(..) | Target::Person(..) => None,
     }
 }
 
@@ -546,6 +626,9 @@ pub fn image_path(lib: &Library, member: &str, kind: &str, index: usize) -> Opti
             .and_then(|s| pick(&s.art)),
         Target::Season(_, show, n) => lib
             .season_poster(&show, n)
+            .filter(|_| kind.eq_ignore_ascii_case("primary")),
+        Target::Person(_, name) => lib
+            .art_file(&name)
             .filter(|_| kind.eq_ignore_ascii_case("primary")),
         Target::View(..) => None,
     }

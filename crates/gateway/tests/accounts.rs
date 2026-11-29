@@ -76,10 +76,7 @@ async fn start() -> Gw {
     let mut bob = account(&bob_id(), "bob", false);
     bob.sources = Some(vec![SourceId(2)]);
     let dir = Arc::new(Dir {
-        accounts: vec![
-            account(&alice_id(), "alice", true),
-            bob,
-        ],
+        accounts: vec![account(&alice_id(), "alice", true), bob],
         ..Default::default()
     });
     st.set_directory(Some(dir.clone()));
@@ -318,7 +315,10 @@ async fn an_account_sees_only_its_sources_and_old_tokens_stay_the_legacy_account
     let up = |id: u32| Upstream {
         id: SourceId(id),
         label: format!("s{id}"),
-        kind: UpKind::Local { roots: vec![] },
+        kind: UpKind::Local {
+            roots: vec![],
+            index: None,
+        },
         state: UpState::Ready,
     };
     g.st.set_upstreams(vec![up(1), up(2), up(3)]);

@@ -8,7 +8,7 @@ use axum::extract::{Path, Query, State};
 use nocturne_arr_types::{Caps, IndexerDef, MediaKind, Release};
 use nocturne_core::server::{
     BlockEntry, CalendarEntry, Candidate, HistoryEntry, Job, JobInfo, Library as Lib, LookupHit,
-    NewTitle, Profile, QueueItem, Title, TitleDetail,
+    NewTitle, Profile, QueueItem, Title, TitleDetail, Unmatched,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -54,6 +54,9 @@ impl Module for Library {
             .post("/libraries", LibraryManage, add_library)
             .put("/libraries/{id}", LibraryManage, put_library)
             .delete("/libraries/{id}", LibraryManage, delete_library)
+            .post("/libraries/{id}/scan", LibraryScan, scan_library)
+            .get("/unmatched", LibraryManage, unmatched)
+            .post("/unmatched/{id}/match", LibraryManage, match_unmatched)
             .get("/profiles", ProfilesManage, profiles)
             .post("/profiles", ProfilesManage, add_profile)
             .put("/profiles/{id}", ProfilesManage, put_profile)
@@ -133,9 +136,12 @@ async fn libraries(State(sh): State<Shared>) -> ApiResult<Vec<Lib>> {
     Ok(Json(sh.db.all()?))
 }
 
+/// A new library (or a moved one) is scanned for what is already in its folder.
 async fn add_library(State(sh): State<Shared>, Json(mut l): Json<Lib>) -> ApiResult<Value> {
     l.id = 0;
-    saved(Engine::save_library(&sh, l)?)
+    let id = Engine::save_library(&sh, l)?;
+    start_scan(&sh, id)?;
+    saved(id)
 }
 
 async fn put_library(
@@ -144,12 +150,74 @@ async fn put_library(
     Json(mut l): Json<Lib>,
 ) -> ApiResult<Value> {
     l.id = id;
-    saved(Engine::save_library(&sh, l)?)
+    let old = sh.db.get::<Lib>(id)?.map(|o| o.root);
+    let root = l.root.clone();
+    let id = Engine::save_library(&sh, l)?;
+    if old.as_ref() != Some(&root) {
+        start_scan(&sh, id)?;
+    }
+    crate::modules::gateway::libraries_changed(&sh).await;
+    saved(id)
 }
 
 async fn delete_library(State(sh): State<Shared>, Path(id): Path<u64>) -> ApiResult<Value> {
     Engine::delete_library(&sh, id).map_err(ApiErr::conflict)?;
+    let um: Vec<u64> = sh
+        .db
+        .all::<Unmatched>()?
+        .into_iter()
+        .filter(|u| u.library == id)
+        .map(|u| u.id)
+        .collect();
+    sh.db.delete::<Unmatched>(&um)?;
+    // The server's own index of the folder (never the folder itself).
+    let _ = std::fs::remove_dir_all(crate::scan::index_dir(&sh, id));
+    crate::modules::gateway::libraries_changed(&sh).await;
     ok()
+}
+
+/// Scan in the background; progress and the result come as `library` / `scan` module events.
+fn start_scan(sh: &Shared, id: u64) -> Result<(), ApiErr> {
+    let e = eng(sh)?;
+    sh.db.get::<Lib>(id)?.ok_or_else(ApiErr::not_found)?;
+    let sh = sh.clone();
+    tokio::spawn(async move {
+        if let Err(err) = e.scan_tracked(&sh, id).await {
+            crate::slog!("scan of library {id}: {err}");
+        }
+    });
+    Ok(())
+}
+
+async fn scan_library(State(sh): State<Shared>, Path(id): Path<u64>) -> ApiResult<Value> {
+    start_scan(&sh, id)?;
+    ok()
+}
+
+#[derive(Deserialize)]
+struct LibQ {
+    library: Option<u64>,
+}
+
+async fn unmatched(State(sh): State<Shared>, Query(q): Query<LibQ>) -> ApiResult<Vec<Unmatched>> {
+    let mut all: Vec<Unmatched> = sh.db.all()?;
+    all.retain(|u| q.library.is_none_or(|l| u.library == l));
+    all.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok(Json(all))
+}
+
+async fn match_unmatched(
+    State(sh): State<Shared>,
+    Path(id): Path<u64>,
+    Json(hit): Json<LookupHit>,
+) -> ApiResult<Value> {
+    sh.db.get::<Unmatched>(id)?.ok_or_else(ApiErr::not_found)?;
+    saved(
+        eng(&sh)?
+            .match_unmatched(&sh, id, hit)
+            .await
+            .map_err(ApiErr::bad)?,
+    )
 }
 
 async fn profiles(State(sh): State<Shared>) -> ApiResult<Vec<Profile>> {
@@ -214,11 +282,34 @@ struct KindQ {
     kind: Option<MediaKind>,
 }
 
-async fn titles(State(sh): State<Shared>, Query(q): Query<KindQ>) -> ApiResult<Vec<Title>> {
+/// A title in the list, with how many of its units there are and how many have a file.
+#[derive(serde::Serialize)]
+struct TitleRow {
+    #[serde(flatten)]
+    title: Title,
+    units: usize,
+    on_disk: usize,
+}
+
+async fn titles(State(sh): State<Shared>, Query(q): Query<KindQ>) -> ApiResult<Vec<TitleRow>> {
+    let mut count: std::collections::HashMap<u64, (usize, usize)> = Default::default();
+    for u in sh.db.all::<nocturne_core::server::Unit>()? {
+        let c = count.entry(u.title).or_default();
+        c.0 += 1;
+        c.1 += usize::from(u.file.is_some());
+    }
     let all: Vec<Title> = sh.db.all()?;
     Ok(Json(
         all.into_iter()
             .filter(|t| q.kind.is_none_or(|k| t.kind == k))
+            .map(|t| {
+                let (units, on_disk) = count.get(&t.id).copied().unwrap_or_default();
+                TitleRow {
+                    title: t,
+                    units,
+                    on_disk,
+                }
+            })
             .collect(),
     ))
 }

@@ -1,0 +1,29 @@
+{
+  "Name": "Swiftfin (native AVPlayer)",
+  "MaxStreamingBitrate": 60000000,
+  "MaxStaticBitrate": 60000000,
+  "DirectPlayProfiles": [
+    {"Container": "mp4,m4v,mov", "Type": "Video", "VideoCodec": "h264,hevc", "AudioCodec": "aac,ac3,eac3,alac,flac,mp3"}
+  ],
+  "TranscodingProfiles": [
+    {"Container": "mp4", "Type": "Video", "VideoCodec": "hevc,h264", "AudioCodec": "aac,ac3,eac3,alac,flac", "Protocol": "hls", "Context": "Streaming", "MaxAudioChannels": "8", "MinSegments": 2, "BreakOnNonKeyFrames": true}
+  ],
+  "CodecProfiles": [
+    {"Type": "Video", "Codec": "h264", "Conditions": [
+      {"Condition": "EqualsAny", "Property": "VideoProfile", "Value": "high|main|baseline|constrained baseline", "IsRequired": false},
+      {"Condition": "LessThanEqual", "Property": "VideoLevel", "Value": "52", "IsRequired": false}
+    ]},
+    {"Type": "Video", "Codec": "hevc", "Conditions": [
+      {"Condition": "EqualsAny", "Property": "VideoRangeType", "Value": "SDR|HDR10|HLG|DOVI|DOVIWithHDR10|DOVIWithHLG|DOVIWithSDR", "IsRequired": false}
+    ]}
+  ],
+  "SubtitleProfiles": [
+    {"Format": "vtt", "Method": "Hls"},
+    {"Format": "vtt", "Method": "External"},
+    {"Format": "srt", "Method": "External"},
+    {"Format": "pgssub", "Method": "Encode"},
+    {"Format": "dvdsub", "Method": "Encode"},
+    {"Format": "ass", "Method": "Encode"},
+    {"Format": "ssa", "Method": "Encode"}
+  ]
+}

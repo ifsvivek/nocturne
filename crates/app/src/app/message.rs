@@ -81,6 +81,8 @@ pub enum SrcAct {
     Close,
     AddServer,
     AddFolder,
+    /// Settings > NOCTURNE Servers.
+    AddNocturne,
     SignIn(SourceId),
     /// Make this server the one the account menu acts on.
     Use(SourceId),
@@ -309,6 +311,8 @@ pub enum Message {
     Onboarding(crate::onboarding::Msg),
     /// Settings > Run setup again.
     RunSetup,
+    /// First-run setup: back from the NOCTURNE server sign-in.
+    ObBack,
     // header
     GoHome,
     OpenLibrary(usize),

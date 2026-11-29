@@ -113,6 +113,7 @@ async fn start(a: &Srv, b: &Srv) -> Gw {
         allow_server_writes: false,
         sync_progress: false,
         sync_watched: false,
+        ..Default::default()
     };
     let st = State::open_with(paths, cfg, wide).unwrap();
     let srv = |id: u32, label: &str, s: &Srv| Upstream {
@@ -132,7 +133,10 @@ async fn start(a: &Srv, b: &Srv) -> Gw {
         Upstream {
             id: SourceId(3),
             label: "Local".into(),
-            kind: UpKind::Local { roots: vec![media] },
+            kind: UpKind::Local {
+                roots: vec![media],
+                index: None,
+            },
             state: UpState::Ready,
         },
     ]);

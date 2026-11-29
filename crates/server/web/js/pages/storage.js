@@ -1,10 +1,10 @@
-import { h, clear, table, KINDS, kindLabel, act, confirm, dialog, field, select, bytes } from "../ui.js";
+import { h, clear, table, KINDS, kindLabel, act, confirm, dialog, field, select, bytes, sw } from "../ui.js";
 import { getOr, post, put, del } from "../api.js";
 import { ROUTES, modules, moduleCard } from "../modules.js";
 
 async function editDialog(lib) {
   const isNew = !lib;
-  lib = lib || { name: "", kind: "movie", mode: "managed", root: "", folder_template: "", file_template: "" };
+  lib = lib || { name: "", kind: "movie", mode: "managed", root: "", folder_template: "", file_template: "", monitor_found: true };
   const name = h("input", { type: "text", name: "name", required: true, value: lib.name });
   const kind = select("kind", KINDS.map(([k, many]) => [k, many]), lib.kind);
   const root = h("input", { type: "text", name: "root", required: true, value: lib.root, placeholder: "/srv/media/movies", pattern: "/.*" });
@@ -12,6 +12,7 @@ async function editDialog(lib) {
   const file = h("input", { type: "text", name: "file_template", value: lib.file_template || "", placeholder: "{name} ({year}) {quality}" });
   const managed = h("input", { type: "radio", name: "mode", value: "managed", checked: lib.mode === "managed" });
   const existing = h("input", { type: "radio", name: "mode", value: "existing", checked: lib.mode === "existing" });
+  const monitorFound = sw("monitor_found", lib.monitor_found !== false, "Monitor titles found in the folder (search their missing episodes)");
   return dialog(isNew ? "Add library folder" : `Edit ${lib.name}`, [h("div.form-grid",
     field("Name", name), field("Kind", kind),
     h("div.full", field("Folder", root, "Absolute path on the server")),
@@ -20,13 +21,16 @@ async function editDialog(lib) {
       h("label.inline-check", managed, "A folder NOCTURNE manages (created if missing, added as a local source)"),
       h("label.inline-check", existing, "My existing folder (imports are added under the templates; other files are never touched)")),
     field("Folder template", folder, "Empty = default for the kind"),
-    field("File template", file, "Empty = default for the kind"))],
+    field("File template", file, "Empty = default for the kind"),
+    h("div.full", monitorFound),
+    h("p.note.full", "Saving scans the folder for what is already there (read-only: files are never renamed, moved or changed)."))],
   [{ label: "Cancel", value: "cancel" }, { label: "Save", value: "save", primary: true }], {
     onSubmit: async () => {
       const body = {
         ...lib, name: name.value.trim(), kind: kind.value, root: root.value.trim(),
         mode: existing.checked ? "existing" : "managed",
         folder_template: folder.value.trim(), file_template: file.value.trim(),
+        monitor_found: monitorFound.querySelector("input").checked,
       };
       if (isNew) await post("/library/libraries", body);
       else await put(`/library/libraries/${lib.id}`, body);
@@ -43,6 +47,8 @@ export async function render(view) {
   async function load() {
     const [libs, config, status] = await Promise.all([getOr("/library/libraries", null), getOr("/config", null), getOr("/status", null)]);
     const rows = (libs || []).map((l) => {
+      const scan = h("button.btn.small", { type: "button" }, "Scan");
+      scan.addEventListener("click", () => act(scan, () => post(`/library/libraries/${l.id}/scan`), `Scanning ${l.name}`));
       const edit = h("button.btn.small", { type: "button" }, "Edit");
       edit.addEventListener("click", async () => { if (await editDialog(l)) load(); });
       const rm = h("button.btn.small.danger", { type: "button" }, "Forget");
@@ -56,7 +62,7 @@ export async function render(view) {
         h("td", kindLabel(l.kind)),
         h("td.mono.wrap-any", l.root),
         h("td.hide-narrow", h("span.badge", { class: l.mode === "managed" ? "accent" : "" }, l.mode === "managed" ? "Managed" : "Existing")),
-        h("td.actions", edit, " ", rm));
+        h("td.actions", scan, " ", edit, " ", rm));
     });
     const dl = config?.downloads;
     const disks = Array.isArray(status?.disk) ? status.disk : [];

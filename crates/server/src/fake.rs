@@ -422,6 +422,8 @@ impl FakeDownloader {
 #[derive(Default)]
 pub struct FakeMeta {
     pub units: Mutex<HashMap<String, Vec<Unit>>>,
+    /// Lookup answers by query (default: one hit named like the query, from 2020).
+    pub hits: Mutex<HashMap<String, Vec<LookupHit>>>,
 }
 
 pub fn unit(name: &str, season: Option<u32>, episode: Option<u32>, date: &str) -> Unit {
@@ -446,6 +448,9 @@ impl Metadata for FakeMeta {
         q: &'a str,
     ) -> BoxFut<'a, std::result::Result<Vec<LookupHit>, String>> {
         Box::pin(async move {
+            if let Some(h) = self.hits.lock().unwrap().get(q) {
+                return Ok(h.clone());
+            }
             Ok(vec![LookupHit {
                 kind,
                 name: q.to_string(),

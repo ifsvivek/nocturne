@@ -1023,6 +1023,10 @@ fn job_id(j: Job) -> String {
 fn job_name(j: Job) -> (&'static str, &'static str) {
     match j {
         Job::RssSync => ("RSS sync", "New releases from every indexer's feed."),
+        Job::LibraryScan => (
+            "Scan library folders",
+            "Finds new, changed and removed files in the library folders.",
+        ),
         Job::MissingSearch => (
             "Search for missing",
             "Searches for monitored titles without a file.",
@@ -1145,6 +1149,7 @@ macro_rules! tables {
             nocturne_core::server::HistoryEntry,
             nocturne_core::server::BlockEntry,
             nocturne_core::server::MediaRequest,
+            nocturne_core::server::Unmatched,
             crate::modules::sources::SourceRec,
             nocturne_storage::Root
         )

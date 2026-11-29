@@ -43,6 +43,8 @@ pub struct GatewayCfg {
     pub sync_progress: bool,
     pub sync_watched: bool,
     pub local: Vec<LocalSource>,
+    /// `[gateway.transcode]`: transcoding of local files with the system ffmpeg.
+    pub transcode: nocturne_gateway::transcode::Settings,
 }
 
 impl GatewayCfg {
@@ -52,6 +54,7 @@ impl GatewayCfg {
             allow_server_writes: self.allow_server_writes,
             sync_progress: self.sync_progress,
             sync_watched: self.sync_watched,
+            transcode: self.transcode.clone(),
         }
     }
 }
@@ -65,8 +68,9 @@ pub fn data_dir(sh: &Shared) -> PathBuf {
         .join("gateway")
 }
 
-/// The gateway's sources: the enabled Jellyfin servers of `sources` in id order, then the local folders.
+/// The gateway's sources: the enabled Jellyfin servers of `sources` in id order, then the library manager's libraries (each with the server's own scanned index), then the local folders of the section that no library already covers.
 pub fn upstreams(sh: &Shared, cfg: &GatewayCfg) -> Vec<Upstream> {
+    let libs: Vec<nocturne_core::server::Library> = sh.db.all().unwrap_or_default();
     let mut out: Vec<Upstream> = sources::list(sh)
         .into_iter()
         .filter(|s| s.rec.enabled && s.rec.kind == SourceKind::Jellyfin)
@@ -89,15 +93,45 @@ pub fn upstreams(sh: &Shared, cfg: &GatewayCfg) -> Vec<Upstream> {
             }
         })
         .collect();
-    out.extend(cfg.local.iter().map(|l| Upstream {
-        id: SourceId(l.id),
-        label: l.label.clone(),
+    out.extend(libs.iter().map(|l| Upstream {
+        id: crate::scan::source_id(l.id),
+        label: l.name.clone(),
         kind: UpKind::Local {
-            roots: l.roots.clone(),
+            roots: vec![l.root.clone()],
+            index: Some(crate::scan::index_dir(sh, l.id)),
         },
         state: UpState::Ready,
     }));
+    out.extend(cfg.local.iter().filter_map(|l| {
+        let roots: Vec<PathBuf> = l
+            .roots
+            .iter()
+            .filter(|r| !libs.iter().any(|x| r.starts_with(&x.root)))
+            .cloned()
+            .collect();
+        (!roots.is_empty()).then(|| Upstream {
+            id: SourceId(l.id),
+            label: l.label.clone(),
+            kind: UpKind::Local { roots, index: None },
+            state: UpState::Ready,
+        })
+    }));
     out
+}
+
+/// Libraries were added, removed or rescanned: the running gateway takes the new list (and drops its caches).
+pub async fn libraries_changed(sh: &Shared) {
+    let st = sh
+        .ext::<Run>()
+        .0
+        .lock()
+        .await
+        .as_ref()
+        .map(|r| r.gw.st.clone());
+    if let Some(st) = st {
+        let cfg: GatewayCfg = sh.cfg().section(NAME);
+        let _ = st.apply(cfg.config(), upstreams(sh, &cfg));
+    }
 }
 
 // ---------------------------------------------------------------- migration from 0.7
@@ -143,6 +177,7 @@ pub fn migrate(sh: &Shared) -> Result<(), String> {
                         _ => None,
                     })
                     .collect(),
+                ..Default::default()
             };
             cfg.set_section(NAME, &g)?;
             sh.save_cfg(cfg)?;
@@ -217,14 +252,17 @@ impl Run {
         }
     }
 
-    async fn ask(&self, req: Request) -> Result<Response, ApiErr> {
-        let st = self
-            .0
+    async fn state(&self) -> Result<nocturne_gateway::state::State, ApiErr> {
+        self.0
             .lock()
             .await
             .as_ref()
             .map(|r| r.gw.st.clone())
-            .ok_or_else(|| ApiErr::bad("the gateway is not running"))?;
+            .ok_or_else(|| ApiErr::bad("the gateway is not running"))
+    }
+
+    async fn ask(&self, req: Request) -> Result<Response, ApiErr> {
+        let st = self.state().await?;
         Ok(nocturne_gateway::control::handle(&st, req).await.0)
     }
 }
@@ -245,6 +283,8 @@ impl Module for Gateway {
             .post("/password", GatewayManage, regenerate)
             .post("/password/reveal", GatewayManage, reveal)
             .post("/apikeys", MediaPlay, create_key)
+            // A key of the caller's own account: the app then sees what that user may see.
+            .post("/client-key", MediaPlay, client_key)
     }
 
     fn start<'a>(&'a self, sh: &'a Shared) -> BoxFut<'a, Result<(), String>> {
@@ -278,9 +318,6 @@ impl Module for Gateway {
 
 // ---------------------------------------------------------------- accounts: the server's users sign in to Jellyfin apps
 
-/// Library-manager folder `n` would be the gateway source `LIBRARY_ID_BASE + n` once the gateway serves them; library access already names them so.
-pub const LIBRARY_ID_BASE: u32 = 2_000_000;
-
 /// The gateway's account of a server user: none when disabled or without `media.play`.
 pub fn account_of(roles: &[auth::RoleRec], u: &auth::UserRec) -> Option<Account> {
     let (p, _) = auth::perms_of(roles, u);
@@ -299,7 +336,7 @@ pub fn account_of(roles: &[auth::RoleRec], u: &auth::UserRec) -> Option<Account>
             u.access
                 .libraries
                 .iter()
-                .map(|l| SourceId(LIBRARY_ID_BASE + *l as u32)),
+                .map(|l| crate::scan::source_id(*l)),
         );
         v
     });
@@ -636,4 +673,76 @@ async fn create_key(
         format!("created the Jellyfin API key {}", b.name.trim()),
     );
     Ok(Json(json!({"key": key})))
+}
+
+#[derive(Deserialize)]
+struct ClientKeyBody {
+    device: String,
+}
+
+/// The key name of an app device: `NOCTURNE app (<device>)`, the device name cut to fit the gateway's 64-character key names.
+fn client_key_name(device: &str) -> Result<String, ApiErr> {
+    let d = device.trim();
+    if d.is_empty() || d.chars().any(char::is_control) {
+        return Err(ApiErr::bad("device needs a name"));
+    }
+    Ok(format!(
+        "NOCTURNE app ({})",
+        d.chars().take(40).collect::<String>()
+    ))
+}
+
+/// `POST /gateway/client-key`: a gateway API key for the desktop app on `device`, so the app browses the merged catalog through the gateway without the gateway password. Any signed-in caller (the catalog is what the server shows its users anyway). One key per device: asking again replaces the old key, whose value was never stored. Also says where the gateway listens and which servers it merges (the app's duplicate rule).
+async fn client_key(
+    State(sh): State<Shared>,
+    Extension(c): Extension<Caller>,
+    Json(b): Json<ClientKeyBody>,
+) -> ApiResult<Value> {
+    let name = client_key_name(&b.device)?;
+    let st = module(&sh).state().await?;
+    let u = caller_account(&sh, &c)?;
+    let (key, _) = st
+        .tokens
+        .renew_api_key(&name, &u.gw_id)
+        .map_err(ApiErr::bad)?;
+    let s = st.status();
+    let cfg: GatewayCfg = sh.cfg().section(NAME);
+    let port = s
+        .listening
+        .first()
+        .and_then(|a| a.parse::<std::net::SocketAddr>().ok())
+        .map_or(cfg.gw.port, |a| a.port());
+    let upstreams: Vec<Value> = sources::list(&sh)
+        .into_iter()
+        .filter(|s| s.rec.enabled && s.rec.kind == SourceKind::Jellyfin)
+        .map(|s| json!({"url": s.rec.url, "server_id": s.rec.server_id}))
+        .collect();
+    Ok(Json(json!({
+        "key": key,
+        "name": name,
+        "server_id": s.server_id,
+        "port": port,
+        "tls": s.tls,
+        "binding": s.binding,
+        "upstreams": upstreams,
+    })))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn client_key_names_are_bounded_and_need_a_device() {
+        assert_eq!(
+            super::client_key_name(" desk ").unwrap(),
+            "NOCTURNE app (desk)"
+        );
+        assert!(super::client_key_name(" ").is_err() && super::client_key_name("a\nb").is_err());
+        assert!(
+            super::client_key_name(&"x".repeat(200))
+                .unwrap()
+                .chars()
+                .count()
+                <= 64
+        );
+    }
 }

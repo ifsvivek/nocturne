@@ -22,6 +22,7 @@ path = "src/main.rs"
 [dependencies]
 nocturne-arr-types = { path = "../arr-types" }
 nocturne-core = { path = "../core" } # API model, config, metadata providers
+nocturne-local = { path = "../local" } # library scan: the app's scanner, naming rules and index
 nocturne-session = { path = "../session" } # paths, keyring
 nocturne-torrent = { path = "../torrent" }
 nocturne-indexer = { path = "../indexer" }

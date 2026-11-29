@@ -101,6 +101,23 @@ pub struct ServerList {
     pub active: Option<String>,
     #[serde(rename = "server")]
     pub servers: Vec<Saved>,
+    /// Browse the active server's catalog through its gateway (`Some(true)`) or keep the direct connections to the servers it also has (`Some(false)`); `None` until the user chose, which is asked only when there are such duplicates.
+    pub through: Option<bool>,
+    /// The source profile made for the active server's catalog, and the server it belongs to.
+    pub media: Option<MediaSource>,
+    /// Direct sources switched off because the server's catalog has them too; switched on again when browsing through the server stops.
+    pub hidden: Vec<u32>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MediaSource {
+    /// [`LOCAL`] or the server's URL.
+    pub server: String,
+    /// The source profile's id (`sources.toml`).
+    pub source: u32,
+    /// The gateway address the profile uses.
+    pub url: String,
 }
 
 impl ServerList {
@@ -540,6 +557,16 @@ impl Client {
         .map(|k| k.key)
     }
 
+    /// A gateway API key for the app on `device` (one per device: the server replaces the older one) and where the gateway listens.
+    pub async fn client_key(&self, device: &str) -> Result<ClientKey, Error> {
+        self.call(
+            Method::POST,
+            "/gateway/client-key",
+            Some(serde_json::json!({"device": device})),
+        )
+        .await
+    }
+
     /// The gateway part of the `[gateway]` section (the write switches and local folders of the section are the server's own business).
     pub async fn gateway_settings(&self) -> Result<GatewaySettings, Error> {
         self.get::<crate::server::ServerConfig>("/config")
@@ -611,6 +638,97 @@ pub fn merge_gateway(cfg: &mut serde_json::Value, g: &GatewaySettings) {
     }
 }
 
+// ---------------------------------------------------------------- the server's catalog as a source
+
+/// `POST /gateway/client-key`: the key (shown once; the app keeps it in the keyring like any source token) and where the gateway listens.
+#[derive(Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct ClientKey {
+    pub key: String,
+    /// The gateway's Jellyfin `ServerId`.
+    pub server_id: String,
+    pub port: u16,
+    pub tls: bool,
+    pub binding: crate::gateway::Binding,
+    /// The Jellyfin servers the gateway merges.
+    pub upstreams: Vec<Upstream>,
+}
+
+impl std::fmt::Debug for ClientKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ClientKey")
+            .field("port", &self.port)
+            .field("upstreams", &self.upstreams)
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct Upstream {
+    pub url: String,
+    pub server_id: String,
+}
+
+/// Where this app reaches the gateway of server `t`: loopback for this computer's server, the server's host with the gateway's port for another one.
+pub fn gateway_url(t: &Target, k: &ClientKey) -> Option<String> {
+    let scheme = if k.tls { "https" } else { "http" };
+    let host = match t {
+        Target::Local(_) => "127.0.0.1".to_string(),
+        Target::Remote { url, .. } => reqwest::Url::parse(url).ok()?.host_str()?.to_string(),
+    };
+    Some(format!("{scheme}://{host}:{}", k.port))
+}
+
+/// What to say when the gateway at `url` does not answer, with what to change on the server.
+pub fn unreachable_hint(local: bool, k: &ClientKey, url: &str) -> String {
+    use crate::gateway::Binding;
+    if !local && k.binding == Binding::Local {
+        return format!(
+            "The server's gateway accepts only connections from its own computer. On the server, set Settings > Gateway > Allow connections from to Local network (or Remote over HTTPS), and allow port {} in its firewall.",
+            k.port
+        );
+    }
+    format!(
+        "The server's gateway at {url} cannot be reached from here. Check that the gateway is running and that port {} is open in the server's firewall.",
+        k.port
+    )
+}
+
+/// The same server for the duplicate rule: equal Jellyfin `ServerId`s when both are known, else the same address (scheme, host and port; case and a trailing slash do not matter).
+fn same_server(a_url: &str, a_id: Option<&str>, b: &Upstream) -> bool {
+    if let Some(id) = a_id.filter(|i| !i.is_empty())
+        && !b.server_id.is_empty()
+        && !b.server_id.contains("://")
+    {
+        return id == b.server_id;
+    }
+    let norm = |u: &str| normalize_url(u).unwrap_or_else(|_| u.trim_end_matches('/').to_string());
+    norm(a_url) == norm(&b.url)
+}
+
+/// The loop rule: the direct sources (`(id, url, ServerId if known)`) that the server's gateway also merges. Browsing through the gateway next to them would show every title twice, so the gateway is added only without such duplicates or once the user chose it (and then these are hidden).
+pub fn duplicates<'a, I>(direct: I, upstreams: &[Upstream]) -> Vec<crate::source::SourceId>
+where
+    I: IntoIterator<Item = (crate::source::SourceId, &'a str, Option<&'a str>)>,
+{
+    direct
+        .into_iter()
+        .filter(|(_, url, sid)| upstreams.iter().any(|u| same_server(url, *sid, u)))
+        .map(|(id, _, _)| id)
+        .collect()
+}
+
+/// The name this computer gives itself (the gateway key is named after it).
+pub fn device_name() -> String {
+    std::fs::read_to_string("/etc/hostname")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .or_else(|| std::env::var("HOSTNAME").ok().filter(|s| !s.is_empty()))
+        .unwrap_or_else(|| "desktop".into())
+}
+
 /// A server found on the network (`FoundServer`).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(default)]
@@ -651,6 +769,8 @@ pub struct SourceHealth {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(default)]
 pub struct GatewayStatus {
+    /// The gateway's Jellyfin `ServerId`.
+    pub server_id: String,
     pub address: String,
     /// Every address clients can use (LAN addresses, a tunnel's public address); older servers send only `address`.
     pub addresses: Vec<String>,
@@ -822,6 +942,99 @@ pub fn eta(secs: u64) -> String {
 mod tests {
     use super::*;
     use crate::server::ModuleStatus;
+    use crate::source::SourceId;
+
+    fn key(port: u16, tls: bool, binding: crate::gateway::Binding) -> ClientKey {
+        ClientKey {
+            key: "k".into(),
+            port,
+            tls,
+            binding,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn the_gateway_is_reached_on_loopback_here_and_on_the_server_host_elsewhere() {
+        use crate::gateway::Binding;
+        let k = key(8099, false, Binding::Local);
+        assert_eq!(
+            gateway_url(&Target::Local("/x".into()), &k).unwrap(),
+            "http://127.0.0.1:8099"
+        );
+        let remote = |u: &str| Target::Remote {
+            url: u.into(),
+            token: None,
+        };
+        assert_eq!(
+            gateway_url(
+                &remote("http://nas.local:8100"),
+                &key(8099, true, Binding::Remote)
+            )
+            .unwrap(),
+            "https://nas.local:8099"
+        );
+        assert_eq!(
+            gateway_url(&remote("http://[fd00::2]:8100"), &k).unwrap(),
+            "http://[fd00::2]:8099"
+        );
+        assert!(unreachable_hint(false, &k, "x").contains("Local network"));
+        assert!(!unreachable_hint(true, &k, "x").contains("Local network"));
+        assert!(
+            !format!("{k:?}").contains("\"k\""),
+            "the key never shows in logs"
+        );
+    }
+
+    #[test]
+    fn duplicates_are_the_direct_servers_the_gateway_also_merges() {
+        let ups = vec![
+            Upstream {
+                url: "http://jf.lan:8096".into(),
+                server_id: "aaa".into(),
+            },
+            // A source the server could not sign in to keeps its URL as id.
+            Upstream {
+                url: "http://other:8096/".into(),
+                server_id: "http://other:8096".into(),
+            },
+        ];
+        let direct = [
+            // Same ServerId behind another address (a name instead of an IP).
+            (SourceId(1), "http://192.168.1.5:8096", Some("aaa")),
+            // Same address, id unknown (not signed in this session).
+            (SourceId(2), "HTTP://JF.lan:8096/", None),
+            (SourceId(3), "http://other:8096", Some("ccc")),
+            // Another server at the same address is not a duplicate once ids differ.
+            (SourceId(4), "http://jf.lan:8096", Some("zzz")),
+            (SourceId(5), "http://elsewhere:8096", None),
+        ];
+        assert_eq!(
+            duplicates(direct, &ups),
+            vec![SourceId(1), SourceId(2), SourceId(3)]
+        );
+        assert!(duplicates(direct, &[]).is_empty(), "no upstreams, no loop");
+    }
+
+    #[test]
+    fn the_browse_choice_survives_a_save() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("s.toml");
+        let mut l = ServerList::default();
+        assert_eq!(l.through, None, "not chosen yet");
+        l.through = Some(true);
+        l.media = Some(MediaSource {
+            server: LOCAL.into(),
+            source: 7,
+            url: "http://127.0.0.1:8099".into(),
+        });
+        l.hidden = vec![1, 2];
+        l.save_to(&p).unwrap();
+        assert_eq!(ServerList::load_from(&p), {
+            l.version = VERSION;
+            l
+        });
+    }
 
     #[test]
     fn gateway_settings_merge_into_the_section_and_keep_its_other_keys() {
