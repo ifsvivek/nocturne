@@ -163,6 +163,23 @@ async fn existing_folders_become_titles_and_the_gateway_serves_them() {
         .await;
         libs.push(v["id"].as_u64().unwrap());
     }
+    // A root equal to, inside or above another library's root is refused: the same files would be two libraries' titles.
+    for root in [
+        movies.clone(),
+        movies.join("sub"),
+        movies.parent().unwrap().to_path_buf(),
+    ] {
+        let (code, v) = call(
+            "POST",
+            &format!("{base}/library/libraries"),
+            &tok,
+            Some(json!({"name": "Again", "kind": "movie", "mode": "managed", "root": root})),
+        )
+        .await;
+        assert_eq!(code, 409, "{} {v}", root.display());
+        assert!(v["error"].as_str().unwrap().contains("Movies"), "{v}");
+    }
+    assert!(!movies.join("sub").exists());
     // Adding starts a scan of each; wait until all are done.
     let settled = async || {
         for _ in 0..300 {

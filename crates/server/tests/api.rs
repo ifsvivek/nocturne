@@ -301,6 +301,26 @@ async fn setup_login_keys_local_admin_and_gating() {
             .contains("[probe]")
     );
 
+    // PUT merges: an empty body changes nothing and a partial one changes only what it names (an empty body used to reset every section and stop every module).
+    let (code, saved) = call("PUT", &format!("{b}/config"), Some(&tok), Some(json!({}))).await;
+    assert_eq!(code, 200, "{saved}");
+    assert_eq!(saved["probe"]["enabled"], true);
+    let (code, saved) = call(
+        "PUT",
+        &format!("{b}/config"),
+        Some(&tok),
+        Some(json!({"requests": {"auto_approve": false}, "other": {"x": 1}})),
+    )
+    .await;
+    assert_eq!(code, 200, "{saved}");
+    assert_eq!(saved["requests"]["auto_approve"], false);
+    assert_eq!(saved["probe"]["enabled"], true);
+    assert_eq!(saved["other"]["x"], 1);
+    assert_eq!(saved["http"]["port"], json!(s.sh.cfg().http.port));
+    assert_eq!(s.probe.starts.load(Ordering::SeqCst), 1);
+    let (code, _) = call("PUT", &format!("{b}/config"), Some(&tok), Some(json!([1]))).await;
+    assert_eq!(code, 400);
+
     // Disk space of the data folder's file system; the log (admin) holds the listening line.
     let (_, st) = call("GET", &format!("{b}/status"), Some(&tok), None).await;
     assert!(st["disk"][0]["total"].as_u64().unwrap() > 0, "{st}");
@@ -428,4 +448,22 @@ async fn switching_off_a_failed_module_clears_its_error_and_says_so() {
         Ok(Event::Health(m)) => assert!(m.name == "broken" && !m.enabled && m.error.is_none()),
         other => panic!("no health event: {other:?}"),
     }
+}
+
+/// `nocturne-server status | head`: a reader that goes away is not a panic ("failed printing to stdout: Broken pipe").
+#[test]
+fn cli_output_to_a_closed_pipe_exits_quietly() {
+    let (r, w) = std::io::pipe().unwrap();
+    drop(r);
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_nocturne-server"))
+        .arg("help")
+        .stdout(w)
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        out.status.success() && err.is_empty(),
+        "{:?} {err}",
+        out.status
+    );
 }

@@ -31,6 +31,9 @@ pub struct UserRec {
     /// Highest age rating they may see through the gateway; `None` = no limit.
     #[serde(default)]
     pub max_age: Option<u32>,
+    /// "Allow unrated items" (movies and series without a known age rating); `None`: the default of [`UserRec::allows_unrated`].
+    #[serde(default)]
+    pub allow_unrated: Option<bool>,
     /// Requests per 7 days; `None` = no limit.
     #[serde(default)]
     pub request_quota: Option<u32>,
@@ -46,6 +49,12 @@ impl UserRec {
         } else {
             self.roles.clone()
         }
+    }
+    /// Unrated movies and series are shown unless the user chose otherwise; by default not to Restricted / Kids users or anyone with a parental limit.
+    pub fn allows_unrated(&self) -> bool {
+        self.allow_unrated.unwrap_or_else(|| {
+            self.max_age.is_none() && !self.roles().iter().any(|r| r == crate::perm::RESTRICTED)
+        })
     }
     pub fn owner(&self) -> bool {
         self.roles().iter().any(|r| r == crate::perm::OWNER)
@@ -290,6 +299,7 @@ pub async fn create_user(sh: &Shared, name: &str, pw: &str, roles: Vec<String>) 
         gw_id: String::new(),
         access: LibAccess::default(),
         max_age: None,
+        allow_unrated: None,
         request_quota: None,
         last_login: 0,
     };

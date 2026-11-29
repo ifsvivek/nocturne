@@ -61,6 +61,8 @@ pub struct Settings {
     pub cache_mb: u64,
     /// Default `$XDG_CACHE_HOME/nocturne/server/transcode`.
     pub cache_dir: Option<PathBuf>,
+    /// ffmpeg threads per transcode (decoding, filters and encoding each); 0: half the CPUs, at least 2.
+    pub threads: u32,
 }
 
 impl Default for Settings {
@@ -71,11 +73,21 @@ impl Default for Settings {
             max_transcodes: 2,
             cache_mb: 10 * 1024,
             cache_dir: None,
+            threads: 0,
         }
     }
 }
 
 impl Settings {
+    /// `threads`, or half the CPUs (at least 2), so a transcode never takes the whole machine.
+    pub fn threads(&self) -> u32 {
+        if self.threads > 0 {
+            return self.threads;
+        }
+        let cpus = std::thread::available_parallelism().map_or(2, |n| n.get() as u32);
+        (cpus / 2).max(2)
+    }
+
     fn root(&self) -> PathBuf {
         self.cache_dir.clone().unwrap_or_else(|| {
             nocturne_session::paths::cache_dir()
@@ -1577,6 +1589,9 @@ pub fn add_urls(s: &mut Value, m: &Media, d: &Decision, p: &Value, u: &Urls) {
 
 // ---------------------------------------------------------------- ffmpeg arguments
 
+/// Niceness of every ffmpeg transcode.
+const NICE: libc::c_int = 10;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tonemap {
     Zscale,
@@ -1595,6 +1610,8 @@ pub struct Spec<'a> {
     pub render_node: Option<&'a Path>,
     pub start: u32,
     pub dir: &'a Path,
+    /// ffmpeg's `-threads` (input and output) and `-filter_threads`.
+    pub threads: u32,
 }
 
 fn tonemap_chain(t: Tonemap) -> &'static str {
@@ -1619,6 +1636,8 @@ pub fn args(s: &Spec) -> Vec<OsString> {
         &mut a,
         ["-hide_banner", "-nostdin", "-loglevel", "error", "-y"],
     );
+    let threads = s.threads.max(1).to_string();
+    add(&mut a, ["-filter_threads", &threads]);
     let plan = s.plan;
     let encode = plan.video == VOut::H264;
     if encode {
@@ -1638,6 +1657,7 @@ pub fn args(s: &Spec) -> Vec<OsString> {
     if s.start > 0 {
         add(&mut a, ["-ss".to_string(), format!("{t}")]);
     }
+    add(&mut a, ["-threads", &threads]);
     add(&mut a, [OsString::from("-i"), file_arg(s.input)]);
     // Timestamps stay those of the file, so a restarted run continues the same timeline.
     add(
@@ -1718,7 +1738,7 @@ pub fn args(s: &Spec) -> Vec<OsString> {
             HwAccel::Nvenc => "h264_nvenc",
             HwAccel::Qsv => "h264_qsv",
         };
-        add(&mut a, ["-c:v", enc]);
+        add(&mut a, ["-c:v", enc, "-threads", &threads]);
         match s.hw {
             HwAccel::None => add(
                 &mut a,
@@ -1907,6 +1927,7 @@ pub struct Job {
     input: PathBuf,
     media: Arc<Media>,
     plan: Plan,
+    threads: u32,
     run: tokio::sync::Mutex<Run>,
     /// Last request: when, and which segment.
     seen: Mutex<(Instant, u32)>,
@@ -1932,11 +1953,22 @@ impl Job {
             render_node: t.render_node.as_deref(),
             start,
             dir: &self.dir,
+            threads: self.threads,
         };
         let log = std::fs::File::create(self.dir.join("ffmpeg.log"))
             .map(std::process::Stdio::from)
             .unwrap_or_else(|_| std::process::Stdio::null());
-        match tokio::process::Command::new(&t.ffmpeg)
+        let mut cmd = tokio::process::Command::new(&t.ffmpeg);
+        // Below the server and everything else on the machine: playback of other clients and the desktop stay responsive.
+        #[cfg(unix)]
+        // SAFETY: setpriority is async-signal-safe and touches only the child about to exec.
+        unsafe {
+            cmd.pre_exec(|| {
+                libc::setpriority(libc::PRIO_PROCESS, 0, NICE);
+                Ok(())
+            });
+        }
+        match cmd
             .args(args(&spec))
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
@@ -2244,6 +2276,7 @@ async fn job(
         input: input.to_path_buf(),
         media,
         plan,
+        threads: settings.threads(),
         run: Default::default(),
         seen: Mutex::new((Instant::now(), 0)),
     });

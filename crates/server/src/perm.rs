@@ -132,6 +132,7 @@ impl From<Perm> for Need {
 pub const OWNER: &str = "owner";
 pub const ADMIN: &str = "admin";
 pub const MEMBER: &str = "member";
+pub const RESTRICTED: &str = "restricted";
 
 /// The built-in roles: key, name, summary, default permissions. Owner always has every permission and is the only role that manages owners.
 pub fn builtin() -> Vec<(&'static str, &'static str, &'static str, Perms)> {

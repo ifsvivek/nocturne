@@ -188,8 +188,15 @@ fn sidecars(file: &Path, dir: &Dir, parsed: &Parsed) -> (Option<PathBuf>, Art) {
             poster.extend(dir_level(&["cover", "folder", "poster", "front"]));
         }
     }
-    if sole && matches!(parsed, Parsed::Movie { .. }) {
+    // Any single video in a folder (also `Folder/feature.mkv` without a year, which parses as unmatched) takes the folder's nfo.
+    if sole && matches!(parsed, Parsed::Movie { .. } | Parsed::Unmatched { .. }) {
         nfos.push("movie".into());
+        nfos.extend(
+            dir.path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .map(str::to_lowercase),
+        );
     }
     (
         pick(dir, &nfos, &["nfo"]),
