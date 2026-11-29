@@ -63,8 +63,9 @@ pub fn data_dir(sh: &Shared) -> PathBuf {
         .join("gateway")
 }
 
-/// The gateway's sources: the enabled Jellyfin servers of `sources` in id order, then the local folders.
+/// The gateway's sources: the enabled Jellyfin servers of `sources` in id order, then the library manager's libraries (each with the server's own scanned index), then the local folders of the section that no library already covers.
 pub fn upstreams(sh: &Shared, cfg: &GatewayCfg) -> Vec<Upstream> {
+    let libs: Vec<nocturne_core::server::Library> = sh.db.all().unwrap_or_default();
     let mut out: Vec<Upstream> = sources::list(sh)
         .into_iter()
         .filter(|s| s.rec.enabled && s.rec.kind == SourceKind::Jellyfin)
@@ -87,16 +88,45 @@ pub fn upstreams(sh: &Shared, cfg: &GatewayCfg) -> Vec<Upstream> {
             }
         })
         .collect();
-    out.extend(cfg.local.iter().map(|l| Upstream {
-        id: SourceId(l.id),
-        label: l.label.clone(),
+    out.extend(libs.iter().map(|l| Upstream {
+        id: crate::scan::source_id(l.id),
+        label: l.name.clone(),
         kind: UpKind::Local {
-            roots: l.roots.clone(),
-            index: None,
+            roots: vec![l.root.clone()],
+            index: Some(crate::scan::index_dir(sh, l.id)),
         },
         state: UpState::Ready,
     }));
+    out.extend(cfg.local.iter().filter_map(|l| {
+        let roots: Vec<PathBuf> = l
+            .roots
+            .iter()
+            .filter(|r| !libs.iter().any(|x| r.starts_with(&x.root)))
+            .cloned()
+            .collect();
+        (!roots.is_empty()).then(|| Upstream {
+            id: SourceId(l.id),
+            label: l.label.clone(),
+            kind: UpKind::Local { roots, index: None },
+            state: UpState::Ready,
+        })
+    }));
     out
+}
+
+/// Libraries were added, removed or rescanned: the running gateway takes the new list (and drops its caches).
+pub async fn libraries_changed(sh: &Shared) {
+    let st = sh
+        .ext::<Run>()
+        .0
+        .lock()
+        .await
+        .as_ref()
+        .map(|r| r.gw.st.clone());
+    if let Some(st) = st {
+        let cfg: GatewayCfg = sh.cfg().section(NAME);
+        let _ = st.apply(cfg.config(), upstreams(sh, &cfg));
+    }
 }
 
 // ---------------------------------------------------------------- migration from 0.7

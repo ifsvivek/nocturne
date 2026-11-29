@@ -24,7 +24,7 @@ struct Loaded {
     lib: Library,
 }
 
-/// The opened libraries, one per local source, reopened when the app rescanned (the index file's mtime changed).
+/// The opened libraries, one per local source, reopened when the app or the server rescanned (an index file's mtime changed).
 #[derive(Default)]
 pub struct Libs(Mutex<HashMap<u32, Arc<Mutex<Loaded>>>>);
 
@@ -46,9 +46,11 @@ pub fn dir(st: &State, id: SourceId) -> PathBuf {
 /// Run `f` on the library of `id` (blocking: call from `spawn_blocking` or accept the stall for a small index). `None` when it cannot be opened.
 pub fn with_lib<T>(st: &State, id: SourceId, f: impl FnOnce(&mut Library) -> T) -> Option<T> {
     let d = dir(st, id);
-    let stamp = std::fs::metadata(d.join("index.json"))
-        .and_then(|m| m.modified())
-        .ok();
+    // Details and artwork land in online.json after the scan saved the index: either file changing reopens it.
+    let stamp = ["index.json", "online.json", "overrides.json"]
+        .iter()
+        .filter_map(|f| std::fs::metadata(d.join(f)).and_then(|m| m.modified()).ok())
+        .max();
     let libs = st.ext::<Libs>();
     let slot = {
         let mut g = libs.0.lock().unwrap();
