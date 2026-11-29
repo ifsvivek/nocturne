@@ -41,7 +41,7 @@ futures-util = { version = "0.3.34", default-features = false, features = ["sink
 
 # D-Bus (MPRIS, idle inhibit) is Linux only; see player_mpris.rs.
 [target.'cfg(target_os = "linux")'.dependencies]
-zbus = "5.19"
+zbus = "6.5"
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
