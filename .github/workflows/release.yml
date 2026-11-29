@@ -1,16 +1,18 @@
 name: Release
 
-# Pushing a version tag (vX.Y.Z) builds every format and creates a DRAFT GitHub release with all artifacts, SHA256SUMS and the
-# CHANGELOG section as notes. Nothing is published automatically and no signing happens here: the pacman/apt/dnf repositories are
-# signed locally by the maintainer (scripts/publish-repo.sh), who then publishes the draft. See docs/PACKAGING.md "Releasing".
+# The app and the server are released apart (docs/PACKAGING.md "Releasing"). Pushing app-vX.Y.Z builds the desktop app's formats
+# (tarball, .deb, .rpm, AppImage, Windows, macOS); server-vX.Y.Z builds the server's (tarball, .deb, .rpm). Either creates a DRAFT
+# GitHub release with its artifacts, SHA256SUMS and the component's CHANGELOG section as notes. Plain vX.Y.Z tags (0.7.5 and older,
+# both together) still rebuild the old way. Nothing is published automatically and no signing happens here: the pacman/apt/dnf
+# repositories are signed locally by the maintainer (scripts/publish-repo.sh <component>), who then publishes the draft.
 # Re-run for an existing tag with workflow_dispatch (run it from main so the build caches land where tag runs can read them).
 on:
   push:
-    tags: ['v*']
+    tags: ['app-v*', 'server-v*', 'v*']
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing tag to build, e.g. v0.5.0
+        description: Existing tag to build, e.g. app-v0.7.6, server-v0.8.0 or v0.7.5
         type: string
         required: true
 
@@ -27,17 +29,41 @@ env:
   TAG: ${{ inputs.tag || github.ref_name }}
 
 jobs:
+  # Which component the tag releases. legacy (vX.Y.Z) checks out a tree whose scripts take no component argument.
+  meta:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      component: ${{ steps.c.outputs.component }}
+      version: ${{ steps.c.outputs.version }}
+    steps:
+      - id: c
+        run: |
+          case "$TAG" in
+            app-v*) echo "component=app" >> "$GITHUB_OUTPUT"; echo "version=${TAG#app-v}" >> "$GITHUB_OUTPUT" ;;
+            server-v*) echo "component=server" >> "$GITHUB_OUTPUT"; echo "version=${TAG#server-v}" >> "$GITHUB_OUTPUT" ;;
+            v*) echo "component=legacy" >> "$GITHUB_OUTPUT"; echo "version=${TAG#v}" >> "$GITHUB_OUTPUT" ;;
+            *) echo "not a release tag: $TAG" >&2; exit 1 ;;
+          esac
+
   linux:
+    needs: meta
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    env:
+      COMP: ${{ needs.meta.outputs.component }}
+      VER: ${{ needs.meta.outputs.version }}
+      # The packaging scripts' component argument; a legacy tree's scripts take none.
+      ARG: ${{ needs.meta.outputs.component != 'legacy' && needs.meta.outputs.component || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.tag || github.ref }}
-      - name: Tag matches Cargo.toml
+      - name: Tag matches the component's version
         run: |
-          ver=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-          [ "$TAG" = "v$ver" ] || { echo "tag $TAG does not match Cargo.toml version $ver" >&2; exit 1; }
+          f=Cargo.toml; [ "$COMP" != server ] || f=crates/server/Cargo.toml
+          ver=$(sed -n 's/^version = "\(.*\)"/\1/p' "$f" | head -1)
+          [ "$VER" = "$ver" ] || { echo "tag $TAG does not match the version $ver in $f" >&2; exit 1; }
       # scripts/build-linux-bin.sh keeps cargo, rustup and the target dir in the docker volume below; backing it with a host
       # directory lets actions/cache carry it between runs. Tag runs can only read caches saved from main, see the header.
       - name: Restore build cache
@@ -57,7 +83,7 @@ jobs:
         id: build
         env:
           PROFILE: release
-        run: scripts/package.sh tarball
+        run: scripts/package.sh tarball ${ARG:+"$ARG"}
       - name: Save build cache
         if: steps.build.outcome == 'success'
         run: sudo chown -R "$USER" ~/nocturne-cache
@@ -69,15 +95,15 @@ jobs:
       - name: .deb
         env:
           PROFILE: release
-        run: scripts/package.sh deb
+        run: scripts/package.sh deb ${ARG:+"$ARG"}
       - name: .rpm
         env:
           PROFILE: release
-        run: scripts/package.sh rpm
+        run: scripts/package.sh rpm ${ARG:+"$ARG"}
       - name: Checksums and sizes
         run: |
           cd dist
-          for f in nocturne_*_amd64.deb nocturne-server_*_amd64.deb nocturne-*.rpm; do sha256sum "$f" > "$f.sha256"; done
+          for f in *.deb *.rpm; do sha256sum "$f" > "$f.sha256"; done
           ls -l ./*.tar.gz ./*.deb ./*.rpm ./*.sha256
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -94,8 +120,10 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
-  # Best effort: the AppImage was rejected for its size (about 107 MB) and for bundling an older libmpv, see docs/PACKAGING.md.
+  # Best effort: the AppImage was rejected for its size (about 107 MB) and for bundling an older libmpv, see docs/PACKAGING.md. App only.
   appimage:
+    needs: meta
+    if: needs.meta.outputs.component != 'server'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     continue-on-error: true
@@ -123,22 +151,25 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
+  # Windows and macOS: the desktop app only.
   platforms:
+    needs: meta
+    if: needs.meta.outputs.component != 'server'
     uses: ./.github/workflows/platforms.yml
     with:
       targets: both
       ref: ${{ inputs.tag || github.ref }}
 
   publish:
-    needs: [linux, appimage, platforms]
-    # appimage may fail (continue-on-error); everything else must pass.
-    if: ${{ !cancelled() && needs.linux.result == 'success' && needs.platforms.result == 'success' }}
+    needs: [meta, linux, appimage, platforms]
+    # appimage may fail (continue-on-error); everything else must pass. A server tag skips appimage and platforms.
+    if: ${{ !cancelled() && needs.linux.result == 'success' && (needs.platforms.result == 'success' || (needs.meta.outputs.component == 'server' && needs.platforms.result == 'skipped')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: write
     steps:
-      # Only for scripts/changelog-section.sh and CHANGELOG.md.
+      # Only for scripts/changelog-section.sh and the changelogs.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.tag || github.ref }}
@@ -148,6 +179,8 @@ jobs:
       - name: Draft release
         env:
           GH_TOKEN: ${{ github.token }}
+          COMP: ${{ needs.meta.outputs.component }}
+          VER: ${{ needs.meta.outputs.version }}
         run: |
           set -euo pipefail
           mkdir -p out
@@ -155,10 +188,16 @@ jobs:
           shopt -s extglob
           (cd out && sha256sum !(*.sha256) > SHA256SUMS && cat SHA256SUMS)
           notes=notes.md
-          scripts/changelog-section.sh "${TAG#v}" > "$notes"
-          ls out/*.AppImage >/dev/null 2>&1 || printf '\nThe AppImage is not part of this release: its build failed or was skipped, see the workflow run.\n' >> "$notes"
+          case "$COMP" in
+            app) title="NOCTURNE app $VER"; scripts/changelog-section.sh app "$VER" > "$notes" ;;
+            server) title="NOCTURNE server $VER"; scripts/changelog-section.sh server "$VER" > "$notes" ;;
+            *) title="NOCTURNE $VER"; scripts/changelog-section.sh "$VER" > "$notes" ;;
+          esac
+          if [ "$COMP" != server ] && ! ls out/*.AppImage >/dev/null 2>&1; then
+            printf '\nThe AppImage is not part of this release: its build failed or was skipped, see the workflow run.\n' >> "$notes"
+          fi
           # A draft left by an earlier run of this tag is replaced; a published release is never touched.
           if gh release list --json tagName,isDraft --jq ".[] | select(.tagName == \"$TAG\" and .isDraft) | .tagName" | grep -q .; then
             gh release delete "$TAG" --yes
           fi
-          gh release create "$TAG" out/* --draft --verify-tag --title "NOCTURNE ${TAG#v}" --notes-file "$notes"
+          gh release create "$TAG" out/* --draft --verify-tag --title "$title" --notes-file "$notes"

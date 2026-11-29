@@ -20,7 +20,7 @@ info() { echo "INFO  $*"; }
 
 ver=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 TAR="dist/nocturne-$ver-$(uname -m)-linux.tar.gz"
-if [ -n "${REBUILD:-}" ] || [ ! -f "$TAR" ]; then scripts/package.sh tarball >/dev/null || { echo "tarball build failed"; exit 1; }; fi
+if [ -n "${REBUILD:-}" ] || [ ! -f "$TAR" ]; then scripts/package.sh tarball app >/dev/null || { echo "tarball build failed"; exit 1; }; fi
 cp "$TAR" "$WORK/nocturne.tar.gz"
 
 # image NAME: pull if missing (remember to remove it afterwards).
@@ -127,11 +127,11 @@ EOF
 
 t_pkgbuild() {
   image archlinux:base-devel || { fail "pkgbuild: cannot pull archlinux:base-devel"; return; }
-  local pv; pv=$(sed -n 's/^pkgver=//p' packaging/PKGBUILD)
+  local pv; pv=$(sed -n 's/^pkgver=//p' packaging/arch/nocturne/PKGBUILD)
   git archive --format=tar.gz --prefix="nocturne-$pv/" -o "$WORK/nocturne-$pv.tar.gz" HEAD
   mkdir -p "$WORK/pkg"; cp "$WORK/nocturne-$pv.tar.gz" "$WORK/pkg/"
   # Local source instead of the release tag; checksum skipped for the temporary copy only.
-  sed -e "s|^source=.*|source=(\"nocturne-$pv.tar.gz\")|" -e "s|^sha256sums=.*|sha256sums=('SKIP')|" packaging/PKGBUILD > "$WORK/pkg/PKGBUILD"
+  sed -e "s|^source=.*|source=(\"nocturne-$pv.tar.gz\")|" -e "s|^sha256sums=.*|sha256sums=('SKIP')|" -e '/^depends+=(nocturne-server)/d' packaging/arch/nocturne/PKGBUILD > "$WORK/pkg/PKGBUILD"
   cat > "$WORK/pkg.sh" <<'EOF'
 pacman -Syu --noconfirm sudo >/dev/null 2>&1
 useradd -m builder && echo 'builder ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/b
