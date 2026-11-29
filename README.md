@@ -91,7 +91,7 @@ printf '%s\n' '' '[nocturne]' 'SigLevel = Required TrustedOnly' 'Server = https:
 sudo pacman -Syu nocturne
 ```
 
-The key fingerprint is `5204 B42A F768 DE21 0D49 79E3 97FA 02EF CF1A 4E3B`. To build the package yourself, run `makepkg -si` in `packaging/` after cloning the repository.
+The key fingerprint is `5204 B42A F768 DE21 0D49 79E3 97FA 02EF CF1A 4E3B`. To build the packages yourself, run `makepkg -si` in `packaging/arch/nocturne-server/`, then in `packaging/arch/nocturne/`, after cloning the repository.
 
 </details>
 

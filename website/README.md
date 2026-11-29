@@ -17,7 +17,7 @@ The page can describe the next version while `VERSION` still names the one you c
 
 ## RELEASED flag
 
-`site.config.json`: `{ "RELEASED": true, "VERSION": "0.3.0" }`, read at build time. `false` still shows all product content and screenshots, but with "Coming soon", no download buttons, no install commands and no link to or mention of the GitHub repo or releases. `true` adds Download, the repo link, version, install commands (Arch, tarball, source) and links to the docs in the repo. `NOCTURNE_RELEASED=true|false` overrides it for one build. `VERSION` names the release the download buttons and install commands point at (tag `v{VERSION}`).
+`site.config.json`: `{ "RELEASED": true, "VERSION": "0.7.6", "SERVER_VERSION": "0.8.0" }`, read at build time. `VERSION` is the desktop app's, `SERVER_VERSION` the server's (released apart from app 0.7.6 on; missing means the same as `VERSION`; `NOCTURNE_SERVER_VERSION` overrides it for one build). `false` still shows all product content and screenshots, but with "Coming soon", no download buttons, no install commands and no link to or mention of the GitHub repo or releases. `true` adds Download, the repo link, version, install commands (Arch, tarball, source) and links to the docs in the repo. `NOCTURNE_RELEASED=true|false` overrides it for one build. `VERSION` names the release the download buttons and install commands point at (tag `app-v{VERSION}` from 0.7.6, `v{VERSION}` before); the server downloads point at `server-v{SERVER_VERSION}`.
 
 ## Screenshots and images
 

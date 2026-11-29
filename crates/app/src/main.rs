@@ -30,6 +30,14 @@ use iced::{Color, Size, window};
 
 fn main() -> std::process::ExitCode {
     platform::tune_allocator();
+    if std::env::args().nth(1).as_deref() == Some("--version") {
+        use nocturne_core::server_client::{API_MAX, API_MIN};
+        println!(
+            "nocturne {} (server API {API_MIN} to {API_MAX})",
+            env!("CARGO_PKG_VERSION")
+        );
+        return std::process::ExitCode::SUCCESS;
+    }
     // winit would panic (backtrace and all) without a Wayland server: say it plainly instead.
     if let Some(msg) = platform::session_problem() {
         eprintln!("{msg}");

@@ -212,8 +212,9 @@ fn routes(r: ApiRouter) -> ApiRouter {
         .get("/logs", Perm::LogsView, logs)
 }
 
+/// Liveness, plus what a client needs before signing in: the server version and its API generation.
 async fn health() -> Json<Value> {
-    Json(json!({ "ok": true }))
+    Json(json!({ "ok": true, "version": crate::VERSION, "api_version": crate::API_VERSION }))
 }
 
 /// Job state is kept by the library module; it fills this slot.
@@ -229,7 +230,8 @@ async fn status(State(sh): State<Shared>, Extension(c): Extension<Caller>) -> Js
     let (titles, missing, downloading, down_rate, up_rate) =
         *sh.ext::<Counters>().0.lock().unwrap();
     Json(Status {
-        version: env!("CARGO_PKG_VERSION").into(),
+        version: crate::VERSION.into(),
+        api_version: crate::API_VERSION,
         uptime_secs: now().saturating_sub(sh.started),
         setup_needed: auth::setup_needed(&sh),
         modules: sh.modules().status(&sh),
