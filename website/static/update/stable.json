@@ -1,25 +1,25 @@
 {
-  "version": "0.7.5",
-  "date": "2026-11-29",
-  "notes_url": "https://github.com/ifsvivek/nocturne/releases/tag/v0.7.5",
+  "version": "0.7.6",
+  "date": "2026-11-30",
+  "notes_url": "https://github.com/ifsvivek/nocturne/releases/tag/app-v0.7.6",
   "platforms": {
     "macos-aarch64": {
-      "url": "https://github.com/ifsvivek/nocturne/releases/download/v0.7.5/nocturne-0.7.5-aarch64-macos.tar.gz",
-      "size": 43759750,
-      "sha256": "37e329b0278b8e805e85cc8c997e0edfa5c37e2a7eddaef010fb4d8a261c5837",
-      "signature": "iQ39BvcltY+HSuCndiXVlCqb3HiPu2rAjxyoTZC2h/Ng5fcA5/MfB3IPmk5TZRMBymRPzuLuj7JN5m+7s/k8CA=="
+      "url": "https://github.com/ifsvivek/nocturne/releases/download/app-v0.7.6/nocturne-0.7.6-aarch64-macos.tar.gz",
+      "size": 43895089,
+      "sha256": "b56845cb5530fbf73476955a2b8d03313a524937e4a2f5bef7974fda27de016a",
+      "signature": "tRoHp2GaaG7MUpiptTQo/ewuWZfr4fgq9E3TG/snR0sgsYGP4LmmGDIXzzSvQ0CHcx4fQ4EYeek3CNY0YO4PAQ=="
     },
     "linux-x86_64": {
-      "url": "https://github.com/ifsvivek/nocturne/releases/download/v0.7.5/nocturne-0.7.5-x86_64-linux.tar.gz",
-      "size": 30982155,
-      "sha256": "67f2955eb0665877fb41872e4b422a018cb5927be47dff914fde5b8021614854",
-      "signature": "8HlIL2U/mUoG8DkEiNsUXRr7MttgFYHg3L71xxg9+6sv3zA/kug0cYxQ7BLD4E0Kqh4nB5yp5ZpKpa9XQi/sAQ=="
+      "url": "https://github.com/ifsvivek/nocturne/releases/download/app-v0.7.6/nocturne-0.7.6-x86_64-linux.tar.gz",
+      "size": 22862904,
+      "sha256": "24a51188314856a382d409cb0f15fe4ceacd05cf3c13aefb11ef14c29ff809b8",
+      "signature": "YGgmwdnlT5QIrUgR3FtOCdcMFdkoE3jjonxK6xUFGVTLUbdMogzkd2MazpShgFuGqc5TKUniTUy0Ay/M5NBYCw=="
     },
     "windows-x86_64": {
-      "url": "https://github.com/ifsvivek/nocturne/releases/download/v0.7.5/nocturne-0.7.5-x86_64-windows.zip",
-      "size": 61858759,
-      "sha256": "904d0d5c15c87b55c5d1f55a7c21195450cf498ce2e545932261105f62405ec7",
-      "signature": "mzaIyXihbpfWtAcRdv+nKklbbNF8FJScZSxX/Wd2HIjUW0KmkNRSPdyUnOwxlEau+kg2guXY07HTPSj8c7ctDw=="
+      "url": "https://github.com/ifsvivek/nocturne/releases/download/app-v0.7.6/nocturne-0.7.6-x86_64-windows.zip",
+      "size": 62015927,
+      "sha256": "4485eb538da73b73d8b8606e09061279f092057906be1a2e6d86c06620645d74",
+      "signature": "rqWXbr6w9nBHnu4dOnTUQQ4vIk87bS4JBVhPh3ZVi5INlpMlDYLLQSNgX6aAhv+be4EMjuZrJpaVf9UYQj7pBA=="
     }
   }
 }

@@ -77,7 +77,8 @@ test("package repository page: exact pacman, apt and dnf steps, signing key, oth
 
 test("RELEASED=true: download, repo and version", () => {
   const h = read(on, "index.html");
-  assert.ok(h.includes("https://github.com/ifsvivek/nocturne/releases/latest"), "tarball link in Install");
+  // Up to 0.7.5 one release ("latest"); from app 0.7.6 each component links its own release.
+  assert.ok(h.includes("https://github.com/ifsvivek/nocturne/releases/latest") || h.includes("https://github.com/ifsvivek/nocturne/releases/tag/app-v"), "tarball link in Install");
   assert.match(h, /href="\/repo"[^>]*>Download</, "Download opens the package repository page");
   assert.doesNotMatch(h, /releases\/latest"[^>]*>Download</, "no Download button points at GitHub");
   assert.ok(h.includes('href="https://github.com/ifsvivek/nocturne"'));
