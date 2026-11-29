@@ -397,7 +397,7 @@ async fn local_path(st: &State, src: SourceId, member: &str) -> Option<PathBuf> 
 pub fn under_roots(st: &State, src: SourceId, p: &Path) -> Option<PathBuf> {
     let canon = std::fs::canonicalize(p).ok()?;
     let ups = st.upstreams();
-    let UpKind::Local { roots } = &ups.iter().find(|u| u.id == src)?.kind else {
+    let UpKind::Local { roots, .. } = &ups.iter().find(|u| u.id == src)?.kind else {
         return None;
     };
     roots

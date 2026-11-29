@@ -92,6 +92,7 @@ pub fn upstreams(sh: &Shared, cfg: &GatewayCfg) -> Vec<Upstream> {
         label: l.label.clone(),
         kind: UpKind::Local {
             roots: l.roots.clone(),
+            index: None,
         },
         state: UpState::Ready,
     }));
