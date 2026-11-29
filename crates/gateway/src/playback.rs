@@ -1,5 +1,5 @@
 //! `PlaybackInfo` and playback reporting from clients.
-//! PlaybackInfo is answered per copy (each server decides direct play or transcode for its own file), the media sources of every copy are unioned and labelled by origin, and `TranscodingUrl` is rewritten so the client's own token replaces the server's (finding V5). Local files answer direct play only.
+//! PlaybackInfo is answered per copy (each server decides direct play or transcode for its own file), the media sources of every copy are unioned and labelled by origin, and `TranscodingUrl` is rewritten so the client's own token replaces the server's (finding V5). Local files are decided here against the client's `DeviceProfile` ([`crate::transcode::decide`]).
 //! Reports (`/Sessions/Playing[/Progress|/Stopped|/Ping]`) are always recorded (in-memory now-playing table for the session routes, the overlay for position and watched, the local `state.json` for local items) and forwarded to the item's own server only as WRITES.md allows: `allow_server_writes` and `sync_progress`.
 use crate::auth::{AuthCtx, iso, unix_now};
 use crate::idmap::Gid;
@@ -64,6 +64,7 @@ impl PlayTable {
 
 async fn playback_info(
     St(st): St<State>,
+    Extension(ctx): Extension<AuthCtx>,
     Path(p): Path<HashMap<String, String>>,
     method: Method,
     headers: HeaderMap,
@@ -141,6 +142,8 @@ async fn playback_info(
     }
     let mut sources: Vec<Value> = vec![];
     let mut play_session: Option<Value> = None;
+    let local_session = crate::auth::random_hex::<16>();
+    let want_local = crate::transcode::Want::from_request(&q, &body_json);
     for (s, up, v) in items::fan_out(futs).await.into_iter().flatten() {
         play_session = play_session.or(v.get("PlaySessionId").cloned());
         let c = UrlCtx {
@@ -166,16 +169,27 @@ async fn playback_info(
             {
                 continue;
             }
-            sources.extend(local_sources(&st, &rwv, gid, &m.id, tok.as_deref(), multi).await);
+            let lc = LocalCall {
+                want: &want_local,
+                play_session: &local_session,
+                device_id: &ctx.device_id,
+            };
+            sources.extend(local_sources(&st, &rwv, gid, &m.id, tok.as_deref(), multi, &lc).await);
         }
     }
     if sources.is_empty() {
         return StatusCode::NOT_FOUND.into_response();
     }
-    items::json_out(
-        &st,
-        &json!({"MediaSources": sources, "PlaySessionId": play_session.unwrap_or_else(|| crate::auth::random_hex::<8>().into())}),
-    )
+    let playable = sources.iter().any(|s| {
+        s["SupportsDirectPlay"] == true
+            || s["SupportsDirectStream"] == true
+            || s["TranscodingUrl"].is_string()
+    });
+    let mut out = json!({"MediaSources": sources, "PlaySessionId": play_session.unwrap_or_else(|| local_session.into())});
+    if !playable {
+        out["ErrorCode"] = "NoCompatibleStream".into();
+    }
+    items::json_out(&st, &out)
 }
 
 /// The client's PlaybackInfo body for one server: its user and media source ids instead of the gateway's.
@@ -194,6 +208,14 @@ fn upstream_body(v: &Value, raw: &[u8], user_id: &str, msid: Option<&str>) -> Ve
     serde_json::to_vec(&o).unwrap_or_else(|_| raw.to_vec())
 }
 
+/// What the client asked of a local copy.
+struct LocalCall<'a> {
+    want: &'a crate::transcode::Want,
+    play_session: &'a str,
+    device_id: &'a str,
+}
+
+/// A local copy's media source: probed and decided against the client's profile when ffprobe is there, else the file as it is (direct play).
 async fn local_sources(
     st: &State,
     rwv: &Rw,
@@ -201,10 +223,50 @@ async fn local_sources(
     member: &str,
     tok: Option<&str>,
     multi: bool,
+    lc: &LocalCall<'_>,
 ) -> Vec<Value> {
+    use crate::transcode as tc;
     let Some(src) = local_dto::parse_member(member).map(|t| local_dto::src_of(&t)) else {
         return vec![];
     };
+    let label = || {
+        st.upstreams()
+            .iter()
+            .find(|u| u.id == src)
+            .map(|u| u.label.clone())
+            .unwrap_or_default()
+    };
+    let c = UrlCtx {
+        ids: &st.ids,
+        src_key: local_dto::SRC,
+        item: gid,
+        up_item: member,
+        authority: "",
+        token: tok,
+    };
+    if let Some((_, media)) = tc::resolve(st, src, member).await {
+        let can = tc::tools().is_some() && st.cfg().transcode.enabled;
+        let d = tc::decide(&media, lc.want, can);
+        // No name: the file name is not for clients (a merged item gets the source label).
+        let mut s = tc::source_json(member, "", &media, &d, &lc.want.profile);
+        let l = label();
+        rewrite_source(&mut s, &c, multi.then_some(l.as_str()));
+        let msid = s["Id"].as_str().unwrap_or("").to_string();
+        tc::add_urls(
+            &mut s,
+            &media,
+            &d,
+            &lc.want.profile,
+            &tc::Urls {
+                item: gid,
+                msid: &msid,
+                play_session: lc.play_session,
+                device_id: lc.device_id,
+                token: tok,
+            },
+        );
+        return vec![s];
+    }
     let (st2, id, server_id) = (st.clone(), member.to_string(), rwv.server_id.clone());
     let dto = tokio::task::spawn_blocking(move || {
         let h = items::hub(&st2);
@@ -222,20 +284,7 @@ async fn local_sources(
     .ok()
     .flatten()
     .flatten();
-    let label = st
-        .upstreams()
-        .iter()
-        .find(|u| u.id == src)
-        .map(|u| u.label.clone())
-        .unwrap_or_default();
-    let c = UrlCtx {
-        ids: &st.ids,
-        src_key: local_dto::SRC,
-        item: gid,
-        up_item: member,
-        authority: "",
-        token: tok,
-    };
+    let label = label();
     dto.and_then(|d| d["MediaSources"].as_array().cloned())
         .unwrap_or_default()
         .into_iter()
@@ -293,6 +342,8 @@ async fn report(st: State, ctx: AuthCtx, kind: Kind, body: Bytes) -> StatusCode 
     let table = st.ext::<PlayTable>();
     if kind == Kind::Stopped {
         table.set(&ctx.token_id, None);
+        // A client plays one thing at a time: its transcodes of local files end with the playback.
+        crate::transcode::stop(&st, &ctx.token_id, None).await;
     } else {
         table.set(
             &ctx.token_id,
@@ -446,7 +497,7 @@ pub fn routes(r: Routes) -> Routes {
     .add("/Sessions/Playing/Ping", Access::Auth, post(report_ping))
 }
 
-const BODY_KEYS: [&str; 17] = [
+const BODY_KEYS: [&str; 26] = [
     "ItemId",
     "MediaSourceId",
     "PositionTicks",
@@ -464,6 +515,15 @@ const BODY_KEYS: [&str; 17] = [
     "AutoOpenLiveStream",
     "DeviceProfile",
     "SessionId",
+    "MaxStreamingBitrate",
+    "StartTimeTicks",
+    "AudioStreamIndex",
+    "SubtitleStreamIndex",
+    "MaxAudioChannels",
+    "AllowVideoStreamCopy",
+    "AllowAudioStreamCopy",
+    "AlwaysBurnInSubtitleWhenTranscoding",
+    "LiveStreamId",
 ];
 
 /// The one place request bodies are parsed: top-level keys known to us in their canonical case (clients send `userId`, `itemId`; ASP.NET binds case-insensitively), through the shared [`crate::jsonbody`].

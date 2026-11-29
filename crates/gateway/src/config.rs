@@ -46,6 +46,8 @@ pub struct Config {
     pub allow_server_writes: bool,
     pub sync_progress: bool,
     pub sync_watched: bool,
+    /// Transcoding of local files (`[gateway.transcode]` in the server).
+    pub transcode: crate::transcode::Settings,
 }
 
 impl Config {
@@ -59,6 +61,7 @@ impl Config {
             allow_server_writes: s.allow_server_writes,
             sync_progress: s.sync_progress,
             sync_watched: s.sync_watched,
+            transcode: Default::default(),
         }
     }
 
