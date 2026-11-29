@@ -15,6 +15,8 @@ Recommends:     gnome-keyring
 Suggests:       cloudflared
 Suggests:       gvfs-smb
 Suggests:       nfs-utils
+# Stream details, transcoding and subtitle conversion of local files in the gateway (ffmpeg or Fedora's ffmpeg-free).
+Suggests:       /usr/bin/ffmpeg
 # The web client the official Jellyfin phone apps load from the gateway when no Jellyfin server is a source.
 Suggests:       jellyfin-web
 

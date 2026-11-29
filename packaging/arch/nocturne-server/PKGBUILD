@@ -15,6 +15,7 @@ optdepends=('gnome-keyring: Secret Service provider for indexer keys and source 
             'cloudflared: the tunnel module'
             'gvfs-smb: SMB mounts in the storage module'
             'nfs-utils: NFS mounts in the storage module'
+            'ffmpeg: stream details, transcoding and subtitle conversion of local files in the gateway'
             'jellyfin-web: the web client the official Jellyfin phone apps load from the gateway when no Jellyfin server is a source')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/server-v$pkgver.tar.gz")
 sha256sums=('SKIP') # set to the sha256 of the server-v$pkgver tag archive at release (scripts/publish-repo.sh server refuses SKIP)
