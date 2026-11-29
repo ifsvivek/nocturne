@@ -38,6 +38,12 @@ docs/screenshots/dashboard.webp  The server's web dashboard, Dashboard page (deb
 docs/screenshots/queue.webp      The dashboard's Queue with a download in progress (same run)
 docs/screenshots/app-servers.webp  The app's Settings > NOCTURNE Servers with this computer's server (scripts/run-isolated.sh, headless sway)
 docs/screenshots/app-downloads.webp  The app's Server > Downloads page (same run)
+docs/screenshots/users.webp      The dashboard's Users page with invented users and roles (debug nocturne-server, NOCTURNE_SERVER_FAKE=1, temp XDG dirs, headless Chrome)
+docs/screenshots/roles.webp      The dashboard's role editor of a custom role (same run)
+docs/screenshots/server-library.webp  The dashboard's Library after a scan of the demo folders (same run)
+docs/screenshots/web-play.webp   jellyfin-web playing a demo film through the server's gateway, no Jellyfin server (same run)
+docs/screenshots/app-home-server.webp  The app's Home browsing that server (scripts/headless-session.sh)
+docs/screenshots/first-run-server.webp  First run, Where is your media? with A NOCTURNE server focused
 -->
 
 | | |
@@ -47,6 +53,9 @@ docs/screenshots/app-downloads.webp  The app's Server > Downloads page (same run
 | ![Home in a Jellyfin server's own look](docs/screenshots/server-look.webp) | ![Settings > Gateway with the address, QR code and devices](docs/screenshots/gateway.webp) |
 | ![Requests > Discover with trending titles](docs/screenshots/discover.webp) | ![The server's web dashboard](docs/screenshots/dashboard.webp) |
 | ![The dashboard's download queue](docs/screenshots/queue.webp) | ![Settings > NOCTURNE Servers in the app](docs/screenshots/app-servers.webp) |
+| ![The Jellyfin web client playing from the NOCTURNE server, no Jellyfin installed](docs/screenshots/web-play.webp) | ![The app's Home browsing a NOCTURNE server](docs/screenshots/app-home-server.webp) |
+| ![The dashboard's Users page with roles and age limits](docs/screenshots/users.webp) | ![The dashboard's role editor](docs/screenshots/roles.webp) |
+| ![The dashboard's Library after a scan of existing folders](docs/screenshots/server-library.webp) | ![First run: Where is your media? with A NOCTURNE server](docs/screenshots/first-run-server.webp) |
 
 Screenshots show a generated demo library, not personal media.
 
