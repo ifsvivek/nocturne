@@ -14,12 +14,10 @@ All notable changes to the desktop app (`nocturne`, tags `app-vX.Y.Z`) are docum
 
 ### Changed
 - Server: a password change signs out only that user's other sessions and Jellyfin apps (it used to sign out everyone, you included). Session and API key lists show only your own.
+- The in-app updater of a per-user install updates only the app (and its gateway companion); the server updates itself. The app tarball no longer contains `nocturne-server`, which has its own tarball and install script.
 
 ### Security
 - Server: every API route now checks a permission, and a user can reach only their own sessions, API keys, devices, requests and activity (the open item of the 0.7.5 security review).
-
-### Changed
-- The in-app updater of a per-user install updates only the app (and its gateway companion); the server updates itself. The app tarball no longer contains `nocturne-server`, which has its own tarball and install script.
 
 ### Fixed
 - A show whose episode files are named "Show (Year) - S01E01 - Title" (Sonarr's default) is no longer called "Show (Year)" with the year in its name; local folders show it as "Show" of that year.
