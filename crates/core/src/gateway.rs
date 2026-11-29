@@ -223,6 +223,11 @@ pub struct Status {
     pub uptime_secs: u64,
 }
 
+/// Whether Settings > Gateway drives the gateway module of this computer's server instead of starting the 0.7 helper. `module_on` is the module's switch, `None` without a reachable server (or one without the module). The server wins when its gateway is on, or when the app's own helper is off anyway; a helper the user still runs stays in charge until the server's gateway is switched on.
+pub fn server_drives(module_on: Option<bool>, own_on: bool) -> bool {
+    module_on.is_some_and(|on| on || !own_on)
+}
+
 /// One request per line, JSON, on the control socket.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "cmd", content = "arg", rename_all = "snake_case")]
@@ -292,6 +297,25 @@ pub fn request_at(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_local_server_drives_the_gateway_unless_the_helper_is_on_and_its_module_off() {
+        assert!(!server_drives(None, false));
+        assert!(!server_drives(None, true));
+        assert!(
+            server_drives(Some(true), true),
+            "the server's gateway holds the port"
+        );
+        assert!(server_drives(Some(true), false));
+        assert!(
+            server_drives(Some(false), false),
+            "the switch turns the server's on"
+        );
+        assert!(
+            !server_drives(Some(false), true),
+            "the 0.7 helper keeps running"
+        );
+    }
 
     fn ip(s: &str) -> IpAddr {
         s.parse().unwrap()
