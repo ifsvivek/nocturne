@@ -1,8 +1,6 @@
 # Architecture
 
-NOCTURNE is a Cargo workspace. The only shipped binary is `nocturne` (package `nocturne-app`, `crates/app`), an
-[Iced](https://iced.rs/) 0.14 application. Everything that does not need a window lives in framework-free crates so it
-can be tested without one.
+NOCTURNE is a Cargo workspace with two shipped programs: `nocturne` (package `nocturne-app`, `crates/app`), an [Iced](https://iced.rs/) 0.14 desktop application, and `nocturne-server` (`crates/server`, since 0.7.5), the headless server and its CLI. They share `crates/core` but never link each other: the app is a client of the server's API. Everything that does not need a window lives in framework-free crates so it can be tested without one.
 
 | Crate | Role | Writes to a server? |
 |---|---|---|
@@ -14,9 +12,11 @@ can be tested without one.
 | `crates/player` | playback: `EmbeddedPlayer` (libmpv in a Wayland subsurface), `Player` (mpv child process over JSON IPC) and `VlcPlayer` (VLC child process over its loopback HTTP interface, `vlc.rs`). libmpv is `dlopen`ed (`mpv_ffi.rs`); `deps.rs` probes libmpv and the mpv binary and builds the install hint. No UI or Jellyfin dependencies | n/a |
 | `crates/core` | Everything UI-framework-free: settings, navigation, list / detail / admin / account state, the source layer (`source`, `backend`, `catalog`, `sources`, `merge`, `versions`), playback rules (`player_logic`, `video`, `sync`, `syncplay`, `player_mpris`), caches, image cache, blurhash, the tokio `bridge` | via the crates above |
 | `crates/local` | The local library: scan, naming rules, `.nfo` and sidecar metadata, optional `ffprobe` details, index, overrides, local resume state. Never writes to media folders. No UI dependencies | never |
-| `crates/gateway` | The optional companion binary `nocturne-gateway`: one Jellyfin-compatible address over every source (axum router with an allow-list, gateway sign-in, id map, merged sessions and remote control, `/socket`). The app starts it as a child (Settings > Gateway) and talks to it over a unix control socket; nothing links it. Off by default: with the switch off the process does not exist | yes, only the gated forwards of [WRITES.md](WRITES.md) |
-| `crates/server` | The headless server binary `nocturne-server` (also the CLI): modules for the library manager, downloads, requests, gateway, sources and storage behind one REST + WebSocket API; state in redb, config in `server.toml` ([dev/SERVER_PLAN.md](dev/SERVER_PLAN.md)) | no; imports into library folders the user chose |
+| `crates/gateway` | The Jellyfin-compatible gateway: one address over every source (axum router with an allow-list, gateway sign-in and API keys, id map, merged sessions and remote control, `/socket`). Since 0.7.5 a library run inside `nocturne-server` as its `gateway` module; the standalone `nocturne-gateway` binary is still built for the 0.7 app setting, which starts it as a child and talks to it over a unix control socket. Off by default | yes, only the gated forwards of [WRITES.md](WRITES.md) |
+| `crates/server` | The headless server binary `nocturne-server` (also the CLI): modules for the library manager, downloads, requests, gateway, sources, storage, tunnel and discovery behind one REST + WebSocket API and the embedded web dashboard; state in redb, config in `server.toml` ([dev/SERVER_PLAN.md](dev/SERVER_PLAN.md)) | sources only through the gateway's gated forwards; imports into library folders the user chose |
 | `crates/arr-types`, `crates/torrent`, `crates/indexer` | The library manager's contract (`Downloader`, `Indexer`, release model), the librqbit torrent engine, the Torznab / Newznab client and release parser | no |
+| `crates/storage` | The server's storage roots: local folders, SMB / NFS mounts (detected, or mounted in user space through GVfs), remote storage agents; space, health, path safety | no |
+| `crates/arr`, `crates/style` | The app's Radarr / Sonarr client (adds only after a confirmation) and the theme engine (CSS cascade, Taffy layout) | Radarr / Sonarr only |
 | `crates/app` | The Iced application. The only crate with UI code | via the crates above |
 
 `player`, `core`, `local` and the Jellyfin crates have no UI-framework dependency; `player` also has no Jellyfin dependency.
@@ -105,6 +105,16 @@ All pure logic is in `crates/core`, with the UI glue in `crates/app/src/app/`.
 ## Gateway (0.7)
 
 `crates/gateway` is a separate process so a network-facing listener cannot freeze the window and nothing runs when it is off ([dev/GATEWAY_PLAN.md](dev/GATEWAY_PLAN.md)). The protocol between the app and the process (status, reload, stop, devices, Quick Connect approval, password) and the gateway settings are pure types in `core/gateway.rs`; `app/gateway.rs` owns the child process, polls the control socket only while Settings is open or the gateway is on, and draws Settings > Gateway (QR code of the address through the `qrcode` crate, in the app only). "Keep running when NOCTURNE is closed" writes a systemd user unit (`core/user_unit.rs`, Linux only). `sessions.rs` and `ws.rs` in the gateway crate hold the merged session table and the `/socket` WebSocket: native sessions are driven over their socket, devices on real servers by a forwarded call gated as in [WRITES.md](WRITES.md). The self-updater installs `nocturne-gateway` next to `nocturne` when the archive has it. The gateway never creates a `Confirmed` or `UserConfirmed` token.
+
+## Server (0.7.5)
+
+`nocturne-server` is one process with in-process modules ([dev/SERVER_PLAN.md](dev/SERVER_PLAN.md)); there are no child daemons. A module implements `module::Module` (`name`, `routes`, `start`, `stop`, `reload`, `health`), its name is its `server.toml` section and its route prefix `/api/v1/<name>/`, and `Registry::apply` starts, stops and reloads modules after every configuration change. Every module is off by default and its routes answer 503 while it is off.
+
+- **Clients**: the dashboard (static files embedded at build time, served at `/` on port 8100), the desktop app (`core/server_client.rs`, `app/servers.rs`, `app/server_pages.rs`) and the CLI all use the same REST API and the `/api/v1/events` WebSocket. Over TCP a client signs in (session token or API key); over the unix socket `$XDG_RUNTIME_DIR/nocturne/server.sock` a process of the same user is the local admin without a credential.
+- **Library manager**: pure decision rules in `decide.rs` (wanted, mapping, rejection, ranking, upgrades), import in `import.rs` (the one writer of media folders, CLAUDE.md rule 3), naming templates in `naming.rs`, jobs (RSS, missing, upgrade, metadata refresh). It talks to downloads and indexers only through the `Downloader` and `Indexer` traits of `crates/arr-types`; `real.rs` adapts `nocturne-torrent` and `nocturne-indexer`, `fake.rs` has in-memory versions for tests and `NOCTURNE_SERVER_FAKE=1` debug runs.
+- **Gateway**: the `nocturne-gateway` library on its own listener (port 8099), managed through `/api/v1/gateway/...` with the requests the 0.7 control socket carried; its sources come from the `sources` module and its local folders from its own section.
+- **State**: `server.toml` under `$XDG_CONFIG_HOME/nocturne/` (no secrets), one redb file under `$XDG_DATA_HOME/nocturne/server/` (0600), secrets (indexer keys, source tokens, the tunnel token) in the keyring.
+- **Service**: `nocturne-server install` writes a systemd user unit through `core/user_unit.rs`.
 
 ## Watch together (SyncPlay)
 

@@ -4,7 +4,7 @@
 
 <p align="center"><strong>Your media. Your night.</strong></p>
 
-<p align="center">A native media center written in Rust. Local folders and any number of Jellyfin servers appear as one library, and video plays inside the app window.</p>
+<p align="center">A native media center written in Rust, in two parts: a desktop app where local folders and any number of Jellyfin and NOCTURNE servers appear as one library, with video inside the app window, and a headless server that manages, downloads and serves your library.</p>
 
 <p align="center">
 <a href="https://nocturne.ifsvivek.in">Website</a> ·
@@ -34,6 +34,10 @@ docs/screenshots/requests.webp   The Requests page (throwaway Seerr, scripts/tes
 docs/screenshots/gallery.webp    Settings > Themes, Gallery view with the Official cards
 docs/screenshots/gateway.webp    Settings > Gateway with the gateway on (loopback address, demo data)
 docs/screenshots/discover.webp   Requests > Discover (scripts/mock-requests.py)
+docs/screenshots/dashboard.webp  The server's web dashboard, Dashboard page (debug nocturne-server with NOCTURNE_SERVER_FAKE=1, temp XDG dirs, headless Chromium)
+docs/screenshots/queue.webp      The dashboard's Queue with a download in progress (same run)
+docs/screenshots/app-servers.webp  The app's Settings > NOCTURNE Servers with this computer's server (scripts/run-isolated.sh, headless sway)
+docs/screenshots/app-downloads.webp  The app's Server > Downloads page (same run)
 -->
 
 | | |
@@ -41,18 +45,21 @@ docs/screenshots/discover.webp   Requests > Discover (scripts/mock-requests.py)
 | ![Movie page with the versions and sources picker](docs/screenshots/detail.webp) | ![Playback inside the app window](docs/screenshots/player.webp) |
 | ![Settings > Themes with the built-in themes](docs/screenshots/themes.webp) | ![Theme Studio editing an element of Home](docs/screenshots/studio.webp) |
 | ![Home in a Jellyfin server's own look](docs/screenshots/server-look.webp) | ![Settings > Gateway with the address, QR code and devices](docs/screenshots/gateway.webp) |
-| ![Requests > Discover with trending titles](docs/screenshots/discover.webp) | |
+| ![Requests > Discover with trending titles](docs/screenshots/discover.webp) | ![The server's web dashboard](docs/screenshots/dashboard.webp) |
+| ![The dashboard's download queue](docs/screenshots/queue.webp) | ![Settings > NOCTURNE Servers in the app](docs/screenshots/app-servers.webp) |
 
 Screenshots show a generated demo library, not personal media.
 
 ## Highlights
 
+- **The app**: one library over local folders, Jellyfin servers and NOCTURNE servers, with in-window playback. It works on its own; a server is optional.
+- **The server** (`nocturne-server`, Linux): one headless program and one user service with modules you switch on one by one: a library manager for movies, shows, music and books, downloads with a built-in torrent engine (off by default, and only through indexers you add), requests, the gateway for Jellyfin apps, other servers as sources, storage on local disks, network shares and remote machines, and a web dashboard. The app manages it from Settings > NOCTURNE Servers.
 - One library over local folders and any number of Jellyfin servers, each with its own account. A title found in several places appears once, with the other copies offered as versions and sources.
 - Local folders are scanned for names, `.nfo` files and sidecar artwork. Files are never modified, moved or deleted.
 - Video plays inside the app window through libmpv with hardware decoding, or in VLC or an mpv window if you prefer. HDR video is tone-mapped to SDR, with an optional HDR pop-out window.
 - Themes are CSS, drawn by a native engine with no browser inside. A gallery installs the official ones in a click, Theme Studio edits any element of the live screens, and each server can use its own look.
 - A Calendar of upcoming episodes from your servers and Trakt, and optional requests to a Seerr server for titles you do not have yet.
-- A gateway for your phone and TV: one Jellyfin-compatible address over all your servers and folders, so Jellyfin apps can browse and play from it. Off by default, Linux only for now.
+- A gateway for your phone and TV: one Jellyfin-compatible address over all your servers and folders, so Jellyfin apps and the Jellyfin web client can browse and play from it. Off by default, part of the server since 0.7.5.
 - A Requests button with a Discover view of trending, popular and upcoming titles, and requests through Seerr, or kept on your computer with optional Radarr and Sonarr.
 - Read-only by default: nothing on a server changes until you switch on server changes in Settings.
 - Signed pacman, apt and dnf repositories, and in-app updates for per-user installs.
@@ -164,19 +171,27 @@ Runtime needs: a Wayland session, a Vulkan driver, EGL, libmpv (or the `mpv` pro
 3. Browse, search with Ctrl+K or `/`, and press `?` for the keyboard shortcuts.
 4. Everything else is in Settings: sources, themes, playback, updates and the opt-in features.
 
-## Gateway
+## The server
 
-The gateway makes NOCTURNE answer as a Jellyfin server of its own, so a phone or TV app can use it. It is off by default and Linux only for now.
+`nocturne-server` runs on the computer with the app or on its own on a NAS or home server. Every module is off until you switch it on.
 
-1. Open Settings > Gateway and switch it on. The page shows the address (loopback by default, with a QR code) and a generated password, shown once.
-2. In the Jellyfin app, add that address and sign in as `nocturne` with the password, or choose Quick Connect and approve the code on the same page.
-3. A phone needs more than loopback: set "Allow connections from" to the local network. That serves plain HTTP to devices on your own network only. For anywhere else, use your own HTTPS certificate or a private overlay such as Tailscale.
+```sh
+nocturne-server install     # install and start the user service; prints the dashboard address with a one-time setup code
+nocturne-server open        # print the dashboard link again (with the setup code until setup is done)
+nocturne-server status      # modules, queue and jobs
+nocturne-server logs -f
+```
 
-No server token or file path ever reaches an app, remote control is a separate switch, and changes to a server follow your server-changes setting. The official phone and TV apps have not been tried yet; see [docs/dev/GATEWAY_PLAN.md](docs/dev/GATEWAY_PLAN.md).
+- **Dashboard**: open `http://127.0.0.1:8100` (or the link from `install`) and create the administrator with the setup code. It has the library, calendar, queue, history, requests, indexers, quality profiles, storage, servers, gateway, API keys and settings. The app shows the same server under Settings > NOCTURNE Servers and in its Server pages; on the same computer it is the administrator through a local socket, without a password.
+- **Downloads** are off by default. NOCTURNE ships no indexers or trackers: add your own Torznab or Newznab addresses (Prowlarr and Jackett provide them). The torrent engine can be bound to a network interface such as a VPN. Usenet results are not grabbed yet. Imports go only into library folders you choose, by hardlink or copy, and never overwrite or delete a file NOCTURNE did not import.
+- **Gateway for Jellyfin apps**: switch on the gateway module and point a Jellyfin app or a browser at port 8099. It shows all your servers and folders as one library; sign in with the gateway's password, Quick Connect, or an API key. A phone needs "local network" binding; for anywhere else use your own HTTPS certificate, a private overlay such as Tailscale, or your own `cloudflared` tunnel.
+- **Exposure**: both ports bind to this computer only by default. To use the dashboard from another machine, set `http.binding` (`nocturne-server config set http.binding lan`, then `nocturne-server restart`).
+
+On a headless machine, `nocturne-server install --linger` keeps the service running without a login, but the keyring unlocks only at login. Details: [docs/FEATURES.md](docs/FEATURES.md#server-075) and [docs/dev/SERVER_PLAN.md](docs/dev/SERVER_PLAN.md).
 
 ## Privacy and safety
 
-NOCTURNE changes nothing on a server unless you turn on `allow_server_writes` in Settings. Sign-in tokens live only in the system keyring, and files in your media folders are never modified. Which actions write to a server, and when, is listed in [docs/WRITES.md](docs/WRITES.md).
+NOCTURNE changes nothing on a media server unless you turn on `allow_server_writes` in Settings. Sign-in tokens and indexer keys live only in the system keyring. The app never modifies files in your media folders; the server's library import adds files only to library folders you chose and never deletes a file it did not import. Downloads are off by default. Which actions write to a server, and when, is listed in [docs/WRITES.md](docs/WRITES.md).
 
 ## Documentation
 
