@@ -1,0 +1,47 @@
+# Maintainer: ifsvivek
+# The headless server, released apart from the app (packaging/arch/nocturne/PKGBUILD) under tags server-vX.Y.Z; see docs/PACKAGING.md "Releasing".
+pkgname=nocturne-server
+pkgver=0.7.5
+pkgrel=1
+pkgdesc='NOCTURNE server: headless library manager, downloads, requests, gateway and storage behind one API'
+arch=(x86_64)
+url='https://github.com/ifsvivek/nocturne'
+license=(GPL-3.0-or-later)
+options=(!lto) # aws-lc-sys C objects built with -flto cannot be linked by rustc
+makedepends=(cargo pkgconf dbus libglvnd) # libglvnd: the shared player crate names libEGL at link time (unused by the server, dropped by --as-needed)
+# From `ldd` of the release binary: only glibc, libgcc_s and libdbus-1 (the keyring over Secret Service) are linked; nothing is dlopen()ed.
+depends=(dbus gcc-libs glibc)
+optdepends=('gnome-keyring: Secret Service provider for indexer keys and source tokens (or kwallet / KeePassXC)'
+            'cloudflared: the tunnel module'
+            'gvfs-smb: SMB mounts in the storage module'
+            'nfs-utils: NFS mounts in the storage module')
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/server-v$pkgver.tar.gz")
+sha256sums=('SKIP') # set to the sha256 of the server-v$pkgver tag archive at release (scripts/publish-repo.sh server refuses SKIP)
+
+# The tag archive unpacks to one directory named after the repository and tag.
+_src() { cd "$srcdir"/nocturne-*/; }
+
+prepare() {
+  _src
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  _src
+  export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
+  export RUSTFLAGS="$RUSTFLAGS --remap-path-prefix=$HOME=/home/build --remap-path-prefix=$PWD=/src"
+  cargo build --frozen --release -p nocturne-server
+}
+
+check() {
+  _src
+  export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
+  cargo test --frozen -p nocturne-server
+}
+
+package() {
+  _src
+  install -Dm755 target/release/nocturne-server "$pkgdir/usr/bin/nocturne-server"
+  install -Dm644 LICENSE THIRD_PARTY_NOTICES.md -t "$pkgdir/usr/share/licenses/$pkgname"
+}

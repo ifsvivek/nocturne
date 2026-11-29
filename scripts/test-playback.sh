@@ -39,10 +39,10 @@ ux() { docker exec -u builder "$CT" "$@"; }           # unprivileged user with t
 
 docker image inspect "$IMG" >/dev/null 2>&1 || { docker pull -q "$IMG" >/dev/null && PULLED=1; } || { echo "cannot pull $IMG"; exit 1; }
 
-pv=$(sed -n 's/^pkgver=//p' packaging/PKGBUILD)
+pv=$(sed -n 's/^pkgver=//p' packaging/arch/nocturne/PKGBUILD)
 mkdir -p "$WORK/pkg"
 git archive --format=tar.gz --prefix="nocturne-$pv/" -o "$WORK/pkg/nocturne-$pv.tar.gz" HEAD
-sed -e "s|^source=.*|source=(\"nocturne-$pv.tar.gz\")|" -e "s|^sha256sums=.*|sha256sums=('SKIP')|" packaging/PKGBUILD > "$WORK/pkg/PKGBUILD"
+sed -e "s|^source=.*|source=(\"nocturne-$pv.tar.gz\")|" -e "s|^sha256sums=.*|sha256sums=('SKIP')|" -e '/^depends+=(nocturne-server)/d' packaging/arch/nocturne/PKGBUILD > "$WORK/pkg/PKGBUILD"
 
 # The compositor socket lands at /tmp/wl/wayland-0; XDG_RUNTIME_DIR=/tmp/wl inside.
 docker run -d --name "$CT" -v "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY:/tmp/wl/wayland-0" -v "$WORK:/w" "$IMG" sleep 3600 >/dev/null || { echo "cannot start container"; exit 1; }
