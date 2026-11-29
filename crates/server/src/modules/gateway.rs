@@ -404,7 +404,8 @@ fn st(sh: &Shared) -> Option<GwState> {
     sh.ext::<StSlot>().0.lock().unwrap().clone()
 }
 
-const LEGACY_DONE: &str = "gateway:account076";
+/// Store meta key set once the 0.7 account was looked at; a backup carries it so a restore does not migrate the restored `users.toml` again.
+pub const LEGACY_DONE: &str = "gateway:account076";
 pub const LEGACY_ROLE: &str = "Jellyfin apps (from 0.7)";
 
 /// Once: the 0.7 gateway's one account (`nocturne`, in `users.toml`) becomes a server user with the same user id and password, so its devices stay signed in and keep their watched state. Its role keeps what it could do: play, download, keep and share history, control every session. A fresh gateway (no `users.toml` before this start) has nothing to migrate.

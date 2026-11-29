@@ -1215,6 +1215,7 @@ async fn backup(
         "config": toml::to_string(&sh.cfg()).unwrap_or_default(),
         "db": db,
         "gateway": gw,
+        "gateway_account_done": sh.db.meta(crate::modules::gateway::LEGACY_DONE).ok().flatten().is_some(),
     });
     activity::record(&sh, "backup", &c, "downloaded a backup");
     let name = format!("nocturne-backup-{}.json", now());
@@ -1275,6 +1276,10 @@ async fn apply_backup(sh: &Shared, doc: &Value) -> Result<(), ApiErr> {
                 nocturne_gateway::config::write_private(&gwdir.join(f), &bytes)
                     .map_err(|e| e.to_string())?;
             }
+        }
+        // The backup's users already hold the 0.7 account if it was moved; without this the restored `users.toml` would be moved again as a new user.
+        if doc["gateway_account_done"] == true {
+            sh.db.set_meta(crate::modules::gateway::LEGACY_DONE, 1)?;
         }
         sh.save_cfg(cfg)?;
         auth::migrate(sh)
