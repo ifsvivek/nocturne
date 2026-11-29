@@ -14,14 +14,16 @@ All notable changes to the desktop app (`nocturne`, tags `app-vX.Y.Z`) are docum
 
 ### Changed
 - Server: a password change signs out only that user's other sessions and Jellyfin apps (it used to sign out everyone, you included). Session and API key lists show only your own.
+- The in-app updater of a per-user install updates only the app (and its gateway companion); the server updates itself. The app tarball no longer contains `nocturne-server`, which has its own tarball and install script.
 
 ### Security
 - Server: every API route now checks a permission, and a user can reach only their own sessions, API keys, devices, requests and activity (the open item of the 0.7.5 security review).
 
-### Changed
-- The in-app updater of a per-user install updates only the app (and its gateway companion); the server updates itself. The app tarball no longer contains `nocturne-server`, which has its own tarball and install script.
-
 ### Fixed
+- Local folders read the age rating of a title from its `.nfo` (`<mpaa>`, `<certification>`) and from TMDB (US certification first), so the gateway's parental limit applies to them.
+- A NOCTURNE server whose API generation this app does not speak gets the "update NOCTURNE" or "update nocturne-server" message before anything else is read from it (adding it, its status, live events), never "Unexpected answer: missing field ...".
+- Settings > NOCTURNE Servers offers "Browse through the server / Keep direct connections" only when you also connect directly to servers the NOCTURNE server has; otherwise its catalog is simply used.
+- Local folders read `movie.nfo` (or `<folder>.nfo`) for the only video in a folder also when the file name has no year (`Folder/feature.mkv`).
 - A show whose episode files are named "Show (Year) - S01E01 - Title" (Sonarr's default) is no longer called "Show (Year)" with the year in its name; local folders show it as "Show" of that year.
 - Home no longer shows grey loading placeholders forever when there is nothing to load. With no source at all, Home and the library pages offer to add a NOCTURNE server, a Jellyfin server or a local folder.
 - Settings > Gateway with the NOCTURNE server running on this computer no longer starts the old standalone gateway next to the server's one ("The gateway stopped (exit code 1). Another gateway may already hold the port."). When the server's gateway is on, or the standalone one is off, the page shows and controls the server's gateway: on/off, allowed connections, port, caching, remote control, per-server views, announce, status with every address, devices, Quick Connect, password and API keys. "Keep running when NOCTURNE is closed" reads "Runs inside the NOCTURNE server" there, and a still-installed 0.7 gateway service is offered for removal with one click. Without a local server nothing changes.

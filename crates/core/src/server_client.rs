@@ -131,6 +131,13 @@ impl ServerList {
             .unwrap_or_default()
     }
 
+    /// Whether Settings offers "Browse through the server / Keep direct connections": only while direct connections duplicate the server's catalog (`held_back`: duplicates of a catalog waiting for the choice; `hidden`: duplicates switched off while browsing through it; or the user kept the direct ones, to switch back).
+    pub fn offers_choice(&self, held_back: usize) -> bool {
+        held_back > 0
+            || !self.hidden.is_empty()
+            || (self.through == Some(false) && self.media.is_none())
+    }
+
     pub fn save(&self) -> Result<(), String> {
         let p = Self::default_path().ok_or("no configuration folder")?;
         self.save_to(&p)
@@ -232,6 +239,17 @@ pub fn api_mismatch(server_version: &str, api: u32) -> Option<String> {
         ))
     } else {
         None
+    }
+}
+
+/// The mismatch of a `/health` or `/status` answer as an error (no `api_version`: a server before 0.8, generation 1).
+fn api_fits(v: &serde_json::Value) -> Result<(), Error> {
+    let api = v["api_version"]
+        .as_u64()
+        .map_or(1, |a| a.min(u32::MAX as u64) as u32);
+    match api_mismatch(v["version"].as_str().unwrap_or("?"), api) {
+        Some(m) => Err(Error::Status(200, m)),
+        None => Ok(()),
     }
 }
 
@@ -386,8 +404,16 @@ impl Client {
             .map(drop)
     }
 
+    /// The API generation is checked before the rest is read, so a newer server's changed status gives the mismatch message instead of a parse error.
     pub async fn status(&self) -> Result<Status, Error> {
-        self.get("/status").await
+        let v: serde_json::Value = self.get("/status").await?;
+        api_fits(&v)?;
+        serde_json::from_value(v).map_err(|e| Error::Status(200, format!("Unexpected answer: {e}")))
+    }
+
+    /// `/health` (no sign-in): whether this app speaks the server's API generation. Before anything else is asked of a server being added.
+    pub async fn check_api(&self) -> Result<(), Error> {
+        api_fits(&self.get("/health").await?)
     }
 
     /// The server has no admin yet: the dashboard's first-run setup comes first.
@@ -963,6 +989,22 @@ mod tests {
     use crate::server::ModuleStatus;
     use crate::source::SourceId;
 
+    #[test]
+    fn through_or_direct_is_offered_only_with_duplicates() {
+        let mut l = ServerList::default();
+        assert!(!l.offers_choice(0));
+        l.through = Some(true);
+        assert!(!l.offers_choice(0));
+        assert!(l.offers_choice(2));
+        l.hidden = vec![3];
+        assert!(l.offers_choice(0));
+        let kept = ServerList {
+            through: Some(false),
+            ..Default::default()
+        };
+        assert!(kept.offers_choice(0));
+    }
+
     fn key(port: u16, tls: bool, binding: crate::gateway::Binding) -> ClientKey {
         ClientKey {
             key: "k".into(),
@@ -1282,6 +1324,14 @@ mod tests {
                         ("400 Bad Request", r#"{"error":"local needs no token"}"#)
                     } else if req.starts_with("get /api/v1/setup ") {
                         ("200 OK", r#"{"needed":true}"#)
+                    } else if req.starts_with("get /api/v1/status ") {
+                        // A newer generation whose status no longer fits this app's model.
+                        (
+                            "200 OK",
+                            r#"{"version":"9.0.0","api_version":2,"modules":"changed"}"#,
+                        )
+                    } else if req.starts_with("get /api/v1/health ") {
+                        ("200 OK", r#"{"ok":true,"version":"9.0.0","api_version":2}"#)
                     } else if req.starts_with("get /api/v1/requests ") {
                         ("503 Service Unavailable", r#"{"error":"module off"}"#)
                     } else {
@@ -1298,6 +1348,10 @@ mod tests {
         let c = Client::new(&Target::Local(sock), Duration::from_secs(5)).unwrap();
         assert_eq!(c.setup_needed().await, Ok(true));
         assert_eq!(c.requests().await, Err(Error::Off));
+        // The API generation is checked before anything else is read: never "Unexpected answer: missing field".
+        let newer = Err(Error::Status(200, api_mismatch("9.0.0", 2).unwrap()));
+        assert_eq!(c.status().await, newer);
+        assert_eq!(c.check_api().await, newer.map(drop));
         assert_eq!(
             c.title(9).await,
             Err(Error::Status(404, "no such route".into()))

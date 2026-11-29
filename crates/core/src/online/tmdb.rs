@@ -90,7 +90,40 @@ fn logo(v: &Value) -> Option<String> {
         .and_then(|x| text(x, "file_path"))
 }
 
-/// A movie, or (with `tv`) a series fetched with `append_to_response=external_ids,credits,images`.
+/// The age rating of `release_dates` (movies) or `content_ratings` (series): the US one, else the first country's. The country prefix keeps a non-US rating readable ("de-16").
+fn certification(v: &Value, tv: bool) -> Option<String> {
+    let all = if tv {
+        &v["content_ratings"]["results"]
+    } else {
+        &v["release_dates"]["results"]
+    };
+    let rated = |c: &Value| -> Option<String> {
+        if tv {
+            text(c, "rating")
+        } else {
+            c["release_dates"]
+                .as_array()?
+                .iter()
+                .find_map(|d| text(d, "certification"))
+        }
+    };
+    let countries = all.as_array()?;
+    let us = countries
+        .iter()
+        .filter(|c| c["iso_3166_1"] == "US")
+        .find_map(rated);
+    us.or_else(|| {
+        countries.iter().find_map(|c| {
+            let r = rated(c)?;
+            Some(match c["iso_3166_1"].as_str() {
+                Some(cc) => format!("{}-{r}", cc.to_ascii_lowercase()),
+                None => r,
+            })
+        })
+    })
+}
+
+/// A movie, or (with `tv`) a series fetched with `append_to_response=external_ids,credits,images` plus `release_dates` or `content_ratings`.
 pub fn parse_details(v: &Value, tv: bool) -> Option<Fetched> {
     let id = v["id"].as_u64()?.to_string();
     let ext = &v["external_ids"];
@@ -123,6 +156,7 @@ pub fn parse_details(v: &Value, tv: bool) -> Option<Fetched> {
                 tvdb,
             },
             native_id: Some(id),
+            official_rating: certification(v, tv),
             ..Default::default()
         },
         poster: text(v, "poster_path"),
@@ -208,7 +242,14 @@ impl Tmdb<'_> {
             .json(
                 &path,
                 &[
-                    ("append_to_response", "external_ids,credits,images"),
+                    (
+                        "append_to_response",
+                        if tv {
+                            "external_ids,credits,images,content_ratings"
+                        } else {
+                            "external_ids,credits,images,release_dates"
+                        },
+                    ),
                     ("include_image_language", "en,null"),
                 ],
             )
@@ -292,6 +333,37 @@ mod tests {
             (Some("Pilot"), Some(58))
         );
         assert!(parse_details(&json!({}), false).is_none());
+    }
+
+    #[test]
+    fn age_ratings_us_first() {
+        let m = json!({"id":1,"release_dates":{"results":[
+            {"iso_3166_1":"DE","release_dates":[{"certification":"16","type":3}]},
+            {"iso_3166_1":"US","release_dates":[{"certification":"","type":1},{"certification":"R","type":3}]}]}});
+        assert_eq!(
+            parse_details(&m, false)
+                .unwrap()
+                .meta
+                .official_rating
+                .as_deref(),
+            Some("R")
+        );
+        let tv = json!({"id":2,"content_ratings":{"results":[{"iso_3166_1":"DE","rating":"12"}]}});
+        assert_eq!(
+            parse_details(&tv, true)
+                .unwrap()
+                .meta
+                .official_rating
+                .as_deref(),
+            Some("de-12")
+        );
+        assert_eq!(
+            parse_details(&json!({"id":3}), false)
+                .unwrap()
+                .meta
+                .official_rating,
+            None
+        );
     }
 
     #[test]

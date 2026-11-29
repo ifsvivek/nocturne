@@ -27,6 +27,8 @@ pub struct Account {
     pub sources: Option<Vec<SourceId>>,
     /// Highest age rating; `None` = no limit.
     pub max_age: Option<u32>,
+    /// May see movies and series without a known age rating (on the server: "Allow unrated items", off by default for Restricted / Kids and anyone with a parental limit).
+    pub allow_unrated: bool,
     /// Owns the shared watched state: the sources' own (one account per source, the same for every gateway user) and the local libraries' `state.json`. Such an account reads it and writes to it (as WRITES.md allows); everyone else has only their own gateway record. The standalone account and the server's owners.
     pub shared: bool,
 }
@@ -43,6 +45,7 @@ impl Account {
             control_all: true,
             sources: None,
             max_age: None,
+            allow_unrated: true,
             shared: true,
         }
     }
@@ -121,15 +124,21 @@ pub fn age(rating: &str) -> Option<u32> {
     })
 }
 
-/// May the current account see this item DTO? Unrated items are allowed (Jellyfin's default); an episode or season without a rating of its own inherits nothing here.
+/// May the current account see this item DTO? Rated items within the parental limit; unrated movies and series only with `allow_unrated`. Other unrated items (episodes, seasons, music, folders) pass: an episode or season without a rating of its own inherits nothing here, its series is what is hidden.
 pub fn allowed(dto: &Value) -> bool {
-    let Some(max) = current().and_then(|a| a.max_age) else {
+    let Some(a) = current() else {
         return true;
     };
-    dto["OfficialRating"]
-        .as_str()
-        .and_then(age)
-        .is_none_or(|a| a <= max)
+    match dto["OfficialRating"].as_str().and_then(age) {
+        Some(age) => a.max_age.is_none_or(|m| age <= m),
+        None => {
+            a.allow_unrated
+                || !matches!(
+                    dto["Type"].as_str(),
+                    Some("Movie" | "Series" | "Video" | "MusicVideo")
+                )
+        }
+    }
 }
 
 /// A media request the current account may not make: a download without permission, or an item above their parental limit. `None` = go ahead.
@@ -142,7 +151,9 @@ pub async fn media_denied(st: &State, uri: &Uri) -> Option<Response> {
             "Downloads are not allowed for this user",
         ));
     }
-    a.max_age?;
+    if a.max_age.is_none() && a.allow_unrated {
+        return None;
+    }
     let item = uri.path().split('/').nth(2)?;
     let gid = st.ids.resolve_str(item)?.0;
     // ponytail: one item lookup (30 s cache) per media request of a limited user; remember allowed ids if HLS segments make it costly.
@@ -214,8 +225,17 @@ mod tests {
         let mut kid = Account::full("a".into(), "kid".into());
         kid.max_age = Some(12);
         kid.history = false;
+        let movie = serde_json::json!({"Type": "Movie"});
+        let unrated_kid = Account {
+            allow_unrated: false,
+            ..kid.clone()
+        };
+        scope(unrated_kid, async {
+            assert!(!allowed(&movie) && allowed(&pg) && allowed(&none));
+        })
+        .await;
         scope(kid, async {
-            assert!(!allowed(&r) && allowed(&pg) && allowed(&none));
+            assert!(!allowed(&r) && allowed(&pg) && allowed(&none) && allowed(&movie));
             assert!(!history());
             let inner = tokio::spawn(carry(async { current().map(|a| a.name) }));
             assert_eq!(inner.await.unwrap().as_deref(), Some("kid"));

@@ -111,6 +111,9 @@ pub struct Meta {
     pub runtime_min: Option<u32>,
     pub rating: Option<f32>,
     pub ids: ProviderIds,
+    /// Age rating (`<mpaa>` / `<certification>`), e.g. "PG-13".
+    #[serde(default)]
+    pub official_rating: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -271,6 +274,8 @@ pub struct View {
     pub runtime_min: Option<u32>,
     pub rating: Option<f32>,
     pub ids: ProviderIds,
+    /// Age rating ("PG-13", "TV-MA", "FSK 12"): `.nfo` over the online provider.
+    pub official_rating: Option<String>,
     pub show: Option<String>,
     pub season: Option<u32>,
     pub episode: Option<u32>,
@@ -316,6 +321,7 @@ pub struct Series {
     pub genres: Vec<String>,
     pub rating: Option<f32>,
     pub ids: ProviderIds,
+    pub official_rating: Option<String>,
     pub art: Art,
     pub seasons: Vec<u32>,
     pub episodes: usize,
@@ -476,6 +482,7 @@ impl Library {
             runtime_min: None,
             rating: None,
             ids: ProviderIds::default(),
+            official_rating: None,
             show: None,
             season: None,
             episode: None,
@@ -562,6 +569,7 @@ impl Library {
             (v.plot, v.runtime_min, v.rating) = (m.plot.clone(), m.runtime_min, m.rating);
             v.genres = m.genres.clone();
             v.ids.fill(&m.ids);
+            v.official_rating = m.official_rating.clone();
             v.people = m.people.clone();
             let a = self.online_art(m);
             v.art.poster = v.art.poster.take().or(a.poster);
@@ -581,6 +589,7 @@ impl Library {
             v.runtime_min = m.runtime_min.or(v.runtime_min);
             v.rating = m.rating.or(v.rating);
             v.ids.overlay(&m.ids);
+            v.official_rating = m.official_rating.clone().or(v.official_rating.take());
         }
         if v.runtime_min.is_none() {
             v.runtime_min = it
@@ -734,6 +743,9 @@ impl Library {
                         meta.genres
                     },
                     rating: meta.rating.or(om.and_then(|m| m.rating)),
+                    official_rating: meta
+                        .official_rating
+                        .or(om.and_then(|m| m.official_rating.clone())),
                     ids,
                     art,
                     seasons,

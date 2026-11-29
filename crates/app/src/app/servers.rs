@@ -500,7 +500,11 @@ impl App {
                     token: None,
                 };
                 return run(
-                    async move { client(&t, QUICK)?.setup_needed().await.map_err(err) },
+                    async move {
+                        let c = client(&t, QUICK)?;
+                        c.check_api().await.map_err(err)?;
+                        c.setup_needed().await.map_err(err)
+                    },
                     move |r| Message::Servers(Msg::Checked(url, r)),
                 );
             }
@@ -1447,29 +1451,32 @@ impl App {
                 "You also connect directly to {n} of the servers it has. Pick one way, so titles do not show twice."
             )));
         }
-        col = col.push(
-            row![
-                action_button(
-                    "Browse through the server (recommended)",
-                    through || s.offer.is_some(),
-                    false,
-                    false,
-                    s.busy,
-                    Message::Servers(Msg::Through(true)),
-                ),
-                action_button(
-                    "Keep direct connections",
-                    direct,
-                    false,
-                    false,
-                    s.busy,
-                    Message::Servers(Msg::Through(false)),
-                ),
-            ]
-            .spacing(t::S2)
-            .wrap()
-            .vertical_spacing(t::S2),
-        );
+        // Without direct connections to the same servers there is nothing to choose: the catalog is simply used.
+        if s.list.offers_choice(self.ns_offer_dups()) {
+            col = col.push(
+                row![
+                    action_button(
+                        "Browse through the server (recommended)",
+                        through || s.offer.is_some(),
+                        false,
+                        false,
+                        s.busy,
+                        Message::Servers(Msg::Through(true)),
+                    ),
+                    action_button(
+                        "Keep direct connections",
+                        direct,
+                        false,
+                        false,
+                        s.busy,
+                        Message::Servers(Msg::Through(false)),
+                    ),
+                ]
+                .spacing(t::S2)
+                .wrap()
+                .vertical_spacing(t::S2),
+            );
+        }
         if let Some(l) = shown {
             let hidden = s.list.hidden.len();
             col = col.push(note(if hidden == 0 {

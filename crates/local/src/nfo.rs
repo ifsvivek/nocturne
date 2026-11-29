@@ -134,7 +134,19 @@ pub fn parse(xml: &str) -> Meta {
             .map(|m| m as u32),
         rating,
         ids,
+        official_rating: ["mpaa", "certification"]
+            .iter()
+            .find_map(|t| first(xml, t))
+            .and_then(|r| certification(&r)),
     }
+}
+
+/// Kodi writes "Rated PG-13", "US:PG-13" or "US:PG-13 / GB:12A": the first one, bare.
+fn certification(r: &str) -> Option<String> {
+    let r = r.split(" / ").next()?.trim();
+    let r = r.rsplit(':').next()?.trim();
+    let r = r.strip_prefix("Rated ").unwrap_or(r).trim();
+    (!r.is_empty()).then(|| r.to_string())
 }
 
 #[cfg(test)]
@@ -160,6 +172,23 @@ mod tests {
         assert_eq!(m.rating, Some(7.5));
         assert_eq!(m.ids.imdb.as_deref(), Some("tt0104940"));
         assert_eq!(m.ids.tmdb.as_deref(), Some("123"));
+        assert_eq!(m.official_rating, None);
+    }
+
+    #[test]
+    fn age_ratings() {
+        for (xml, want) in [
+            ("<movie><mpaa>Rated PG-13</mpaa></movie>", Some("PG-13")),
+            ("<movie><mpaa>US:R</mpaa></movie>", Some("R")),
+            (
+                "<movie><certification>US:PG / GB:12A</certification></movie>",
+                Some("PG"),
+            ),
+            ("<tvshow><mpaa>TV-MA</mpaa></tvshow>", Some("TV-MA")),
+            ("<movie><mpaa></mpaa></movie>", None),
+        ] {
+            assert_eq!(parse(xml).official_rating.as_deref(), want, "{xml}");
+        }
     }
 
     #[test]

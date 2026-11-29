@@ -343,8 +343,16 @@ fn network_part(c: &ServerConfig) -> Value {
 async fn put_config(
     State(sh): State<Shared>,
     Extension(c): Extension<Caller>,
-    Json(new): Json<ServerConfig>,
+    Json(patch): Json<Value>,
 ) -> ApiResult<ServerConfig> {
+    if !patch.is_object() {
+        return Err(ApiErr::bad("the configuration must be a JSON object"));
+    }
+    // A merge: sections and keys the body leaves out keep their values (`{}` used to reset everything and stop every module); `null` removes a key.
+    let mut merged = serde_json::to_value(sh.cfg()).map_err(|e| ApiErr::bad(e.to_string()))?;
+    merge_json(&mut merged, patch);
+    let new: ServerConfig =
+        serde_json::from_value(merged).map_err(|e| ApiErr::bad(e.to_string()))?;
     // Programs the server runs: a session token (stolen through a tunnel, say) must not turn into a shell on this machine.
     let program = |c: &ServerConfig, sec: &str, key: &str| {
         c.sections.get(sec).and_then(|t| t.get(key)).cloned()
@@ -366,6 +374,21 @@ async fn put_config(
     sh.modules().apply(&sh).await;
     crate::activity::record(&sh, "settings", &c, "changed the server settings");
     Ok(Json(sh.cfg()))
+}
+
+fn merge_json(base: &mut Value, patch: Value) {
+    match (base, patch) {
+        (Value::Object(b), Value::Object(p)) => {
+            for (k, v) in p {
+                if v.is_null() {
+                    b.remove(&k);
+                } else {
+                    merge_json(b.entry(k).or_insert(Value::Null), v);
+                }
+            }
+        }
+        (b, p) => *b = p,
+    }
 }
 
 async fn setup_needed(State(sh): State<Shared>) -> Json<Value> {
