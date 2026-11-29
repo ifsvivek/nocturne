@@ -131,6 +131,13 @@ impl ServerList {
             .unwrap_or_default()
     }
 
+    /// Whether Settings offers "Browse through the server / Keep direct connections": only while direct connections duplicate the server's catalog (`held_back`: duplicates of a catalog waiting for the choice; `hidden`: duplicates switched off while browsing through it; or the user kept the direct ones, to switch back).
+    pub fn offers_choice(&self, held_back: usize) -> bool {
+        held_back > 0
+            || !self.hidden.is_empty()
+            || (self.through == Some(false) && self.media.is_none())
+    }
+
     pub fn save(&self) -> Result<(), String> {
         let p = Self::default_path().ok_or("no configuration folder")?;
         self.save_to(&p)
@@ -962,6 +969,22 @@ mod tests {
     use super::*;
     use crate::server::ModuleStatus;
     use crate::source::SourceId;
+
+    #[test]
+    fn through_or_direct_is_offered_only_with_duplicates() {
+        let mut l = ServerList::default();
+        assert!(!l.offers_choice(0));
+        l.through = Some(true);
+        assert!(!l.offers_choice(0));
+        assert!(l.offers_choice(2));
+        l.hidden = vec![3];
+        assert!(l.offers_choice(0));
+        let kept = ServerList {
+            through: Some(false),
+            ..Default::default()
+        };
+        assert!(kept.offers_choice(0));
+    }
 
     fn key(port: u16, tls: bool, binding: crate::gateway::Binding) -> ClientKey {
         ClientKey {
