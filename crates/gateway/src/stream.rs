@@ -213,6 +213,9 @@ async fn media(St(st): St<State>, headers: HeaderMap, uri: Uri) -> Response {
 
 /// Every media route: `/Videos/{id}/...`, `/Audio/{id}/...`, `/Items/{id}/Download`, `/MediaSegments/{id}`, trickplay, subtitles, attachments.
 async fn media_inner(st: State, headers: HeaderMap, uri: Uri) -> Response {
+    if let Some(no) = crate::policy::media_denied(&st, &uri).await {
+        return no;
+    }
     let segs: Vec<&str> = uri.path().split('/').collect();
     let Some(item) = segs.get(2).copied() else {
         return StatusCode::NOT_FOUND.into_response();

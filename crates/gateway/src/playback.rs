@@ -290,6 +290,11 @@ async fn report(st: State, ctx: AuthCtx, kind: Kind, body: Bytes) -> StatusCode 
         };
     };
     let ticks = v["PositionTicks"].as_i64().unwrap_or(0).max(0);
+    match kind {
+        Kind::Start => crate::policy::playback_event(&st, "playback_start", gid),
+        Kind::Stopped => crate::policy::playback_event(&st, "playback_stop", gid),
+        _ => {}
+    }
     let table = st.ext::<PlayTable>();
     if kind == Kind::Stopped {
         table.set(&ctx.token_id, None);
@@ -329,7 +334,11 @@ async fn report(st: State, ctx: AuthCtx, kind: Kind, body: Bytes) -> StatusCode 
             o.count = Some(o.count.unwrap_or(0) + 1);
         }
     });
-    for m in members.iter().filter(|m| m.source == local_dto::SRC) {
+    // The shared watched state (local state file, the server account) only from an account that owns it.
+    for m in members
+        .iter()
+        .filter(|m| m.source == local_dto::SRC && crate::policy::shared())
+    {
         if let Some(src) = local_dto::parse_member(&m.id).map(|t| local_dto::src_of(&t)) {
             let (st2, id) = (st.clone(), m.id.clone());
             let secs = (ticks / TICKS) as u64;
@@ -361,7 +370,7 @@ async fn forward(
     members: &[crate::idmap::Member],
     v: &mut Value,
 ) {
-    if !st.cfg().forward_progress() {
+    if !st.cfg().forward_progress() || !crate::policy::shared() {
         return;
     }
     let msid = v["MediaSourceId"]

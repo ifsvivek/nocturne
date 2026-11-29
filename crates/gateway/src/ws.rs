@@ -109,10 +109,15 @@ async fn socket(
     let Some(slot) = st.limits.sockets.acquire(&ctx.token_id) else {
         return status_json(StatusCode::TOO_MANY_REQUESTS, "Too many sockets");
     };
+    // The upgraded socket runs in its own task: it keeps the caller's account (sessions it may see, its user id).
+    let account = crate::policy::current();
     ws.max_message_size(MAX_FRAME)
         .max_frame_size(MAX_FRAME)
         .on_upgrade(move |s| async move {
-            run(st, ctx, s).await;
+            match account {
+                Some(a) => crate::policy::scope(a, run(st, ctx, s)).await,
+                None => run(st, ctx, s).await,
+            }
             drop(slot);
         })
         .into_response()
@@ -175,7 +180,7 @@ async fn run(st: State, ctx: AuthCtx, mut s: WebSocket) {
                 }
             }
             () = until(co.due()) => {
-                for f in co.take(Instant::now(), &st.users.user_id()) {
+                for f in co.take(Instant::now(), &crate::auth::me_account(&st).id) {
                     if !send(&mut s, f).await {
                         alive = false;
                         break;
