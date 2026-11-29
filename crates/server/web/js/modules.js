@@ -12,6 +12,7 @@ export const ROUTES = {
     password: "/gateway/password",
     reveal: "/gateway/password/reveal",
     apikeys: "/gateway/apikeys",
+    webInstall: "/gateway/web/install",
   },
   tunnel: { status: "/tunnel/status", restart: "/tunnel/restart", token: "/tunnel/token" },
   // A GET scans the network for two seconds.

@@ -70,7 +70,7 @@ Priority: optional
 Homepage: https://nocturne.ifsvivek.in
 Depends: $sshl
 Recommends: gnome-keyring | kwalletmanager | keepassxc
-Suggests: cloudflared, gvfs-backends, nfs-common
+Suggests: cloudflared, gvfs-backends, nfs-common, jellyfin-web
 Description: NOCTURNE headless media server
  Library manager, downloads, requests, gateway and storage modules behind
  one REST and WebSocket API, with a web dashboard. Used by the NOCTURNE

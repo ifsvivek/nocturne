@@ -395,6 +395,119 @@ async fn the_web_pass_through_fetches_only_files() {
     g.st.stop();
 }
 
+/// A raw `GET <path>` (reqwest would normalise `..` away); the status code.
+async fn raw_get(g: &Gw, path: &str) -> u16 {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut s = tokio::net::TcpStream::connect(g.base.trim_start_matches("http://"))
+        .await
+        .unwrap();
+    let req = format!("GET {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+    s.write_all(req.as_bytes()).await.unwrap();
+    let mut out = String::new();
+    let _ = s.read_to_string(&mut out).await;
+    out.split(' ')
+        .nth(1)
+        .and_then(|c| c.parse().ok())
+        .unwrap_or(0)
+}
+
+/// A local jellyfin-web copy wins over the pass-through: files come from that directory only (no server is asked), with content types and validators, and nothing outside it is reachable.
+#[tokio::test]
+async fn a_local_web_copy_is_served_and_nothing_outside_it() {
+    let (url, seen, _) = mock().await;
+    let g = start(false, false).await;
+    let t = tempfile::tempdir().unwrap();
+    let web = t.path().join("web");
+    std::fs::create_dir_all(web.join("themes/dark")).unwrap();
+    std::fs::write(web.join("index.html"), "<html>start").unwrap();
+    std::fs::write(web.join("config.json"), r#"{"multiserver":false}"#).unwrap();
+    std::fs::write(web.join("main.jellyfin.bundle.js"), "js").unwrap();
+    std::fs::write(web.join("node_modules.@mui.bundle.js"), "mui").unwrap();
+    std::fs::write(web.join("themes/dark/theme.css"), "css").unwrap();
+    std::fs::write(t.path().join("secret.txt"), "SECRET").unwrap();
+    std::os::unix::fs::symlink(t.path().join("secret.txt"), web.join("link.txt")).unwrap();
+    std::os::unix::fs::symlink(t.path(), web.join("up")).unwrap();
+    let w = nocturne_gateway::web::find_in(Some(&web), &[], None).unwrap();
+    let cfg = Config {
+        web: Some(w),
+        ..(*g.st.cfg()).clone()
+    };
+    g.st.apply(cfg, vec![upstream(url)]).unwrap();
+
+    for (p, ty, body) in [
+        ("/web", "text/html; charset=utf-8", "<html>start"),
+        ("/web/", "text/html; charset=utf-8", "<html>start"),
+        ("/web/index.html", "text/html; charset=utf-8", "<html>start"),
+        (
+            "/web/config.json",
+            "application/json",
+            r#"{"multiserver":false}"#,
+        ),
+        (
+            "/web/main.jellyfin.bundle.js?v=1",
+            "text/javascript; charset=utf-8",
+            "js",
+        ),
+        (
+            "/web/node_modules.%40mui.bundle.js?d66e",
+            "text/javascript; charset=utf-8",
+            "mui",
+        ),
+        (
+            "/web/themes/dark/theme.css",
+            "text/css; charset=utf-8",
+            "css",
+        ),
+    ] {
+        let r = g.http.get(g.url(p)).send().await.unwrap();
+        assert_eq!(r.status(), Sc::OK, "{p}");
+        assert_eq!(r.headers()["content-type"], ty, "{p}");
+        assert!(r.headers().contains_key("cache-control"), "{p}");
+        let etag = r.headers()["etag"].clone();
+        assert_eq!(r.text().await.unwrap(), body, "{p}");
+        let r = g
+            .http
+            .get(g.url(p))
+            .header("If-None-Match", etag)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), Sc::NOT_MODIFIED, "{p}");
+    }
+    let r = g.http.get(g.url("/web/")).send().await.unwrap();
+    assert_eq!(r.headers()["cache-control"], "no-cache");
+    for p in [
+        "/web/link.txt",
+        "/web/up/secret.txt",
+        "/web/../secret.txt",
+        "/web/themes/../../secret.txt",
+        "/web/%2e%2e/secret.txt",
+        "/web/%2e%2e%2fsecret.txt",
+        "/web/up%2fsecret.txt",
+        "/web/themes",
+        "/web/missing.js",
+        "/web//etc/passwd",
+        "/web/..%2fsecret.txt",
+    ] {
+        assert_eq!(raw_get(&g, p).await, 404, "{p}");
+    }
+    assert!(seen.all().is_empty(), "{:?}", seen.all());
+
+    // Without the copy the same request goes to the server again.
+    let cfg = Config {
+        web: None,
+        ..(*g.st.cfg()).clone()
+    };
+    g.st.apply(cfg, g.st.upstreams().to_vec()).unwrap();
+    g.http
+        .get(g.url("/web/main.jellyfin.bundle.js"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(seen.all().len(), 1, "{:?}", seen.all());
+    g.st.stop();
+}
+
 // ---------------------------------------------------------------- write gating
 
 /// Every route that can cause a POST or DELETE to a server, called as a signed-in client.

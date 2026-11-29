@@ -10,6 +10,7 @@ pub mod dl;
 pub mod fake;
 pub mod http;
 pub mod import;
+pub mod jfweb;
 pub mod library;
 pub mod log;
 pub mod meta;

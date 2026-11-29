@@ -48,6 +48,8 @@ pub struct Config {
     pub sync_watched: bool,
     /// Transcoding of local files (`[gateway.transcode]` in the server).
     pub transcode: crate::transcode::Settings,
+    /// The local copy of jellyfin-web `/web` serves; None: passed through from a Jellyfin source.
+    pub web: Option<crate::web::WebDir>,
 }
 
 impl Config {
@@ -62,6 +64,7 @@ impl Config {
             sync_progress: s.sync_progress,
             sync_watched: s.sync_watched,
             transcode: Default::default(),
+            web: crate::web::find(None, None),
         }
     }
 

@@ -766,9 +766,24 @@ paths:
   /api/v1/gateway/status:
     get:
       x-permission: gateway.manage
-      summary: "The Jellyfin-compatible gateway (module gateway; administrators), as the 0.7 control socket reported it; `addresses` lists every URL clients can use (each LAN address in lan mode, and a quick tunnel's public address while it exposes the gateway), `address` is the first"
+      summary: "The Jellyfin-compatible gateway (module gateway; administrators), as the 0.7 control socket reported it; `addresses` lists every URL clients can use (each LAN address in lan mode, and a quick tunnel's public address while it exposes the gateway), `address` is the first. `web` says what the gateway serves at `/web` (the Jellyfin web client, which the phone apps need)"
       responses:
-        "200": {description: ok, content: {application/json: {schema: {type: object}}}}
+        "200":
+          description: ok
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  web: {$ref: "#/components/schemas/GatewayWeb"}
+  /api/v1/gateway/web/install:
+    post:
+      x-permission: gateway.manage
+      summary: "Download jellyfin-web (a pinned release of Jellyfin's own package, checked by size and sha256) into the server's data dir and serve it at `/web` (administrators). Never runs by itself. A `web_dir` in `[gateway]` or an installed distribution package still comes first. Needs `tar` and `xz`"
+      responses:
+        "200": {description: "installed; the new `web` status", content: {application/json: {schema: {$ref: "#/components/schemas/GatewayWeb"}}}}
+        "400": {description: the download or the unpacking failed, or the checksum did not match}
+        "409": {description: a download is already running}
   /api/v1/gateway/restart:
     post:
       x-permission: gateway.manage
@@ -1022,6 +1037,13 @@ components:
         username: {type: string}
         password: {type: string}
         api_key: {type: string}
+    GatewayWeb:
+      type: object
+      description: "What the gateway serves at `/web`: `local` (the `[gateway] web_dir` setting or a distribution's jellyfin-web package, checked in that order), `downloaded` (the copy of POST /gateway/web/install), `passthrough` (from a Jellyfin source; no local copy) or `none` (no copy and no Jellyfin source: the official phone apps cannot load)"
+      properties:
+        source: {type: string, enum: [local, downloaded, passthrough, none]}
+        path: {type: [string, "null"], description: the directory served}
+        version: {type: [string, "null"], description: known for a downloaded copy only}
     TunnelStatus:
       type: object
       properties:

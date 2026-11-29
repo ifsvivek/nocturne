@@ -5,8 +5,26 @@ import { ROUTES, modules, moduleCard, generic } from "../modules.js";
 const BINDING = { local: "This computer only", lan: "Home network (HTTP)", remote: "Internet (HTTPS)" };
 export const SOURCE_STATE = { ready: ["Ready", "accent"], signed_out: ["Signed out", "warn"], keyring_locked: ["Keyring locked", "warn"], local: ["Local folders", ""] };
 
+const WEB_SOURCE = { local: "Installed copy", downloaded: "Downloaded copy", passthrough: "From a Jellyfin source", none: "Not available" };
+
+/** What the gateway serves at /web (the web client the official phone apps load), with a download when there is no local copy. */
+function webView(w, reload) {
+  if (!w || typeof w !== "object") return null;
+  const local = w.source === "local" || w.source === "downloaded";
+  const get = h("button.btn.small" + (w.source === "none" ? ".primary" : ""), { type: "button" }, "Download jellyfin-web");
+  get.addEventListener("click", () => act(get, async () => { await post(ROUTES.gateway.webInstall); reload(); }, "jellyfin-web downloaded"));
+  return h("div.stack", h("h3", "Web client"),
+    h("dl.kv",
+      h("dt", "Served at /web"), h("dd", WEB_SOURCE[w.source] || w.source),
+      w.path ? [h("dt", "Folder"), h("dd.mono.wrap-any", w.path)] : null,
+      w.version ? [h("dt", "Version"), h("dd", w.version)] : null),
+    w.source === "none" ? h("p.note", "The official Jellyfin phone apps load their interface from /web and cannot be used until a web client is there. Install your distribution's jellyfin-web package (then restart the gateway), set web_dir in the gateway settings, or download it here (about 32 MB from Jellyfin's download server).") : null,
+    w.source === "passthrough" ? h("p.muted.small", "Fetched from a Jellyfin source. A local copy keeps the phone apps working when that server is away.") : null,
+    local ? null : h("div.row", get));
+}
+
 /** The gateway's status (`nocturne_core::gateway::Status`); anything else falls back to the generic view. */
-function gatewayView(g) {
+function gatewayView(g, reload) {
   if (!g || typeof g !== "object" || !("address" in g)) return generic(g);
   return h("div.stack",
     g.error ? h("div.error-box", { role: "alert" }, g.error) : null,
@@ -25,7 +43,8 @@ function gatewayView(g) {
     Array.isArray(g.sources) ? h("div.stack", h("h3", "Sources"), table(["Source", "State"], g.sources.map((s) => {
       const [l, c] = SOURCE_STATE[s.state] || [s.state, ""];
       return h("tr", h("td", s.label), h("td", h("span.badge", { class: c }, l)));
-    }), "No sources.")) : null);
+    }), "No sources.")) : null,
+    webView(g.web, reload));
 }
 
 const TUNNEL_STATE = { connected: ["Connected", "ok-text"], starting: ["Starting", "warn-text"], restarting: ["Restarting", "warn-text"], stopped: ["Stopped", "warn-text"] };
@@ -77,7 +96,7 @@ export async function render(view) {
     restart.title = restart.disabled ? "The gateway is off" : "";
     const reload = () => load().catch(() => {});
     const [gw, tunnel] = await Promise.all([
-      moduleCard(mods, "gateway", "Gateway", ROUTES.gateway.status, gatewayView),
+      moduleCard(mods, "gateway", "Gateway", ROUTES.gateway.status, (g) => gatewayView(g, reload)),
       moduleCard(mods, "tunnel", "Remote access (Cloudflare tunnel)", ROUTES.tunnel.status, (t) => tunnelView(t, reload)),
     ]);
     clear(view.body,
