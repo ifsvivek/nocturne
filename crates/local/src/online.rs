@@ -38,6 +38,9 @@ pub struct OnlineMeta {
     /// Cast, in billing order.
     #[serde(default)]
     pub people: Vec<Person>,
+    /// Age rating (TMDB certification, US first).
+    #[serde(default)]
+    pub official_rating: Option<String>,
 }
 
 /// One cast member from a provider.

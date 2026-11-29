@@ -237,6 +237,9 @@ pub fn file_dto(lib: &Library, v: &View, c: &Ctx, full: bool) -> Value {
     if let Some(r) = v.rating {
         m.insert("CommunityRating".into(), r.into());
     }
+    if let Some(r) = &v.official_rating {
+        m.insert("OfficialRating".into(), r.clone().into());
+    }
     if let Some(r) = v.runtime_min {
         m.insert("RunTimeTicks".into(), (i64::from(r) * 60 * TICKS).into());
     }
@@ -359,6 +362,9 @@ pub fn series_dto(s: &Series, c: &Ctx) -> Value {
     }
     if let Some(r) = s.rating {
         m.insert("CommunityRating".into(), r.into());
+    }
+    if let Some(r) = &s.official_rating {
+        m.insert("OfficialRating".into(), r.clone().into());
     }
     m.insert("Genres".into(), json!(s.genres));
     m.insert("ProviderIds".into(), ids_json(&s.ids));
