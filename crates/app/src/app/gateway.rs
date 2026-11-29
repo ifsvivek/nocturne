@@ -1,6 +1,8 @@
 //! Settings > Gateway: starts and stops the optional `nocturne-gateway` helper and shows what it says (docs/dev/GATEWAY_PLAN.md sections 5 and 6).
 //!
 //! The helper is a separate process: the app spawns it as a child (next to the app binary, then `PATH`), talks to it over the control socket ([`nocturne_core::gateway`]) and stops it when it quits, unless "Keep running when NOCTURNE is closed" put it under a systemd user unit. Nothing runs and nothing polls while the gateway is off and the page is closed. The gateway never learns a server password and never gets a confirmation token from here.
+//!
+//! When this computer's `nocturne-server` answers on its socket and its gateway module is on (or the helper is off), the page drives that module instead ([`gw::server_drives`]): the rows edit the server's `[gateway]` section through `/api/v1/config`, the panel's requests go to `/api/v1/gateway/...`, and the helper is never spawned or installed, so two gateways never fight over the port. The rows then mirror the server's values; the app's own table waits in `Settings::gateway_own`.
 use super::App;
 use super::message::Message;
 use crate::style;
@@ -11,7 +13,9 @@ use iced::widget::image::{FilterMethod, Handle};
 use iced::widget::{column, container, image, row, space, text, text_input};
 use iced::{Alignment, Element, Length, Task};
 use nocturne_core::gateway::{self as gw, Request, Response, Status, TokenInfo};
+use nocturne_core::server_client::{Client, Target};
 use nocturne_core::settings as s;
+use nocturne_core::user_unit;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
@@ -45,6 +49,29 @@ pub enum Msg {
     ApplyTls,
     /// The systemd unit was written or removed: whether it is installed now.
     Unit(Result<bool, String>),
+    /// What this computer's server says about its gateway (`Err`: no server answers).
+    Served(Result<Box<Served>, String>),
+    /// The server took the `[gateway]` section.
+    Wrote(Result<(), String>),
+    /// Remove the 0.7 `nocturne-gateway.service` next to the server's gateway.
+    RemoveOldUnit,
+    OldUnit(Result<(), String>),
+    KeyName(String),
+    CreateKey,
+    Key(Result<String, String>),
+}
+
+/// One look at this computer's server for Settings > Gateway.
+#[derive(Clone, Debug)]
+pub struct Served {
+    target: Target,
+    /// The write generation the look started under: an older look never overwrites newer rows.
+    generation: u64,
+    /// The gateway module: switched on, running, its error; `None` when the server has no such module.
+    module: Option<(bool, bool, Option<String>)>,
+    cfg: gw::GatewaySettings,
+    status: Option<Status>,
+    devices: Vec<TokenInfo>,
 }
 
 #[derive(Default)]
@@ -65,6 +92,70 @@ pub struct State {
     polling: bool,
     /// The certificate inputs were filled from the saved paths for this visit to the page.
     seeded: bool,
+    /// This computer's server, while the page drives its gateway module (`None`: the 0.7 helper).
+    server: Option<Target>,
+    /// The server's gateway module is switched on.
+    module_on: bool,
+    /// The 0.7 `nocturne-gateway.service` is still installed.
+    old_unit: bool,
+    /// Bumped when a write of the server's section ends; a look from before it is not mirrored into the rows.
+    generation: u64,
+    /// Writes of the server's section on their way: looks meanwhile are not mirrored either.
+    writing: usize,
+    /// The first look for a local server at start: the helper starts only after it found none.
+    detecting: bool,
+    key_name: String,
+    /// An API key just made: shown once.
+    new_key: Option<String>,
+}
+
+/// Stop a helper child: ask it over its socket, then kill it if it lingers (blocking, up to a second).
+fn stop_child(mut child: Child) {
+    let _ = ask(&Request::Stop);
+    for _ in 0..20 {
+        if child.try_wait().ok().flatten().is_some() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+fn server_client(t: &Target) -> Result<Client, String> {
+    Client::new(t, Duration::from_secs(15)).map_err(|e| e.to_string())
+}
+
+/// Everything the page shows of the server's gateway, in one go.
+async fn look(target: Target, generation: u64, with_devices: bool) -> Result<Served, String> {
+    let c = server_client(&target)?;
+    let e = |e: nocturne_core::server_client::Error| e.to_string();
+    let module = c
+        .status()
+        .await
+        .map_err(e)?
+        .modules
+        .into_iter()
+        .find(|m| m.name == "gateway")
+        .map(|m| (m.enabled, m.running, m.error));
+    let cfg = c.gateway_settings().await.map_err(e)?;
+    let (mut status, mut devices) = (None, vec![]);
+    if module.as_ref().is_some_and(|m| m.1) {
+        if let Ok(Response::Status(st)) = c.gateway_request(Request::Status).await {
+            status = Some(*st);
+        }
+        if with_devices {
+            devices = c.gateway_devices().await.unwrap_or_default();
+        }
+    }
+    Ok(Served {
+        target,
+        generation,
+        module,
+        cfg,
+        status,
+        devices,
+    })
 }
 
 /// A blocking request to the running gateway. Control sockets are unix sockets, so this is the one place that asks the platform (a Windows named pipe comes with that platform).
@@ -188,8 +279,154 @@ impl App {
                 .is_some_and(|s| s.server_id == server_id)
     }
 
-    /// Start with the app: bring the gateway up when the switch is on.
+    /// Settings > Gateway drives this computer's server's gateway module.
+    pub(super) fn gateway_served(&self) -> bool {
+        self.gw.server.is_some()
+    }
+
+    /// The Settings rows, the Gateway ones worded for the server's gateway while the page drives it.
+    pub(super) fn settings_rows(&self) -> Vec<s::Row> {
+        let mut rows = self.settings.rows();
+        if self.gateway_served() {
+            rows[s::GATEWAY_ROW].hint = "One Jellyfin-compatible address over all your sources, for phone and TV apps. It runs inside the NOCTURNE server on this computer; off stops it there.";
+            let keep = &mut rows[s::GATEWAY_KEEP_ROW];
+            keep.label = "Runs inside the NOCTURNE server";
+            keep.hint = "The server on this computer runs the gateway, also when NOCTURNE is closed. Nothing to install here.";
+            keep.value = "Yes".into();
+        }
+        rows
+    }
+
+    /// A request to whichever gateway the page drives, off the UI thread.
+    fn gw_ask(
+        &self,
+        req: Request,
+    ) -> impl std::future::Future<Output = Result<Response, String>> + Send + 'static {
+        let t = self.gw.server.clone();
+        async move {
+            match t {
+                Some(t) => server_client(&t)?
+                    .gateway_request(req)
+                    .await
+                    .map_err(|e| e.to_string()),
+                None => ask_async(req).await,
+            }
+        }
+    }
+
+    fn gw_look(&mut self, t: Target) -> Task<Message> {
+        let (generation, devices) = (self.gw.generation, self.settings_open);
+        run(look(t, generation, devices), |r| {
+            Message::Gateway(Msg::Served(r.map(Box::new)))
+        })
+    }
+
+    /// The server's answer: take over the page, follow it, or hand the page back to the helper.
+    fn gw_served(&mut self, r: Result<Box<Served>, String>) -> Task<Message> {
+        let detecting = std::mem::take(&mut self.gw.detecting);
+        let own_on = self
+            .settings
+            .gateway_own
+            .as_ref()
+            .unwrap_or(&self.settings.gateway)
+            .enabled;
+        let Some(v) = r
+            .ok()
+            .filter(|v| gw::server_drives(v.module.as_ref().map(|m| m.0), own_on))
+        else {
+            self.gw_leave_server();
+            if detecting {
+                self.gw.polling = false;
+                return self.gateway_start_helper();
+            }
+            return self.gw_helper_poll();
+        };
+        self.gw.polling = false;
+        let v = *v;
+        let (on, running, error) = v.module.clone().unwrap_or_default();
+        let mut tasks = vec![];
+        if self.gw.server.is_none() {
+            self.settings.gateway_own = Some(self.settings.gateway.clone());
+            self.gw.server = Some(v.target.clone());
+            self.gw.status = None;
+            self.gw.devices.clear();
+            self.gw.password = None;
+            self.gw.seeded = false;
+            // A helper of ours would hold the port the server's gateway needs: it leaves, then the server's gateway binds again.
+            if let Some(child) = self.gw.child.take() {
+                let t = v.target.clone();
+                tasks.push(run(
+                    async move {
+                        tokio::task::spawn_blocking(move || stop_child(child))
+                            .await
+                            .map_err(|e| e.to_string())?;
+                        if on {
+                            server_client(&t)?
+                                .gateway_request(Request::Reload)
+                                .await
+                                .map_err(|e| e.to_string())?;
+                        }
+                        Ok(())
+                    },
+                    |r| Message::Gateway(Msg::Done(r)),
+                ));
+            }
+        }
+        // The gateway moved into the server: the helper's own switch goes off, so it never starts next to it later.
+        if on
+            && let Some(own) = self.settings.gateway_own.as_mut()
+            && own.enabled
+        {
+            own.enabled = false;
+            self.settings.save();
+        }
+        self.gw.module_on = on;
+        self.gw.old_unit = user_unit::installed(&user_unit::GATEWAY);
+        if v.generation == self.gw.generation && self.gw.writing == 0 {
+            self.settings.gateway = v.cfg.clone();
+            self.gw.applied = Some(v.cfg);
+        }
+        self.gw.note = (on && !running)
+            .then(|| error.unwrap_or_else(|| "The server's gateway is not running.".into()));
+        match v.status {
+            Some(st) => self.gw_set_status(st),
+            None => self.gw.status = None,
+        }
+        if self.settings_open {
+            self.gw.devices = v.devices;
+        }
+        Task::batch(tasks)
+    }
+
+    /// No server drives the page (any more): the app's own settings come back.
+    fn gw_leave_server(&mut self) {
+        if self.gw.server.take().is_none() {
+            return;
+        }
+        if let Some(own) = self.settings.gateway_own.take() {
+            self.settings.gateway = own;
+        }
+        self.gw.applied = Some(self.settings.gateway.clone());
+        self.gw.status = None;
+        self.gw.devices.clear();
+        self.gw.password = None;
+        self.gw.note = None;
+        self.gw.module_on = false;
+        self.gw.old_unit = false;
+        self.gw.seeded = false;
+    }
+
+    /// Start with the app: a local server is asked first; without one, bring the helper up when the switch is on.
     pub(super) fn gateway_start(&mut self) -> Task<Message> {
+        if let Some(t) = Target::local() {
+            self.gw.detecting = true;
+            self.gw.polling = true;
+            return self.gw_look(t);
+        }
+        self.gateway_start_helper()
+    }
+
+    fn gateway_start_helper(&mut self) -> Task<Message> {
         if self.settings.gateway.enabled {
             return self.gateway_probe();
         }
@@ -212,6 +449,13 @@ impl App {
 
     /// Settings changed: bring the helper in line (start, stop, reload, unit). Cheap when no gateway setting moved.
     pub(super) fn gateway_apply(&mut self) -> Task<Message> {
+        if let Some(t) = self.gw.server.clone() {
+            return self.gw_write_server(t);
+        }
+        if self.gw.detecting {
+            // The first look at a local server decides who runs the gateway; the helper starts after it, if at all.
+            return Task::none();
+        }
         let now = self.settings.gateway.clone();
         let before = self.gw.applied.clone();
         if before.as_ref() == Some(&now) {
@@ -238,6 +482,28 @@ impl App {
         Task::batch(tasks)
     }
 
+    /// A row changed while the page drives the server: write the `[gateway]` section (the server starts, stops or rebinds its gateway). "Keep running" is the server's business there and is not changed.
+    fn gw_write_server(&mut self, t: Target) -> Task<Message> {
+        if let Some(b) = &self.gw.applied {
+            self.settings.gateway.keep_running = b.keep_running;
+        }
+        let now = self.settings.gateway.clone();
+        if self.gw.applied.as_ref() == Some(&now) {
+            return Task::none();
+        }
+        self.gw.applied = Some(now.clone());
+        self.gw.writing += 1;
+        run(
+            async move {
+                server_client(&t)?
+                    .set_gateway_settings(&now)
+                    .await
+                    .map_err(|e| e.to_string())
+            },
+            |r| Message::Gateway(Msg::Wrote(r)),
+        )
+    }
+
     fn gateway_stop(&mut self) -> Task<Message> {
         self.gw.status = None;
         self.gw.devices.clear();
@@ -251,7 +517,7 @@ impl App {
 
     /// Write or remove the systemd user unit (stopping our own child first so the unit's process can take the instance lock).
     fn gateway_unit(&mut self, on: bool) -> Task<Message> {
-        if !s::keep_running_supported() {
+        if !s::keep_running_supported() || self.gateway_served() {
             return Task::none();
         }
         let exe = locate(BINARY);
@@ -292,24 +558,19 @@ impl App {
 
     /// The app is quitting: stop the child we started (unless the service keeps the gateway running).
     pub(super) fn gateway_shutdown(&mut self) {
-        let Some(mut child) = self.gw.child.take() else {
+        let Some(child) = self.gw.child.take() else {
             return;
         };
         if self.settings.gateway.keep_running {
             return;
         }
-        let _ = ask(&Request::Stop);
-        for _ in 0..20 {
-            if child.try_wait().ok().flatten().is_some() {
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        let _ = child.kill();
-        let _ = child.wait();
+        stop_child(child);
     }
 
     fn gateway_spawn(&mut self) {
+        if self.gateway_served() {
+            return;
+        }
         if let Err(e) = self.settings.gateway.validate() {
             self.gw.note = Some(e);
             return;
@@ -363,11 +624,21 @@ impl App {
         } else {
             self.gw.seeded = false;
             self.gw.password = None;
+            self.gw.new_key = None;
         }
         if self.gw.polling {
             return Task::none();
         }
         self.gw.polling = true;
+        if let Some(t) = Target::local() {
+            return self.gw_look(t);
+        }
+        self.gw_leave_server();
+        self.gw_helper_poll()
+    }
+
+    /// The helper's status over its control socket (`polling` is already set).
+    fn gw_helper_poll(&mut self) -> Task<Message> {
         let with_devices = self.settings_open;
         run(
             async move {
@@ -417,7 +688,10 @@ impl App {
                     });
                 }
                 Err(_) => {
-                    if self.settings.gateway.enabled && self.gw.child.is_none() {
+                    if self.settings.gateway.enabled
+                        && self.gw.child.is_none()
+                        && !self.gateway_served()
+                    {
                         self.gateway_spawn();
                     }
                 }
@@ -439,7 +713,7 @@ impl App {
             }
             Msg::ShowPassword => {
                 self.gw.pw_note = None;
-                return run(ask_async(Request::RevealPassword), |r| {
+                return run(self.gw_ask(Request::RevealPassword), |r| {
                     Message::Gateway(Msg::Password(match r {
                         Ok(Response::Password(p)) => Ok(p),
                         Ok(Response::Err(e)) | Err(e) => Err(e),
@@ -452,7 +726,7 @@ impl App {
                 self.gw.pw_note = None;
             }
             Msg::Regenerate => {
-                return run(ask_async(Request::RegeneratePassword), |r| {
+                return run(self.gw_ask(Request::RegeneratePassword), |r| {
                     Message::Gateway(Msg::Password(match r {
                         Ok(Response::Password(p)) => Ok(p),
                         Ok(Response::Err(e)) | Err(e) => Err(e),
@@ -483,13 +757,13 @@ impl App {
                     return Task::none();
                 }
                 self.gw.qc.clear();
-                return run(ask_async(Request::ApproveQuickConnect(code)), |r| {
+                return run(self.gw_ask(Request::ApproveQuickConnect(code)), |r| {
                     Message::Gateway(Msg::Done(ok_or(r)))
                 });
             }
             Msg::Revoke(id) => {
                 self.gw.devices.retain(|d| d.id != id);
-                return run(ask_async(Request::Revoke(id)), |r| {
+                return run(self.gw_ask(Request::Revoke(id)), |r| {
                     Message::Gateway(Msg::Done(ok_or(r)))
                 });
             }
@@ -501,6 +775,62 @@ impl App {
                 self.settings.gateway.key_path = p(&self.gw.key);
                 return self.settings_saved_gateway();
             }
+            Msg::Served(r) => return self.gw_served(r),
+            Msg::Wrote(r) => {
+                self.gw.writing = self.gw.writing.saturating_sub(1);
+                self.gw.generation += 1;
+                if let Err(e) = r {
+                    // The rows go back to what the server holds at the next look.
+                    self.toast(format!("Gateway: {e}"));
+                }
+                return self.gateway_poll();
+            }
+            Msg::RemoveOldUnit => {
+                let t = self.gw.server.clone();
+                return run(
+                    async move {
+                        tokio::task::spawn_blocking(|| user_unit::disable(&user_unit::GATEWAY))
+                            .await
+                            .map_err(|e| e.to_string())?
+                            .map_err(|e| e.to_string())?;
+                        // The old service may have held the port: the server's gateway binds again.
+                        if let Some(t) = t {
+                            server_client(&t)?
+                                .gateway_request(Request::Reload)
+                                .await
+                                .map_err(|e| e.to_string())?;
+                        }
+                        Ok(())
+                    },
+                    |r| Message::Gateway(Msg::OldUnit(r)),
+                );
+            }
+            Msg::OldUnit(r) => {
+                self.gw.old_unit = user_unit::installed(&user_unit::GATEWAY);
+                match r {
+                    Ok(()) => self.toast("The old gateway service was removed."),
+                    Err(e) => self.toast(format!("Removing the old gateway service: {e}")),
+                }
+            }
+            Msg::KeyName(v) => self.gw.key_name = v,
+            Msg::CreateKey => {
+                let name = self.gw.key_name.trim().to_string();
+                if name.is_empty() {
+                    return Task::none();
+                }
+                self.gw.key_name.clear();
+                return run(self.gw_ask(Request::CreateApiKey(name)), |r| {
+                    Message::Gateway(Msg::Key(match r {
+                        Ok(Response::Key(k)) => Ok(k),
+                        Ok(Response::Err(e)) | Err(e) => Err(e),
+                        Ok(_) => Err("unexpected answer".into()),
+                    }))
+                });
+            }
+            Msg::Key(r) => match r {
+                Ok(k) => self.gw.new_key = Some(k),
+                Err(e) => self.toast(format!("API key: {e}")),
+            },
             Msg::Unit(r) => match r {
                 Ok(on) => self.settings.gateway.keep_running = on,
                 Err(e) => {
@@ -566,16 +896,37 @@ impl App {
                 "Stopped (the switch above is off)".to_string(),
             ),
         };
-        col = col.push(
-            self.gw_card(
-                "Status",
-                row![
-                    text("\u{25CF}").size(t::CONTROL_TEXT).color(dot),
-                    text(line).size(t::BODY).width(Length::Fill),
+        let mut status = column![
+            row![
+                text("\u{25CF}").size(t::CONTROL_TEXT).color(dot),
+                text(line).size(t::BODY).width(Length::Fill),
+            ]
+            .spacing(t::S2)
+        ]
+        .spacing(t::S2);
+        if self.gateway_served() {
+            status = status.push(small(
+                "Runs inside the NOCTURNE server on this computer: these settings are the server's, and it keeps the gateway running when NOCTURNE is closed.".into(),
+            ));
+        }
+        col = col.push(self.gw_card("Status", status));
+        if self.gateway_served() && self.gw.old_unit && self.gw.module_on {
+            col = col.push(self.gw_card(
+                "Old gateway service",
+                column![
+                    small("The gateway service of NOCTURNE 0.7 (nocturne-gateway.service) is still installed. The server's gateway replaces it, and both want the same port.".into()),
+                    action_button(
+                        "Remove the old service",
+                        true,
+                        false,
+                        false,
+                        false,
+                        Message::Gateway(Msg::RemoveOldUnit)
+                    ),
                 ]
                 .spacing(t::S2),
-            ),
-        );
+            ));
+        }
 
         let Some(st) = &self.gw.status else {
             return self.gw_certs(col, g);
@@ -596,6 +947,23 @@ impl App {
             }),
         ]
         .spacing(t::S2);
+        for a in st.addresses.iter().filter(|a| **a != st.address) {
+            addr = addr.push(
+                row![
+                    mono(a),
+                    space().width(Length::Fill),
+                    action_button(
+                        "Copy",
+                        false,
+                        false,
+                        false,
+                        false,
+                        Message::Gateway(Msg::CopyText(a.clone()))
+                    ),
+                ]
+                .align_y(Alignment::Center),
+            );
+        }
         if let Some((_, h, side)) = &self.gw.qr {
             addr = addr.push(
                 image(h.clone())
@@ -713,6 +1081,50 @@ impl App {
             );
         }
         col = col.push(self.gw_card("Sign-in", sign));
+
+        // API keys
+        let mut keys = column![
+            small("For an app that signs in with a key instead of the password. A key is shown once; revoke it under Signed-in devices.".into()),
+            row![
+                text_input("Name, for example Living room TV", &self.gw.key_name)
+                    .on_input(|v| Message::Gateway(Msg::KeyName(v)))
+                    .on_submit(Message::Gateway(Msg::CreateKey))
+                    .size(t::BODY)
+                    .padding([t::S2, t::S3])
+                    .style(style::input)
+                    .width(320),
+                action_button(
+                    "Create key",
+                    true,
+                    false,
+                    false,
+                    self.gw.key_name.trim().is_empty(),
+                    Message::Gateway(Msg::CreateKey)
+                ),
+            ]
+            .spacing(t::S2)
+            .align_y(Alignment::Center),
+        ]
+        .spacing(t::S2);
+        if let Some(k) = &self.gw.new_key {
+            keys = keys.push(
+                row![
+                    mono(k),
+                    space().width(Length::Fill),
+                    action_button(
+                        "Copy",
+                        false,
+                        false,
+                        false,
+                        false,
+                        Message::Gateway(Msg::CopyText(k.clone()))
+                    ),
+                ]
+                .spacing(t::S2)
+                .align_y(Alignment::Center),
+            );
+        }
+        col = col.push(self.gw_card("API keys", keys));
 
         // Signed-in devices
         let mut devs = column![].spacing(t::S2);

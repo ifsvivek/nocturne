@@ -186,6 +186,129 @@ async fn the_gateway_runs_in_process_and_is_managed_through_the_api() {
     s.sh.stop();
 }
 
+/// The module restarted and its listener rebound over and over on one fixed port: each new bind waits for the old listener to be gone, so none fails with "address already in use" (it used to, then came back seconds later).
+#[tokio::test(flavor = "multi_thread")]
+async fn the_gateway_restarts_on_the_same_port_without_racing_itself() {
+    let s = start().await;
+    let port = free_port();
+    let cfg = |proxy: bool| GatewayCfg {
+        gw: GatewaySettings {
+            enabled: true,
+            port,
+            // Part of the listener settings in Local mode with no other effect: a change makes the running gateway rebind in place.
+            trusted_proxy: proxy.then(|| std::net::Ipv4Addr::LOCALHOST.into()),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    s.set("gateway", &cfg(false)).await;
+    let listening = async || {
+        for _ in 0..100 {
+            let (code, st) = s.call("GET", "/gateway/status", None).await;
+            assert_eq!(code, 200, "{st}");
+            if !st["listening"].as_array().unwrap().is_empty() {
+                return st;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("not listening again within a second");
+    };
+    for i in 0..10 {
+        assert_eq!(s.call("POST", "/gateway/restart", None).await.0, 200);
+        let st = listening().await;
+        assert!(st["error"].is_null(), "restart {i}: {st}");
+        assert!(
+            st["listening"][0]
+                .as_str()
+                .unwrap()
+                .ends_with(&format!(":{port}"))
+        );
+        s.set("gateway", &cfg(i % 2 == 0)).await;
+        let st = listening().await;
+        assert!(st["error"].is_null(), "rebind {i}: {st}");
+        assert!(
+            st["listening"][0]
+                .as_str()
+                .unwrap()
+                .ends_with(&format!(":{port}"))
+        );
+    }
+    s.set("gateway", &GatewayCfg::default()).await;
+    s.sh.stop();
+}
+
+/// The desktop app's Settings > Gateway over a local server: the app's client switches the module on through `/config` (keeping the section's other keys), reads its status, and runs the panel's requests through the module's routes.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_app_drives_the_servers_gateway_through_the_api() {
+    use nocturne_core::gateway::{Request, Response};
+    use nocturne_core::server_client::{Client, Target};
+    let s = start().await;
+    s.set(
+        "gateway",
+        &GatewayCfg {
+            allow_server_writes: true,
+            local: vec![LocalSource {
+                id: 7,
+                label: "Films".into(),
+                roots: vec![s.dir.path().join("films")],
+            }],
+            ..Default::default()
+        },
+    )
+    .await;
+    let c = Client::new(
+        &Target::Remote {
+            url: s.base.trim_end_matches("/api/v1").into(),
+            token: Some(s.tok.clone()),
+        },
+        Duration::from_secs(10),
+    )
+    .unwrap();
+    let mut g = c.gateway_settings().await.unwrap();
+    assert!(!g.enabled);
+    g.enabled = true;
+    g.port = 0;
+    g.per_server_views = true;
+    c.set_gateway_settings(&g).await.unwrap();
+    let back: GatewayCfg = s.sh.cfg().section("gateway");
+    assert!(back.gw.enabled && back.gw.per_server_views);
+    assert!(back.allow_server_writes, "the section's own keys stay");
+    assert_eq!(back.local.len(), 1);
+    let Response::Status(st) = c.gateway_request(Request::Status).await.unwrap() else {
+        panic!("no status");
+    };
+    assert!(st.error.is_none() && !st.listening.is_empty());
+    assert!(matches!(
+        c.gateway_request(Request::RevealPassword).await.unwrap(),
+        Response::Password(p) if p.len() >= 20
+    ));
+    assert!(matches!(
+        c.gateway_request(Request::CreateApiKey("TV".into()))
+            .await
+            .unwrap(),
+        Response::Key(_)
+    ));
+    assert!(matches!(
+        c.gateway_request(Request::Tokens).await.unwrap(),
+        Response::Tokens(t) if t.len() == 1
+    ));
+    assert!(matches!(
+        c.gateway_request(Request::Reload).await.unwrap(),
+        Response::Ok
+    ));
+    assert!(matches!(
+        c.gateway_request(Request::Stop).await.unwrap(),
+        Response::Err(_)
+    ));
+    g.enabled = false;
+    c.set_gateway_settings(&g).await.unwrap();
+    assert!(
+        c.gateway_request(Request::Status).await.is_err(),
+        "switched off"
+    );
+    s.sh.stop();
+}
+
 /// A stand-in `cloudflared`: records its arguments and whether it got a token, prints what the real one prints, then stays up (or exits at once with `EXIT_FAST`).
 fn fake_cloudflared(dir: &std::path::Path, exit_fast: bool) -> std::path::PathBuf {
     use std::os::unix::fs::PermissionsExt;

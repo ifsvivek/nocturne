@@ -208,7 +208,7 @@ impl App {
     /// sidebar order (crossing into the next section shows it).
     fn set_list(&self) -> Vec<usize> {
         if self.set_searching() {
-            s::search(&self.settings.rows(), &self.set_q)
+            s::search(&self.settings_rows(), &self.set_q)
         } else {
             s::order()
         }
@@ -252,7 +252,7 @@ impl App {
     }
 
     pub(super) fn settings_page(&self) -> El<'_> {
-        let rows = self.settings.rows();
+        let rows = self.settings_rows();
         let hits = self.set_searching().then(|| s::search(&rows, &self.set_q));
         let search = self.set_search_field();
         let body: El = if self.set_narrow() {
@@ -690,6 +690,9 @@ impl App {
                 false,
                 Message::SetRow(i),
             );
+        }
+        if i == s::GATEWAY_KEEP_ROW && self.gateway_served() {
+            return value_chip(value, false, on, false, Message::SetRow(i));
         }
         if i == s::SEERR_ROW {
             return value_chip(&self.rq_chip_label(), false, on, false, Message::SetRow(i));
