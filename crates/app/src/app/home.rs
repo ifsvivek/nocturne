@@ -276,6 +276,8 @@ pub struct Home {
     pub lib_order: Vec<String>,
     /// Epoch of the libraries request the `latest` rows belong to.
     pub latest_epoch: u64,
+    /// Every source answered the libraries request (or there was none to ask): no more Latest rows are coming.
+    pub libs_done: bool,
     /// Settings: continue watching, next up, latest.
     pub show: (bool, bool, bool),
     pub row: usize,
@@ -310,6 +312,7 @@ impl Home {
             views: vec![],
             lib_order: vec![],
             latest_epoch: 0,
+            libs_done: false,
             show,
             row: 1,
             col: 0,
@@ -513,7 +516,8 @@ impl Home {
     }
 
     pub fn loading(&self) -> bool {
-        self.latest.is_empty() || self.latest.iter().any(|r| matches!(r.items, Load::Loading))
+        // Not "no rows yet": with no source, or sources without libraries, no row ever comes (endless placeholders).
+        !self.libs_done || self.latest.iter().any(|r| matches!(r.items, Load::Loading))
     }
 }
 
@@ -602,6 +606,7 @@ impl App {
             };
             p.fan = fan;
             let mut home = Home::new(show, rf, nf);
+            home.libs_done = p.fan.is_empty();
             home.coming = cf;
             home.show_coming = coming_on;
             home.server = server;
@@ -646,6 +651,9 @@ impl App {
                 } else {
                     Load::Loading
                 };
+                if let Some(h) = p.home.as_mut() {
+                    h.libs_done = p.fan.pending() == 0;
+                }
                 crate::timing::shell_ready();
                 if let (Some(libs), Some(h)) = (r, p.home.as_mut()) {
                     h.latest_epoch = epoch;
@@ -1478,6 +1486,21 @@ mod tests {
             title: id.into(),
             ..Media::from_item(&nocturne_jellyfin::Item::default())
         }
+    }
+
+    #[test]
+    fn home_stops_loading_when_no_library_row_is_coming() {
+        let mut h = Home::new((true, true, true), Fanout::default(), Fanout::default());
+        assert!(h.loading(), "the libraries are still on their way");
+        // Every source answered and none has a library (or there is no source): done, not loading forever.
+        h.libs_done = true;
+        assert!(!h.loading());
+        h.latest.push(LatestRow {
+            origin: SourceId(1),
+            lib: media("lib"),
+            items: Load::Loading,
+        });
+        assert!(h.loading(), "a Latest row still on its way");
     }
 
     #[test]

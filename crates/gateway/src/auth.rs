@@ -307,6 +307,15 @@ impl Tokens {
         Ok(self.insert(&ci, true))
     }
 
+    /// The API key named `name`, made anew: an older key of that name is revoked first (its value was never stored, so it cannot be handed out again). One key per name however often it is asked for.
+    pub fn renew_api_key(&self, name: &str) -> Result<(String, TokenRec), String> {
+        self.inner
+            .lock()
+            .unwrap()
+            .retain(|t| !(t.api_key && t.device_name == name.trim()));
+        self.create_api_key(name)
+    }
+
     fn insert(&self, ci: &ClientInfo, api_key: bool) -> (String, TokenRec) {
         let token = random_hex::<32>();
         let hash = sha256_hex(&token);
@@ -1146,6 +1155,12 @@ mod tests {
             "stored hashed"
         );
         assert_eq!(t.lookup(&key).unwrap().id, rec.id);
+        // Renewing replaces the key of that name: the old value stops working, one key stays.
+        let (other, _) = t.create_api_key("other").unwrap();
+        let (k2, _) = t.renew_api_key("other").unwrap();
+        assert!(t.lookup(&other).is_none() && t.lookup(&k2).is_some());
+        assert_eq!(t.list().iter().filter(|i| i.api_key).count(), 2);
+        t.revoke(&t.lookup(&k2).unwrap().id);
         let listed = t.list();
         assert!(listed.iter().any(|i| i.id == rec.id && i.api_key));
         // Many device sign-ins do not push the key out, and a device with an empty id does not replace it.

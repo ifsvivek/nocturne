@@ -214,9 +214,12 @@ impl UserClient {
     }
 
     /// READ `GET /Users/Me`: cheap authenticated read that proves the stored token still works.
-    /// Returns `stored` refreshed with the current name and admin flag (401 means the token is dead).
+    /// Returns `stored` refreshed with the current name and admin flag (401 means the token is dead); an empty user id is filled in (a session built from an API key).
     pub async fn me(&self, mut stored: Session) -> Result<Session> {
         let u: AuthUser = self.json(Method::GET, &["Users", "Me"], &[], None).await?;
+        if stored.user_id.is_empty() {
+            stored.user_id = u.id;
+        }
         stored.user_name = u.name;
         stored.is_admin = u.policy.is_administrator;
         Ok(stored)
