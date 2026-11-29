@@ -500,7 +500,11 @@ impl App {
                     token: None,
                 };
                 return run(
-                    async move { client(&t, QUICK)?.setup_needed().await.map_err(err) },
+                    async move {
+                        let c = client(&t, QUICK)?;
+                        c.check_api().await.map_err(err)?;
+                        c.setup_needed().await.map_err(err)
+                    },
                     move |r| Message::Servers(Msg::Checked(url, r)),
                 );
             }
