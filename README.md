@@ -165,10 +165,12 @@ sudo dnf install nocturne
 <summary><strong>Other distributions</strong> (release tarball)</summary>
 
 ```sh
-curl -LO https://github.com/ifsvivek/nocturne/releases/download/v0.7.5/nocturne-0.7.5-x86_64-linux.tar.gz
-curl -LO https://github.com/ifsvivek/nocturne/releases/download/v0.7.5/nocturne-0.7.5-x86_64-linux.tar.gz.sha256
-sha256sum -c nocturne-0.7.5-x86_64-linux.tar.gz.sha256
-tar xf nocturne-0.7.5-x86_64-linux.tar.gz && cd nocturne-0.7.5-x86_64-linux
+# the desktop app
+curl -LO https://github.com/ifsvivek/nocturne/releases/download/app-v0.7.6/nocturne-0.7.6-x86_64-linux.tar.gz
+curl -LO https://github.com/ifsvivek/nocturne/releases/download/app-v0.7.6/nocturne-0.7.6-x86_64-linux.tar.gz.sha256
+sha256sum -c nocturne-0.7.6-x86_64-linux.tar.gz.sha256
+tar xf nocturne-0.7.6-x86_64-linux.tar.gz && cd nocturne-0.7.6-x86_64-linux
+# the server works the same way: nocturne-server-0.8.0-x86_64-linux.tar.gz from the server-v0.8.0 release
 sudo ./install.sh              # installs to /usr/local (PREFIX changes it); `sudo ./install.sh uninstall` removes it
 ```
 

@@ -4,6 +4,10 @@ All notable changes to the desktop app (`nocturne`, tags `app-vX.Y.Z`) are docum
 
 ## [Unreleased]
 
+## [0.7.6] - 2026-11-30
+
+The desktop app can now take all of its media from a NOCTURNE server, and is released on its own from this version on.
+
 ### Added
 - The app and the server are released apart from now on, each with its own version: the app under tags `app-vX.Y.Z` (this file), the server under `server-vX.Y.Z` ([crates/server/CHANGELOG.md](crates/server/CHANGELOG.md)). The `nocturne` packages depend on `nocturne-server` of any version; the app checks the server's API generation instead and Settings > NOCTURNE Servers says when a server is too old or too new for it. Settings > About and `nocturne --version` show the generations the app speaks.
 - Settings > NOCTURNE Servers has Update for this computer's server: it runs `nocturne-server update`, which replaces a per-user install itself or names the package manager's command.
