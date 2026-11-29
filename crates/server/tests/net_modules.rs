@@ -186,6 +186,57 @@ async fn the_gateway_runs_in_process_and_is_managed_through_the_api() {
     s.sh.stop();
 }
 
+/// The module restarted and its listener rebound over and over on one fixed port: each new bind waits for the old listener to be gone, so none fails with "address already in use" (it used to, then came back seconds later).
+#[tokio::test(flavor = "multi_thread")]
+async fn the_gateway_restarts_on_the_same_port_without_racing_itself() {
+    let s = start().await;
+    let port = free_port();
+    let cfg = |proxy: bool| GatewayCfg {
+        gw: GatewaySettings {
+            enabled: true,
+            port,
+            // Part of the listener settings in Local mode with no other effect: a change makes the running gateway rebind in place.
+            trusted_proxy: proxy.then(|| std::net::Ipv4Addr::LOCALHOST.into()),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    s.set("gateway", &cfg(false)).await;
+    let listening = async || {
+        for _ in 0..100 {
+            let (code, st) = s.call("GET", "/gateway/status", None).await;
+            assert_eq!(code, 200, "{st}");
+            if !st["listening"].as_array().unwrap().is_empty() {
+                return st;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("not listening again within a second");
+    };
+    for i in 0..10 {
+        assert_eq!(s.call("POST", "/gateway/restart", None).await.0, 200);
+        let st = listening().await;
+        assert!(st["error"].is_null(), "restart {i}: {st}");
+        assert!(
+            st["listening"][0]
+                .as_str()
+                .unwrap()
+                .ends_with(&format!(":{port}"))
+        );
+        s.set("gateway", &cfg(i % 2 == 0)).await;
+        let st = listening().await;
+        assert!(st["error"].is_null(), "rebind {i}: {st}");
+        assert!(
+            st["listening"][0]
+                .as_str()
+                .unwrap()
+                .ends_with(&format!(":{port}"))
+        );
+    }
+    s.set("gateway", &GatewayCfg::default()).await;
+    s.sh.stop();
+}
+
 /// A stand-in `cloudflared`: records its arguments and whether it got a token, prints what the real one prints, then stays up (or exits at once with `EXIT_FAST`).
 fn fake_cloudflared(dir: &std::path::Path, exit_fast: bool) -> std::path::PathBuf {
     use std::os::unix::fs::PermissionsExt;
