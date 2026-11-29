@@ -7,7 +7,8 @@ export async function render(view) {
   view.title("Profile");
   const me = session.me;
   const [roles, cat] = await Promise.all([can("users.manage") ? get("/roles") : null, get("/permissions")]);
-  const roleName = (k) => (roles ? (roles.find((r) => r.key === k) || { name: k }).name : k);
+  const BUILTIN = { owner: "Owner", admin: "Administrator", library_manager: "Library manager", member: "Member", restricted: "Restricted / Kids", guest: "Guest" };
+  const roleName = (k) => (roles ? (roles.find((r) => r.key === k) || { name: k }).name : BUILTIN[k] || k);
   const groups = cat.groups
     .map((g) => [g, cat.permissions.filter((p) => p.group === g && me.permissions.includes(p.id))])
     .filter(([, ps]) => ps.length);
@@ -30,7 +31,7 @@ export async function render(view) {
   h("div.field.full", h("div.row", change)));
 
   // Quick Connect: approve the code a Jellyfin app shows.
-  const code = h("input", { type: "text", inputmode: "numeric", maxlength: 6, placeholder: "123456", autocomplete: "off", "aria-label": "Quick Connect code" });
+  const code = h("input.code-input", { type: "text", inputmode: "numeric", maxlength: 6, placeholder: "123456", autocomplete: "off", "aria-label": "Quick Connect code" });
   const approve = h("button.btn", { type: "submit" }, "Approve");
   const qc = h("form.row", { on: { submit: (ev) => {
     ev.preventDefault();
