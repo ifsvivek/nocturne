@@ -12,10 +12,10 @@ import { gzipSync } from "node:zlib";
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const ALLOWED = new Set(["nocturne.ifsvivek.in", "jellyfin.org", "www.gpui.rs", "iced.rs", "www.themoviedb.org", "www.tvmaze.com", "mirrors.rpmfusion.org", "github.com", "mpv.io", "www.rust-lang.org", "www.w3.org", "www.sitemaps.org"]);
 
-function build(released, version) {
+function build(released, version, server) {
   const out = join(mkdtempSync(join(tmpdir(), "nocturne-site-")), "site");
   const r = spawnSync(process.execPath, [join(ROOT, "node_modules/vite/bin/vite.js"), "build"], {
-    cwd: ROOT, encoding: "utf8", env: { ...process.env, SITE_OUT: out, NOCTURNE_RELEASED: String(released), ...(version ? { NOCTURNE_VERSION: version } : {}) },
+    cwd: ROOT, encoding: "utf8", env: { ...process.env, SITE_OUT: out, NOCTURNE_RELEASED: String(released), ...(version ? { NOCTURNE_VERSION: version } : {}), ...(server ? { NOCTURNE_SERVER_VERSION: server } : {}) },
   });
   assert.equal(r.status, 0, r.stdout + r.stderr);
   return out;
@@ -24,10 +24,10 @@ const files = (d) => readdirSync(d).flatMap((f) => (statSync(join(d, f)).isDirec
 const read = (dir, f) => readFileSync(join(dir, f), "utf8");
 // Site files only: repo/ holds the generated, signed package repositories (checksums, upstream XML namespaces), not site copy.
 const own = (d) => files(d).filter((f) => !f.startsWith(join(d, "repo/")));
-let off, on, prev, v03, v04, v051, v052, v060, v070, v075;
+let off, on, prev, v03, v04, v051, v052, v060, v070, v075, v076;
 // prev: the same site while VERSION was 0.2.0, when every new-in-0.3 claim must carry its "Coming in 0.3" mark.
 // v03 / v04: the page just before and just after 0.4.0 ships, for the 0.4 marks.
-before(() => { off = build(false); on = build(true); prev = build(true, "0.2.0"); v03 = build(true, "0.3.0"); v04 = build(true, "0.4.0"); v051 = build(true, "0.5.1"); v052 = build(true, "0.5.2"); v060 = build(true, "0.6.0"); v070 = build(true, "0.7.0"); v075 = build(true, "0.7.5"); });
+before(() => { off = build(false); on = build(true); prev = build(true, "0.2.0"); v03 = build(true, "0.3.0"); v04 = build(true, "0.4.0"); v051 = build(true, "0.5.1"); v052 = build(true, "0.5.2"); v060 = build(true, "0.6.0"); v070 = build(true, "0.7.0"); v075 = build(true, "0.7.5"); v076 = build(true, "0.7.6", "0.8.0"); });
 
 test("RELEASED=false: no repo or release links, coming soon", () => {
   for (const f of ["index.html", "privacy.html", "404.html", "repo.html"]) {
@@ -200,8 +200,21 @@ test("0.7.5 copy (the server, library manager, downloads) appears only from 0.7.
   assert.ok(read(v075, "index.html").includes("Early software, version 0.7.5."));
 });
 
+test("0.7.6: app and server are released apart, each download points at its own release", () => {
+  const idx = read(v076, "index.html"), repo = read(v076, "repo.html");
+  for (const s of ["App 0.7.6 · Server 0.8.0", "--branch app-v0.7.6", "packaging/arch/nocturne-server", "releases/tag/app-v0.7.6", "releases/tag/server-v0.8.0",
+    "releases/download/server-v0.8.0/nocturne-server_0.8.0_amd64.deb", "releases/download/server-v0.8.0/nocturne-server-0.8.0-x86_64-linux.tar.gz", "nocturne-0.7.6-x86_64-linux.tar.gz"]) {
+    assert.ok(idx.includes(s), `0.7.6 index: ${s}`);
+  }
+  for (const s of ["releases/download/app-v0.7.6/nocturne_0.7.6_amd64.deb", "releases/download/server-v0.8.0/nocturne-server_0.8.0_amd64.deb", "releases/download/app-v0.7.6/nocturne-0.7.6-1.fc45.x86_64.rpm", "releases/download/server-v0.8.0/nocturne-server-0.8.0-1.fc45.x86_64.rpm"]) {
+    assert.ok(repo.includes(s), `0.7.6 repo: ${s}`);
+  }
+  // Before the split every download still points at the one vX.Y.Z release.
+  for (const s of ["app-v", "server-v", "Server 0.7.5"]) assert.ok(!read(v075, "index.html").includes(s) && !read(v075, "repo.html").includes(s), `0.7.5 must not show: ${s}`);
+});
+
 test("content hygiene: no em dashes, no GPU model or compositor advice, every img has alt and size", () => {
-  for (const d of [off, on, prev, v04, v052, v060, v070, v075]) for (const f of files(d).filter((f) => f.endsWith(".html"))) {
+  for (const d of [off, on, prev, v04, v052, v060, v070, v075, v076]) for (const f of files(d).filter((f) => f.endsWith(".html"))) {
     const h = readFileSync(f, "utf8");
     assert.doesNotMatch(h, /\u2014|\u2013/, f);
     assert.doesNotMatch(h, /nvidia|nvdec|hyprland|geforce|radeon|\bRTX\b/i, f);
@@ -217,7 +230,7 @@ test("required copy, no JS, no inline style", () => {
   const h = read(off, "index.html");
   for (const s of ["YOUR MEDIA. YOUR NIGHT.", "not affiliated with or endorsed by Jellyfin", "GPL-3.0-or-later", "Copyright (C) 2026 ifsvivek", 'rel="canonical" href="https://nocturne.ifsvivek.in/"', "og:image", "og.jpg", "twitter:card"])
     assert.ok(h.includes(s), s);
-  for (const d of [off, on, prev, v04, v052, v060, v070, v075]) for (const f of files(d).filter((f) => f.endsWith(".html"))) {
+  for (const d of [off, on, prev, v04, v052, v060, v070, v075, v076]) for (const f of files(d).filter((f) => f.endsWith(".html"))) {
     assert.doesNotMatch(readFileSync(f, "utf8"), /<script\b|<style\b|\sstyle=/i, f);
   }
   // Other platforms may only be named as previews or planned, never as finished (0.4 ships unsigned Windows and macOS previews on the GitHub release).
@@ -229,7 +242,7 @@ test("required copy, no JS, no inline style", () => {
 });
 
 test("no external origins except upstream credit links", () => {
-  for (const d of [off, on, prev, v04, v052, v060, v070, v075]) for (const f of own(d).filter((f) => /\.(html|css|svg|xml|txt)$/.test(f))) {
+  for (const d of [off, on, prev, v04, v052, v060, v070, v075, v076]) for (const f of own(d).filter((f) => /\.(html|css|svg|xml|txt)$/.test(f))) {
     for (const m of readFileSync(f, "utf8").replace(/\/\*![\s\S]*?\*\//g, "").matchAll(/https?:\/\/([^\s"'<>)\\/]+)/g)) assert.ok(ALLOWED.has(m[1]), `${f}: ${m[1]}`);
   }
 });
