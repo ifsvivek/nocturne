@@ -301,6 +301,26 @@ async fn setup_login_keys_local_admin_and_gating() {
             .contains("[probe]")
     );
 
+    // PUT merges: an empty body changes nothing and a partial one changes only what it names (an empty body used to reset every section and stop every module).
+    let (code, saved) = call("PUT", &format!("{b}/config"), Some(&tok), Some(json!({}))).await;
+    assert_eq!(code, 200, "{saved}");
+    assert_eq!(saved["probe"]["enabled"], true);
+    let (code, saved) = call(
+        "PUT",
+        &format!("{b}/config"),
+        Some(&tok),
+        Some(json!({"requests": {"auto_approve": false}, "other": {"x": 1}})),
+    )
+    .await;
+    assert_eq!(code, 200, "{saved}");
+    assert_eq!(saved["requests"]["auto_approve"], false);
+    assert_eq!(saved["probe"]["enabled"], true);
+    assert_eq!(saved["other"]["x"], 1);
+    assert_eq!(saved["http"]["port"], json!(s.sh.cfg().http.port));
+    assert_eq!(s.probe.starts.load(Ordering::SeqCst), 1);
+    let (code, _) = call("PUT", &format!("{b}/config"), Some(&tok), Some(json!([1]))).await;
+    assert_eq!(code, 400);
+
     // Disk space of the data folder's file system; the log (admin) holds the listening line.
     let (_, st) = call("GET", &format!("{b}/status"), Some(&tok), None).await;
     assert!(st["disk"][0]["total"].as_u64().unwrap() > 0, "{st}");
