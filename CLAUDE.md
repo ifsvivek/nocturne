@@ -2,7 +2,7 @@
 
 Read this first, then [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Other agents (Codex, Cursor, Copilot, ...) see [AGENTS.md](AGENTS.md); the rules are the same.
 
-NOCTURNE is a native desktop media center written in Rust: one cinematic, searchable library over local media folders and any number of Jellyfin servers, playing video inside the app window through libmpv. Jellyfin is a first-class source but never required. GPL-3.0-or-later. Not affiliated with the Jellyfin project.
+NOCTURNE is a native media center written in Rust, in two parts. The desktop app (`nocturne`) is one cinematic, searchable library over local media folders, any number of Jellyfin servers and NOCTURNE servers, playing video inside the app window through libmpv. The headless server (`nocturne-server`, since 0.7.5) is one binary and one user service with optional modules: a library manager with downloads, requests, the Jellyfin-compatible gateway, sources, storage and a web dashboard. The app is a client of local or remote servers and keeps working standalone. Jellyfin is a first-class source but never required. GPL-3.0-or-later. Not affiliated with the Jellyfin project.
 
 ## Direction
 
@@ -22,9 +22,14 @@ NOCTURNE is a native desktop media center written in Rust: one cinematic, search
 | `crates/player` | `EmbeddedPlayer` (libmpv in a Wayland subsurface) and `Player` (mpv child process over JSON IPC). libmpv is **loaded at run time** (`mpv_ffi.rs`); `deps.rs` probes libmpv / the mpv binary and gives per-distro install hints. No UI/Jellyfin deps. |
 | `crates/core` (`nocturne-core`) | UI-framework-free app logic: settings, navigation, media model (`source.rs`), caches, sync/reporting rules, player logic, admin/account state. Unit-tested without a window. |
 | `crates/local` (`nocturne-local`) | Local library: scanner, naming rules, index, metadata from `.nfo`/sidecars, overrides, local resume state. Never writes to media folders. |
-| `crates/gateway` (`nocturne-gateway`) | Optional companion process: one Jellyfin-compatible address over every source ([docs/dev/GATEWAY_PLAN.md](docs/dev/GATEWAY_PLAN.md)). Controlled from Settings > Gateway through `core/gateway.rs`; never links into the app. |
-| `crates/server` (`nocturne-server`) | The headless server, one binary and one systemd user unit with independently enabled modules (library manager, downloads, requests, gateway, sources, storage) behind one REST + WebSocket API ([docs/api/openapi.yaml](docs/api/openapi.yaml)); also the CLI ([docs/dev/SERVER_PLAN.md](docs/dev/SERVER_PLAN.md)). Never links into the app. |
+| `crates/gateway` (`nocturne-gateway`) | The Jellyfin-compatible gateway: one address over every source ([docs/dev/GATEWAY_PLAN.md](docs/dev/GATEWAY_PLAN.md)). A library that runs inside `nocturne-server` as its `gateway` module (port 8099, managed through `/api/v1/gateway/...`); the standalone `nocturne-gateway` binary is still built for the 0.7 app setting (Settings > Gateway, `core/gateway.rs`). Never links into the app. |
+| `crates/server` (`nocturne-server`) | The headless server, one binary and one systemd user unit with independently enabled modules (library manager, downloads, requests, gateway, sources, storage, tunnel, discovery) behind one REST + WebSocket API ([docs/api/openapi.yaml](docs/api/openapi.yaml)) and a web dashboard (port 8100); also the CLI ([docs/dev/SERVER_PLAN.md](docs/dev/SERVER_PLAN.md)). Never links into the app. |
 | `crates/arr-types` (`nocturne-arr-types`) | The contract between the library manager, the torrent engine and the indexer client: `Downloader`, `Indexer`, release and quality model. Data and traits only. |
+| `crates/torrent` (`nocturne-torrent`) | The server's torrent engine (librqbit): fast resume, limits, queueing, seeding goals, a bind-interface kill switch. Runs only while `[downloads] enabled = true`. |
+| `crates/indexer` (`nocturne-indexer`) | Torznab / Newznab client for the user's own indexer URLs, release-name parser, quality profiles, SABnzbd / NZBGet clients. No site definitions, no scraping. |
+| `crates/storage` (`nocturne-storage`) | The server's storage roots: local folders, SMB/NFS mounts (detected, or mounted in user space through GVfs, no root), remote storage agents; free space, health, path safety. |
+| `crates/seerr` (`nocturne-seerr`), `crates/arr` (`nocturne-arr`) | The app's Seerr client and Radarr / Sonarr client: reads plus request and add calls only after the user's confirmation; test against throwaway services only. |
+| `crates/style` (`nocturne-style`) | The theme engine: CSS cascade and Taffy layout for the element-tree screens. |
 | `crates/app` (`nocturne-app`, bin `nocturne`) | The Iced UI. Only crate with UI code. |
 
 Other directories: `docs/` (see below), `packaging/` (PKGBUILD, desktop/AppStream files, `install.sh`), `scripts/`, `website/` (SvelteKit static site, own README).
@@ -93,7 +98,7 @@ To run the app for testing, ALWAYS use `scripts/run-isolated.sh target/debug/noc
 ## Agent workflow (maintainer's setup)
 
 - **Master agent: Claude Opus.** Owns architecture and technical decisions, planning, delegation, integration, code review and final verification. It does not routinely implement features.
-- **Workers: Claude Sonnet**, at most two active (maintainer setting, 2026-11-18). Each gets a bounded task with explicit file ownership (no overlapping files; parallel workers use separate git worktrees), implements and tests it, and reports results. Workers do not change the architecture; they report architectural problems to the master.
+- **Workers: Claude Sonnet**, at most five active (maintainer setting, 2026-11-28). Each gets a bounded task with explicit file ownership (no overlapping files; parallel workers use separate git worktrees), implements and tests it, and reports results. Workers do not change the architecture; they report architectural problems to the master.
 - The master reviews and validates every worker change before it is committed to the shared branch. Keep usage economical: no redundant research (reuse `docs/dev/*`), narrow tasks, no agents for trivial work.
 
 ## Documentation map
