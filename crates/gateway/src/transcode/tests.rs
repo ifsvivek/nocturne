@@ -285,6 +285,19 @@ fn no_profile_means_the_file_as_it_is() {
 }
 
 #[test]
+fn webvtt_as_track_events() {
+    let e = vtt_events(
+        "WEBVTT\r\n\r\n00:01.000 --> 00:05.500\r\nline one\r\n\r\n2\r\n01:00:06.000 --> 01:00:12.000 align:start\r\nline two\r\nand three\r\n",
+    );
+    assert_eq!(e.len(), 2);
+    assert_eq!(e[0]["Text"], "line one");
+    assert_eq!(e[0]["StartPositionTicks"], 10_000_000);
+    assert_eq!(e[0]["EndPositionTicks"], 55_000_000);
+    assert_eq!(e[1]["Text"], "line two\nand three");
+    assert_eq!(e[1]["StartPositionTicks"], 36_060_000_000i64);
+}
+
+#[test]
 fn subtitle_delivery() {
     let web = profile("web-chrome");
     let swift = profile("swiftfin");
