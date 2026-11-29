@@ -4,6 +4,9 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+### Fixed
+- Gateway: a restart or a change of its listener settings no longer fails with "address already in use" on its own port and comes back only seconds later; the old listener is closed before the new one binds, and a bind that finds the port busy retries briefly.
+
 ## [0.7.5] - 2026-11-29
 
 NOCTURNE is now an app and a server. `nocturne-server` runs your library manager, downloads, requests and the Jellyfin-compatible gateway in one background service with a web dashboard, and the desktop app connects to it, on this computer or another one.

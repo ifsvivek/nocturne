@@ -595,9 +595,19 @@ async fn start_listeners(st: &State) -> Result<Vec<JoinHandle<()>>, String> {
         (true, Some(c), Some(k)) => Some(crate::tls::load(c, k)?),
         _ => None,
     };
-    let listeners = bind(&cfg)
-        .await
-        .map_err(|e| format!("cannot listen on port {}: {e}", cfg.gw.port))?;
+    // A port just released by this process (a restart) or a host that is a moment slow to free it: retry briefly before reporting.
+    let mut wait = Duration::from_millis(50);
+    let listeners = loop {
+        match bind(&cfg).await {
+            Err(e)
+                if e.kind() == std::io::ErrorKind::AddrInUse && wait < Duration::from_secs(2) =>
+            {
+                tokio::time::sleep(wait).await;
+                wait *= 2;
+            }
+            r => break r.map_err(|e| format!("cannot listen on port {}: {e}", cfg.gw.port))?,
+        }
+    };
     let addrs: Vec<SocketAddr> = listeners
         .iter()
         .filter_map(|l| l.local_addr().ok())
@@ -627,6 +637,14 @@ async fn start_listeners(st: &State) -> Result<Vec<JoinHandle<()>>, String> {
     Ok(tasks)
 }
 
+/// Abort the accept tasks and wait until each has dropped its listener, so the next bind of the same port does not race it (an abort alone only schedules the drop).
+async fn close(tasks: Vec<JoinHandle<()>>) {
+    for t in tasks {
+        t.abort();
+        let _ = t.await;
+    }
+}
+
 /// Serve until stopped: bind, accept, rebind when a reload changes the listener settings, run the control socket and housekeeping.
 pub async fn run(st: State) -> std::io::Result<()> {
     crate::control::spawn(&st)?;
@@ -637,15 +655,14 @@ pub async fn run(st: State) -> std::io::Result<()> {
         match start_listeners(&st).await {
             Ok(tasks) => {
                 st.set_error(None);
-                tokio::select! {
-                    () = st.stopped() => {
-                        tasks.iter().for_each(JoinHandle::abort);
-                        break;
-                    }
-                    _ = changed.changed() => {
-                        tasks.iter().for_each(JoinHandle::abort);
-                        st.set_bound(vec![]);
-                    }
+                let stop = tokio::select! {
+                    () = st.stopped() => true,
+                    _ = changed.changed() => false,
+                };
+                close(tasks).await;
+                st.set_bound(vec![]);
+                if stop {
+                    break;
                 }
             }
             Err(e) => {
