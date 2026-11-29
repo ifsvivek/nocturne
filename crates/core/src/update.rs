@@ -6,7 +6,10 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
 
+/// The desktop app's manifest (installed 0.7.x apps read it too, so its format and place stay).
 pub const MANIFEST_URL: &str = "https://nocturne.ifsvivek.in/update/stable.json";
+/// The server's own manifest, read by `nocturne-server update`; the server is released apart from the app.
+pub const SERVER_MANIFEST_URL: &str = "https://nocturne.ifsvivek.in/update/server-stable.json";
 pub const CURRENT: &str = env!("CARGO_PKG_VERSION");
 const EVERY_SECS: u64 = 24 * 3600;
 const MAX_BYTES: usize = 64 * 1024;
