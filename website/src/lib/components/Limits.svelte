@@ -1,5 +1,5 @@
 <script>
-  import { VERSION, shipped } from "#lib/site.js";
+  import { VERSION, shipped, serverShipped } from "#lib/site.js";
   // From docs/ROADMAP.md and FEATURES.md: what 0.5.x does not do, and where it is still rough. Revisit at every release.
   const missing = [
     shipped("0.6.0")
@@ -13,7 +13,12 @@
     ...(shipped("0.7.5") ? [
       "The server is Linux only for now: it is not in the Windows and macOS previews",
       "No built-in Usenet downloader: Newznab results are found but not grabbed",
-      "Several users with their own rights: the server has one administrator account for now",
+      ...(serverShipped("0.8.0") ? [] : ["Several users with their own rights: the server has one administrator account for now"]),
+    ] : []),
+    ...(serverShipped("0.8.0") ? [
+      "Hardware decoding for transcodes: only encoding can use the graphics card, and that is opt-in",
+      "Text subtitles burned into the picture: they are always sent as separate files, which every app tried shows",
+      "Converting music: songs play as they are",
     ] : []),
     "X11 sessions: from 0.5, Linux needs Wayland",
     "Servers other than Jellyfin",
@@ -45,6 +50,11 @@
     ...(shipped("0.7.5") ? [
       "The torrent engine always uses peer exchange (PEX): the library it is built on has no switch for it.",
       "The library manager was tested end to end with stand-ins for indexers and torrents, not yet against a long-running real setup.",
+    ] : []),
+    ...(serverShipped("0.8.0") ? [
+      "Dolby Vision profile 5 files are converted as if they were HDR10, so their colours come out wrong.",
+      "The official phone apps were tried through the Jellyfin web client they load, in a browser, not yet on every phone and TV.",
+      "Pictures are public by id, as on a Jellyfin server, and search hints and Next Up of a user with an age limit are not filtered yet.",
     ] : []),
     "Couch mode has not been tried with a real gamepad or on a TV. Remote control was tried through the server, not yet from a phone app.",
     "The .deb and .rpm install from the apt and dnf repositories in clean containers, not yet on a full desktop install. On Ubuntu 24.04, video plays in an external mpv window.",

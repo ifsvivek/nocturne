@@ -15,7 +15,7 @@ const ALLOWED = new Set(["nocturne.ifsvivek.in", "jellyfin.org", "www.gpui.rs", 
 function build(released, version, server) {
   const out = join(mkdtempSync(join(tmpdir(), "nocturne-site-")), "site");
   const r = spawnSync(process.execPath, [join(ROOT, "node_modules/vite/bin/vite.js"), "build"], {
-    cwd: ROOT, encoding: "utf8", env: { ...process.env, SITE_OUT: out, NOCTURNE_RELEASED: String(released), ...(version ? { NOCTURNE_VERSION: version } : {}), ...(server ? { NOCTURNE_SERVER_VERSION: server } : {}) },
+    cwd: ROOT, encoding: "utf8", env: { ...process.env, SITE_OUT: out, NOCTURNE_RELEASED: String(released), ...(version ? { NOCTURNE_VERSION: version } : {}), ...(server ?? version ? { NOCTURNE_SERVER_VERSION: server ?? version } : {}) },
   });
   assert.equal(r.status, 0, r.stdout + r.stderr);
   return out;
@@ -211,6 +211,22 @@ test("0.7.6: app and server are released apart, each download points at its own 
   }
   // Before the split every download still points at the one vX.Y.Z release.
   for (const s of ["app-v", "server-v", "Server 0.7.5"]) assert.ok(!read(v075, "index.html").includes(s) && !read(v075, "repo.html").includes(s), `0.7.5 must not show: ${s}`);
+});
+
+test("server 0.8.0 copy (standalone media server, users and roles) appears only with SERVER_VERSION 0.8.0, without a mark", () => {
+  const text = (d, f) => read(d, f).replace(/&#39;/g, "'").replace(/&amp;/g, "&");
+  const NEW = ["Your own media server", "Family: users and roles", "No Jellyfin needed", "Can my kids have their own accounts?", "Will my phone app work without Jellyfin?", "Does it convert files my TV can't play?",
+    "Dolby Vision profile 5", "Hardware decoding for transcodes", "Text subtitles burned into the picture", "Roles and permissions", "every user's password hash"];
+  for (const s of NEW) {
+    assert.ok(text(v076, "index.html").includes(s), `server 0.8.0: ${s}`);
+    assert.ok(!text(v075, "index.html").includes(s), `0.7.5 must not show: ${s}`);
+  }
+  for (const s of ["Several users with their own rights", "Do the Jellyfin phone apps work without a Jellyfin server?"]) assert.ok(!text(v076, "index.html").includes(s), `server 0.8.0 must not show: ${s}`);
+  for (const k of ["32-users", "33-role", "34-server-library", "35-web-play", "36-home-server", "37-first-run-server"]) {
+    assert.ok(read(v076, "index.html").includes(k), `server 0.8.0 still: ${k}`);
+    assert.ok(!read(v075, "index.html").includes(k), `0.7.5 must not load: ${k}`);
+  }
+  assert.ok(!/Coming in/.test(read(v076, "index.html")));
 });
 
 test("content hygiene: no em dashes, no GPU model or compositor advice, every img has alt and size", () => {

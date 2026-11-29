@@ -11,11 +11,14 @@ export const SERVER_VERSION = String(process.env.NOCTURNE_SERVER_VERSION ?? cfg.
 // can describe the next release without claiming it is the one you download. No extra config: bumping VERSION at
 // release retires every mark for that version.
 const num = (v) => v.split(".").map(Number);
-export function shipped(v) {
-  const [a, b] = [num(VERSION), num(v)];
+const atLeast = (have, v) => {
+  const [a, b] = [num(have), num(v)];
   for (let i = 0; i < 3; i++) if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) > (b[i] ?? 0);
   return true;
-}
+};
+export const shipped = (v) => atLeast(VERSION, v);
+// The same gate for server features, against SERVER_VERSION (server 0.8.0 is the first released apart from the app).
+export const serverShipped = (v) => atLeast(SERVER_VERSION, v);
 // .deb and .rpm assets on the GitHub release (names from scripts/package.sh: confirm them at each release; fc45 is the
 // Fedora release the .rpm is built on). Before 0.4.0 ships they name 0.4.0 and the copy around them is marked.
 const PKG_VER = shipped("0.4.0") ? VERSION : "0.4.0";
@@ -98,6 +101,12 @@ const ALT = {
   "web-servers": "The dashboard's Servers page with the Add a server dialog: kind Jellyfin, address, and sign-in by password, Quick Connect or API key",
   "app-servers": "The app's Settings, NOCTURNE Servers: this computer's server online at version 0.7.5 with its modules, Use this server, Open dashboard and Install, and a field to add another server by address",
   "app-downloads": "The app's Server pages, Downloads: two films downloading with progress, Pause and Remove, and the DHT, local peer discovery and UPnP switches",
+  users: "The server dashboard's Users page: seven people with the roles Administrator, Guest, Teenagers, Member, Owner, Library manager and Restricted / Kids, their library access and parental limits, devices and last sign-in, with Add user and Invite",
+  role: "The dashboard's role editor for a custom role, Teenagers: permission switches by area with Risky marks, play, history and requests switched on, and a Can do and Cannot do summary",
+  "server-library": "The dashboard's Library after a scan of existing folders: twelve films and two shows, each with how many of its files are on disk, and Unmatched (0), Scan folders and Add title",
+  "web-play": "The Jellyfin web client playing a film from the NOCTURNE server's own library folder through its gateway, with the player controls shown",
+  "home-server": "The app's Home browsing a NOCTURNE server: a billboard of one of its films and the Latest in Movies row with posters from the server's scan",
+  "first-run-server": "Setup, step 2 of 5: Where is your media? Local folders, A Jellyfin server, A NOCTURNE server (chosen) or Both",
   "sections-crop": "Home of Living room: the server's home sections, each with On or Off and up and down arrows, view-only until server changes are on",
 };
 // Image props for one screenshot: src (largest), srcset, intrinsic size and alt, so layout never shifts.
