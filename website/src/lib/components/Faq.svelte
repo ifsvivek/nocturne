@@ -5,6 +5,7 @@
   const v052 = shipped("0.5.2");
   const v060 = shipped("0.6.0");
   const v070 = shipped("0.7.0");
+  const v075 = shipped("0.7.5");
   // [question, answer, version that ships it (marked until VERSION reaches it)]
   const flatpak = shipped("0.6.0") ? "Flatpak is not available yet" : "Flatpak is being evaluated";
   const items = [
@@ -32,6 +33,13 @@
     ...(v070 ? [
       ["Can my phone or TV app use NOCTURNE?", "It may. Switch on the gateway in Settings, Gateway and NOCTURNE answers as a Jellyfin server of its own, with all your servers and local folders as one library. Add that address in a Jellyfin app and sign in as nocturne or with Quick Connect. By default it listens on this computer only; the local network is opt-in. The project has not yet tried the official phone and TV apps, so expect rough edges."],
       ["Can NOCTURNE send requests to Radarr or Sonarr?", "Yes, if you connect your own in Settings, Requests and turn on adding requests there. Each request asks first, goes to the service you chose and shows its status afterwards. Without Seerr, requests can also stay in a list on your computer that marks a title Available once a source has it."],
+    ] : []),
+    ...(v075 ? [
+      ["Is there a web interface?", "Yes, for the server. nocturne-server has a dashboard on port 8100 for the library, downloads, requests, storage, servers and settings. Watching stays in the app, or in a Jellyfin app or the Jellyfin web client through the gateway."],
+      ["Can it download?", "Yes, with the server's downloads switched on, which they are not by default. Its built-in torrent engine fetches what the library manager chose and imports it into your library folders. Usenet results are found but not downloaded yet."],
+      ["Which indexers does it use?", "Only the ones you add: any Torznab or Newznab address, such as the ones Prowlarr or Jackett give you. NOCTURNE ships no indexers, trackers or site definitions, and keeps your indexer keys in the keyring."],
+      ["Does my phone app still work?", "Yes. A Jellyfin app keeps talking to your Jellyfin server as before, and with the server's gateway on it can also use NOCTURNE's address on port 8099, which shows every server and folder as one library. The Jellyfin web client works through it too."],
+      ["How do I run it on a NAS?", "Install only the nocturne-server package (pacman, apt or dnf) on a Linux NAS or home server, run nocturne-server install, and open the printed link with its setup code. To reach the dashboard from other computers, allow the local network in its settings. NAS systems that are not a regular Linux distribution are not supported yet."],
     ] : []),
     ["Does it work with other media servers?", "Not yet. Jellyfin is the first server type; local folders need no server at all."],
   ];
