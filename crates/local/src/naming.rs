@@ -174,7 +174,8 @@ fn show_from_dir(name: &str) -> (String, Option<u16>, ProviderIds) {
 }
 
 fn strip_year(s: &str) -> (String, Option<u16>) {
-    match re!(r"\s*[(\[]((?:19|20)\d{2})[)\]]\s*$").captures(s) {
+    // Trailing separators too: the prefix of "Show (2008) - S01E01.mkv" ends in " - ".
+    match re!(r"\s*[(\[]((?:19|20)\d{2})[)\]][\s._-]*$").captures(s) {
         Some(c) => (clean(&s[..c.get(0).unwrap().start()]), c[1].parse().ok()),
         None => (clean(s), None),
     }
@@ -393,6 +394,14 @@ mod tests {
         assert_eq!(v("Show/S01E01.mkv"), ep("Show", 1, 1, None, None));
         // dotted name keeps its dot when it has spaces
         assert_eq!(v("Mr. Robot S01E01.mkv"), ep("Mr. Robot", 1, 1, None, None));
+        // Sonarr's "Show (Year) - S01E01 - Title": the year leaves the name
+        let Parsed::Episode {
+            show, show_year, ..
+        } = v("Lost (2004)/Season 01/Lost (2004) - S01E02 - Pilot.mkv")
+        else {
+            panic!()
+        };
+        assert_eq!((show.as_str(), show_year), ("Lost", Some(2004)));
     }
 
     #[test]
