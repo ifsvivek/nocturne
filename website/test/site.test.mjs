@@ -182,8 +182,25 @@ test("0.7.5: the split packages (nocturne needs nocturne-server; headless takes 
   }
 });
 
+test("0.7.5 copy (the server, library manager, downloads) appears only from 0.7.5, without a mark", () => {
+  const text = (d, f) => read(d, f).replace(/&#39;/g, "'").replace(/&amp;/g, "&");
+  const NEW = ["The server", "Library manager and downloads", "Only your own indexers", "Is there a web interface?", "Can it download?", "Which indexers does it use?", "Does my phone app still work?", "How do I run it on a NAS?",
+    "The server is Linux only for now", "No built-in Usenet downloader", "peer exchange (PEX)", "Several users with their own rights", "Server downloads", "Library imports", "one-time code from the machine", "Your files are never changed or deleted."];
+  for (const s of NEW) {
+    assert.ok(text(v075, "index.html").includes(s), `0.7.5: ${s}`);
+    assert.ok(!text(v070, "index.html").includes(s), `0.7.0 must not show: ${s}`);
+  }
+  assert.ok(text(v070, "index.html").includes("Your files are never touched."));
+  for (const k of ["26-dashboard", "27-queue", "28-web-library", "29-web-servers", "30-app-servers", "31-app-downloads"]) {
+    assert.ok(read(v075, "index.html").includes(k), `0.7.5 still: ${k}`);
+    assert.ok(!read(v070, "index.html").includes(k), `0.7.0 must not load: ${k}`);
+  }
+  assert.ok(!/Coming in/.test(read(v075, "index.html")));
+  assert.ok(read(v075, "index.html").includes("Early software, version 0.7.5."));
+});
+
 test("content hygiene: no em dashes, no GPU model or compositor advice, every img has alt and size", () => {
-  for (const d of [off, on, prev, v04, v052, v060, v070]) for (const f of files(d).filter((f) => f.endsWith(".html"))) {
+  for (const d of [off, on, prev, v04, v052, v060, v070, v075]) for (const f of files(d).filter((f) => f.endsWith(".html"))) {
     const h = readFileSync(f, "utf8");
     assert.doesNotMatch(h, /\u2014|\u2013/, f);
     assert.doesNotMatch(h, /nvidia|nvdec|hyprland|geforce|radeon|\bRTX\b/i, f);
@@ -199,7 +216,7 @@ test("required copy, no JS, no inline style", () => {
   const h = read(off, "index.html");
   for (const s of ["YOUR MEDIA. YOUR NIGHT.", "not affiliated with or endorsed by Jellyfin", "GPL-3.0-or-later", "Copyright (C) 2026 ifsvivek", 'rel="canonical" href="https://nocturne.ifsvivek.in/"', "og:image", "og.jpg", "twitter:card"])
     assert.ok(h.includes(s), s);
-  for (const d of [off, on, prev, v04, v052, v060, v070]) for (const f of files(d).filter((f) => f.endsWith(".html"))) {
+  for (const d of [off, on, prev, v04, v052, v060, v070, v075]) for (const f of files(d).filter((f) => f.endsWith(".html"))) {
     assert.doesNotMatch(readFileSync(f, "utf8"), /<script\b|<style\b|\sstyle=/i, f);
   }
   // Other platforms may only be named as previews or planned, never as finished (0.4 ships unsigned Windows and macOS previews on the GitHub release).
@@ -211,7 +228,7 @@ test("required copy, no JS, no inline style", () => {
 });
 
 test("no external origins except upstream credit links", () => {
-  for (const d of [off, on, prev, v04, v052, v060, v070]) for (const f of own(d).filter((f) => /\.(html|css|svg|xml|txt)$/.test(f))) {
+  for (const d of [off, on, prev, v04, v052, v060, v070, v075]) for (const f of own(d).filter((f) => /\.(html|css|svg|xml|txt)$/.test(f))) {
     for (const m of readFileSync(f, "utf8").replace(/\/\*![\s\S]*?\*\//g, "").matchAll(/https?:\/\/([^\s"'<>)\\/]+)/g)) assert.ok(ALLOWED.has(m[1]), `${f}: ${m[1]}`);
   }
 });

@@ -8,6 +8,11 @@
     ["Server writes", "One setting, off by default, gates every change: playback progress, watched and favourite flags, your own password, your home sections on a server and all admin actions."],
     ...(shipped("0.6.0") ? [["Requests", "A request goes only to your Seerr server, after a confirmation and only with Allow requests on, which is off by default. It is not a change to a media server and does not use the server-changes setting."]] : []),
     ...(shipped("0.7.0") ? [["Gateway", "Off by default. When on, it listens on this computer only until you choose the local network, and over the internet only with your own HTTPS certificate. No server token, address or file path ever reaches an app, apps get their own revocable sign-in, and with server changes off a request that would change a server is refused. Remote control is a separate switch, also off. Radarr and Sonarr keys stay in the keyring and every request to them asks first."]] : []),
+    ...(shipped("0.7.5") ? [
+      ["Server downloads", "Off by default. NOCTURNE ships no indexers or trackers: it searches only the Torznab and Newznab addresses you add, and with downloads off nothing is downloaded or shared and no peer is contacted."],
+      ["Library imports", "Files go only below a library folder you chose, by hardlink or copy. An import never overwrites or deletes a file it did not put there itself, and an upgrade removes its own old file only after the new one is in place."],
+      ["Server access", "The server listens on two ports, 8100 for the dashboard and 8099 for the gateway, both on this computer only until you allow more. Creating the administrator over the network needs a one-time code from the machine, sign-in is rate-limited, and every session and API key can be revoked."],
+    ] : []),
     ["Several servers", "Each server keeps its own sign-in, and a change goes only to the server the item came from.", "0.3.0"],
     ["Admin actions", "Also need an administrator account and a confirmation dialog."],
     ["Sign-in", "Every server token lives in the system keyring (Secret Service), never in a file."],
@@ -33,7 +38,7 @@
           <span class="grid place-items-center border-r-2 border-ink px-[clamp(14px,3vw,30px)] text-[clamp(2.6rem,1.6rem+4vw,5rem)] leading-none font-bold tracking-[-0.03em]" aria-hidden="true">RO</span>
           <div class="p-[clamp(16px,3vw,28px)]">
             <h2 id="safety-h" class="m-0 text-[clamp(1.5rem,1.1rem+1.8vw,2.6rem)] leading-none font-bold tracking-[0.12em] uppercase">Read-only</h2>
-            <p class="m-0 mt-3 text-balance text-[clamp(0.72rem,0.68rem+0.2vw,0.85rem)] font-medium tracking-[0.16em] text-ink-2 uppercase">Your files are never touched. Nothing on a server changes until you allow it.</p>
+            <p class="m-0 mt-3 text-balance text-[clamp(0.72rem,0.68rem+0.2vw,0.85rem)] font-medium tracking-[0.16em] text-ink-2 uppercase">{shipped("0.7.5") ? "Your files are never changed or deleted. Nothing on a server changes until you allow it." : "Your files are never touched. Nothing on a server changes until you allow it."}</p>
           </div>
         </div>
         <p class="m-0 mt-1 border-t-2 border-ink py-2 text-center text-[0.68rem] font-medium tracking-[0.3em] uppercase">One switch. Off by default.</p>
