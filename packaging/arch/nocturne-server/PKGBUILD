@@ -1,7 +1,7 @@
 # Maintainer: ifsvivek
 # The headless server, released apart from the app (packaging/arch/nocturne/PKGBUILD) under tags server-vX.Y.Z; see docs/PACKAGING.md "Releasing".
 pkgname=nocturne-server
-pkgver=0.7.5
+pkgver=0.8.0
 pkgrel=1
 pkgdesc='NOCTURNE server: headless library manager, downloads, requests, gateway and storage behind one API'
 arch=(x86_64)

@@ -4,6 +4,10 @@ Changes to `nocturne-server`, released under tags `server-vX.Y.Z`. The desktop a
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-11-30
+
+NOCTURNE server becomes a media server of its own: it scans your folders, fetches details and artwork, converts what a device cannot play, serves the Jellyfin apps with no Jellyfin installed, and gives every person in the house their own account and role.
+
 ### Added
 - users with roles. Owner, Administrator, Library manager, Member, Restricted / Kids and Guest are built in, and you can make your own roles from permissions. Each user has their own library access, parental limit and request quota; you can disable, sign out, reset or delete them, and invite people with a one-time link where they choose their own password.
 - Jellyfin apps sign in with each person's own NOCTURNE server account (password, Quick Connect or their own API key) and see only their libraries within their parental limit, with their own watched, resume and favourites. Remote control reaches only your own devices unless your role allows everyone's. The gateway account of 0.7 becomes a user of its own, and its phones and TVs stay signed in.

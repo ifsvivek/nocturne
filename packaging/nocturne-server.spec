@@ -4,7 +4,7 @@
 %global __os_install_post %{nil}
 
 Name:           nocturne-server
-Version:        %{?pkgver}%{!?pkgver:0.7.5}
+Version:        %{?pkgver}%{!?pkgver:0.8.0}
 Release:        1%{?dist}
 Summary:        NOCTURNE headless media server
 License:        GPL-3.0-or-later

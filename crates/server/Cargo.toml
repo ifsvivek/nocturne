@@ -2,7 +2,7 @@
 name = "nocturne-server"
 description = "NOCTURNE server: one headless process with independently enabled modules (library manager, downloads, requests, gateway, storage) behind one REST + WebSocket API"
 # The server's own release version (tags server-vX.Y.Z, crates/server/CHANGELOG.md), independent of the app's workspace version; see docs/PACKAGING.md "Versions".
-version = "0.7.5"
+version = "0.8.0"
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
