@@ -3,6 +3,7 @@ use crate::auth::{QuickConnect, Tokens, Users};
 use crate::config::{Config, Paths};
 use crate::idmap::IdMap;
 use crate::limits::Limits;
+use crate::policy::{Account, Directory};
 use nocturne_core::gateway::{SourceStatus, Status};
 use nocturne_core::profile::{ProfileKind, Sources};
 use nocturne_core::source::SourceId;
@@ -143,6 +144,8 @@ pub struct Inner {
     bound: watch::Sender<Vec<SocketAddr>>,
     error: Mutex<Option<String>>,
     ext: Mutex<HashMap<TypeId, Arc<dyn Any + Send + Sync>>>,
+    /// The embedding server's accounts; `None`: the one `users.toml` account.
+    dir: RwLock<Option<Arc<dyn Directory>>>,
 }
 
 /// Cheap to clone. Dereferences to [`Inner`], so `state.users`, `state.tokens`, `state.ids`, `state.limits` work directly.
@@ -206,6 +209,7 @@ impl State {
             bound,
             error: Mutex::new(None),
             ext: Mutex::new(HashMap::new()),
+            dir: RwLock::new(None),
         })))
     }
 
@@ -213,9 +217,50 @@ impl State {
         self.cfg.read().unwrap().clone()
     }
 
-    /// The sources as of the last refresh, in priority order. Holds server tokens: pass `Secret::expose` only into an `Authorization` header.
+    /// Let the embedding server's users sign in instead of the `users.toml` account (its tokens keep working when the server has an account with its user id).
+    pub fn set_directory(&self, d: Option<Arc<dyn Directory>>) {
+        *self.dir.write().unwrap() = d;
+    }
+
+    pub fn directory(&self) -> Option<Arc<dyn Directory>> {
+        self.dir.read().unwrap().clone()
+    }
+
+    /// The account a token belongs to (`""`: a token from before accounts, which is the `users.toml` account's).
+    pub fn account(&self, id: &str) -> Option<Account> {
+        let legacy = self.users.user_id();
+        let id = if id.is_empty() { legacy.as_str() } else { id };
+        match self.directory() {
+            Some(d) => d.get(id),
+            None => (id == legacy).then(|| Account::full(legacy.clone(), self.users.name())),
+        }
+    }
+
+    /// The account with this name and password.
+    pub async fn sign_in(&self, name: &str, pw: &str) -> Option<Account> {
+        match self.directory() {
+            Some(d) => d.verify(name, pw).await,
+            None => self
+                .users
+                .verify(name, pw)
+                .await
+                .then(|| Account::full(self.users.user_id(), self.users.name())),
+        }
+    }
+
+    pub fn record(&self, kind: &str, who: &str, text: &str, ip: Option<std::net::IpAddr>) {
+        if let Some(d) = self.directory() {
+            d.record(kind, who, text, ip);
+        }
+    }
+
+    /// The sources as of the last refresh, in priority order: inside a request only those its account may see. Holds server tokens: pass `Secret::expose` only into an `Authorization` header.
     pub fn upstreams(&self) -> Arc<Vec<Upstream>> {
-        self.upstreams.read().unwrap().clone()
+        let all = self.upstreams.read().unwrap().clone();
+        match crate::policy::current().and_then(|a| a.sources) {
+            Some(ok) => Arc::new(all.iter().filter(|u| ok.contains(&u.id)).cloned().collect()),
+            None => all,
+        }
     }
 
     /// Replace the sources without the keyring (tests that run the gateway against throwaway servers).

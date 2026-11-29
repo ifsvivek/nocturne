@@ -194,7 +194,7 @@ pub async fn fan_out<T: Send + 'static, F: Future<Output = T> + Send + 'static>(
 ) -> Vec<T> {
     let mut set = tokio::task::JoinSet::new();
     for (i, f) in futs.into_iter().enumerate() {
-        set.spawn(async move { (i, f.await) });
+        set.spawn(crate::policy::carry(async move { (i, f.await) }));
     }
     let mut out: Vec<(usize, T)> = vec![];
     while let Some(r) = set.join_next().await {
@@ -361,7 +361,7 @@ pub struct Rw {
 pub fn rw(st: &State) -> Rw {
     Rw {
         server_id: st.users.server_id(),
-        user_id: st.users.user_id(),
+        user_id: crate::auth::me_account(st).id,
     }
 }
 
@@ -426,6 +426,10 @@ pub fn finish(st: &State, groups: Vec<Group>, token: Option<&str>) -> Vec<Value>
         let Some(pref) = g.copies.first() else {
             continue;
         };
+        // Above the account's parental limit: not shown anywhere (lists, details, next up).
+        if !crate::policy::allowed(&pref.dto) {
+            continue;
+        }
         let multi = g.copies.len() > 1;
         let members: Vec<Member> = g
             .copies
@@ -483,7 +487,8 @@ pub fn finish(st: &State, groups: Vec<Group>, token: Option<&str>) -> Vec<Value>
             .copies
             .iter()
             .map(|c| CopyData {
-                ud: c.dto.get("UserData"),
+                // The sources' own watched state belongs to whoever owns it (policy::Account::shared).
+                ud: c.dto.get("UserData").filter(|_| crate::policy::shared()),
                 runtime: runtime_of(&c.dto),
             })
             .collect();

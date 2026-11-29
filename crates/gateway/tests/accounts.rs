@@ -1,0 +1,340 @@
+//! Several accounts through a host [`Directory`] (what the NOCTURNE server gives the gateway): each signs in with their own password, sees their own record, controls only their own devices unless allowed everyone's, sees only their sources, and is out the moment the host drops them. Legacy tokens stay the `users.toml` account's.
+use nocturne_core::gateway::GatewaySettings;
+use nocturne_core::source::SourceId;
+use nocturne_gateway::config::{Config, Paths};
+use nocturne_gateway::policy::{self, Account, BoxFut, Directory};
+use nocturne_gateway::server;
+use nocturne_gateway::state::{State, UpKind, UpState, Upstream};
+use serde_json::{Value, json};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+/// Accounts by name; password = name + "-pw". `gone` names are dropped (disabled).
+#[derive(Default)]
+struct Dir {
+    accounts: Vec<Account>,
+    gone: Mutex<Vec<String>>,
+    log: Mutex<Vec<(String, String)>>,
+}
+
+impl Directory for Dir {
+    fn verify<'a>(&'a self, name: &'a str, pw: &'a str) -> BoxFut<'a, Option<Account>> {
+        Box::pin(async move {
+            let a = self.accounts.iter().find(|a| a.name == name)?;
+            (pw == format!("{name}-pw")).then(|| a.clone())
+        })
+    }
+    fn get(&self, id: &str) -> Option<Account> {
+        let a = self.accounts.iter().find(|a| a.id == id)?;
+        (!self.gone.lock().unwrap().contains(&a.name)).then(|| a.clone())
+    }
+    fn record(&self, kind: &str, who: &str, _: &str, _: Option<std::net::IpAddr>) {
+        self.log.lock().unwrap().push((kind.into(), who.into()));
+    }
+}
+
+// Jellyfin user ids are 32 hex digits; made at run time so no token-like literal sits in the tree.
+fn alice_id() -> String {
+    "a".repeat(32)
+}
+fn bob_id() -> String {
+    "b".repeat(32)
+}
+
+fn account(id: &str, name: &str, control_all: bool) -> Account {
+    let mut a = Account::full(id.into(), name.into());
+    a.control_all = control_all;
+    a.shared = control_all;
+    a
+}
+
+struct Gw {
+    st: State,
+    base: String,
+    http: reqwest::Client,
+    dir: Arc<Dir>,
+    _d: tempfile::TempDir,
+}
+
+async fn start() -> Gw {
+    let d = tempfile::tempdir().unwrap();
+    let paths = Paths {
+        data: d.path().join("data"),
+        runtime: None,
+        settings: None,
+        sources: None,
+    };
+    let cfg = Config {
+        gw: GatewaySettings {
+            port: 0,
+            remote_control: true,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let st = State::open(paths, cfg).unwrap();
+    let mut bob = account(&bob_id(), "bob", false);
+    bob.sources = Some(vec![SourceId(2)]);
+    let dir = Arc::new(Dir {
+        accounts: vec![account(&alice_id(), "alice", true), bob],
+        ..Default::default()
+    });
+    st.set_directory(Some(dir.clone()));
+    tokio::spawn(server::run(st.clone()));
+    let addrs = tokio::time::timeout(Duration::from_secs(5), st.wait_listening())
+        .await
+        .unwrap();
+    Gw {
+        st,
+        base: format!("http://127.0.0.1:{}", addrs[0].port()),
+        http: reqwest::Client::new(),
+        dir,
+        _d: d,
+    }
+}
+
+impl Gw {
+    async fn login(&self, name: &str, dev: &str) -> (u16, String) {
+        let r = self
+            .http
+            .post(format!("{}/Users/AuthenticateByName", self.base))
+            .header(
+                "Authorization",
+                format!(
+                    r#"MediaBrowser Client="T", Device="{dev}", DeviceId="{dev}", Version="1""#
+                ),
+            )
+            .json(&json!({"Username": name, "Pw": format!("{name}-pw")}))
+            .send()
+            .await
+            .unwrap();
+        let code = r.status().as_u16();
+        let v: Value = r.json().await.unwrap_or_default();
+        (code, v["AccessToken"].as_str().unwrap_or("").to_string())
+    }
+    async fn call(&self, m: &str, tok: &str, path: &str, body: Option<Value>) -> (u16, Value) {
+        let mut r = self
+            .http
+            .request(m.parse().unwrap(), format!("{}{path}", self.base))
+            .header("Authorization", format!(r#"MediaBrowser Token="{tok}""#));
+        if let Some(b) = body {
+            r = r.json(&b);
+        }
+        let r = r.send().await.unwrap();
+        (r.status().as_u16(), r.json().await.unwrap_or_default())
+    }
+    async fn socket(&self, tok: &str) -> tokio_tungstenite::WebSocketStream<reqwest::Upgraded> {
+        let r = self
+            .http
+            .get(format!("{}/socket", self.base))
+            .header("Authorization", format!(r#"MediaBrowser Token="{tok}""#))
+            .header("Connection", "Upgrade")
+            .header("Upgrade", "websocket")
+            .header("Sec-WebSocket-Version", "13")
+            .header("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status().as_u16(), 101);
+        tokio_tungstenite::WebSocketStream::from_raw_socket(
+            r.upgrade().await.unwrap(),
+            tokio_tungstenite::tungstenite::protocol::Role::Client,
+            None,
+        )
+        .await
+    }
+}
+
+#[tokio::test]
+async fn each_account_signs_in_as_itself_and_controls_only_its_own_devices() {
+    let g = start().await;
+    let wrong = g
+        .http
+        .post(format!("{}/Users/AuthenticateByName", g.base))
+        .json(&json!({"Username": "alice", "Pw": "bob-pw"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(wrong.status().as_u16(), 401, "wrong password");
+    let (code, ta) = g.login("alice", "a1").await;
+    assert_eq!(code, 200);
+    let (_, tb) = g.login("bob", "b1").await;
+    let (_, tb2) = g.login("bob", "b2").await;
+    let (_, me) = g.call("GET", &tb, "/Users/Me", None).await;
+    assert_eq!(
+        (me["Name"].as_str(), me["Id"].as_str()),
+        (Some("bob"), Some(bob_id().as_str()))
+    );
+    let (code, _) = g
+        .call("GET", &tb, &format!("/Users/{}", alice_id()), None)
+        .await;
+    assert_eq!(code, 404, "another user's record is not theirs to read");
+    assert!(
+        g.dir
+            .log
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(k, w)| k == "signin" && w == "bob")
+            && g.dir
+                .log
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|(k, w)| k == "signin_failed" && w == "alice"),
+        "sign-ins reach the host's activity log"
+    );
+
+    // Everyone's devices online.
+    let caps = json!({"PlayableMediaTypes": ["Video"], "SupportedCommands": ["DisplayMessage"], "SupportsMediaControl": true});
+    let mut sockets = vec![];
+    for t in [&ta, &tb, &tb2] {
+        assert_eq!(
+            g.call("POST", t, "/Sessions/Capabilities/Full", Some(caps.clone()))
+                .await
+                .0,
+            204
+        );
+        sockets.push(g.socket(t).await);
+    }
+    let (_, all) = g.call("GET", &ta, "/Sessions", None).await;
+    let (_, bobs) = g.call("GET", &tb, "/Sessions", None).await;
+    let names = |v: &Value| -> Vec<String> {
+        let mut n: Vec<String> = v
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["DeviceId"].as_str().unwrap().to_string())
+            .collect();
+        n.sort();
+        n
+    };
+    assert_eq!(names(&all), ["a1", "b1", "b2"], "alice may see everyone");
+    assert_eq!(names(&bobs), ["b1", "b2"], "bob sees his own devices only");
+    let id_of = |v: &Value, dev: &str| {
+        v.as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["DeviceId"] == dev)
+            .unwrap()["Id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let alice_session = id_of(&all, "a1");
+    let bob2 = id_of(&bobs, "b2");
+    let msg = Some(json!({"Text": "hi"}));
+    assert_eq!(
+        g.call(
+            "POST",
+            &tb,
+            &format!("/Sessions/{alice_session}/Message"),
+            msg.clone()
+        )
+        .await
+        .0,
+        403
+    );
+    assert_eq!(
+        g.call(
+            "POST",
+            &tb,
+            &format!("/Sessions/{bob2}/Message"),
+            msg.clone()
+        )
+        .await
+        .0,
+        204
+    );
+    assert_eq!(
+        g.call("POST", &ta, &format!("/Sessions/{bob2}/Message"), msg)
+            .await
+            .0,
+        204
+    );
+    drop(sockets);
+
+    // The host drops bob: his tokens stop at once.
+    g.dir.gone.lock().unwrap().push("bob".into());
+    assert_eq!(g.call("GET", &tb, "/Users/Me", None).await.0, 401);
+    assert_eq!(g.call("GET", &ta, "/Users/Me", None).await.0, 200);
+    g.st.stop();
+}
+
+#[tokio::test]
+async fn quick_connect_signs_in_as_the_approver() {
+    let g = start().await;
+    let (_, tb) = g.login("bob", "b1").await;
+    let r: Value = g
+        .http
+        .post(format!("{}/QuickConnect/Initiate", g.base))
+        .header(
+            "Authorization",
+            r#"MediaBrowser Client="TV", Device="TV", DeviceId="tv", Version="1""#,
+        )
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let (code, secret) = (
+        r["Code"].as_str().unwrap().to_string(),
+        r["Secret"].as_str().unwrap().to_string(),
+    );
+    assert_eq!(
+        g.call(
+            "POST",
+            &tb,
+            &format!("/QuickConnect/Authorize?code={code}"),
+            None
+        )
+        .await
+        .0,
+        200
+    );
+    let v: Value = g
+        .http
+        .post(format!("{}/Users/AuthenticateWithQuickConnect", g.base))
+        .json(&json!({"Secret": secret}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(v["User"]["Name"], "bob");
+    let tv = v["AccessToken"].as_str().unwrap();
+    assert_eq!(g.call("GET", tv, "/Users/Me", None).await.1["Name"], "bob");
+    g.st.stop();
+}
+
+#[tokio::test]
+async fn an_account_sees_only_its_sources_and_old_tokens_stay_the_legacy_accounts() {
+    let g = start().await;
+    let up = |id: u32| Upstream {
+        id: SourceId(id),
+        label: format!("s{id}"),
+        kind: UpKind::Local {
+            roots: vec![],
+            index: None,
+        },
+        state: UpState::Ready,
+    };
+    g.st.set_upstreams(vec![up(1), up(2), up(3)]);
+    let bob = g.dir.get(&bob_id()).unwrap();
+    let seen: Vec<u32> = policy::scope(bob, async {
+        g.st.upstreams().iter().map(|u| u.id.0).collect()
+    })
+    .await;
+    assert_eq!(seen, [2]);
+    assert_eq!(g.st.upstreams().len(), 3, "outside a request: every source");
+    // A token from before accounts belongs to users.toml's account, which this host does not know: refused.
+    let (old, _) = g.st.tokens.mint(&Default::default());
+    assert_eq!(g.call("GET", &old, "/Users/Me", None).await.0, 401);
+    // Without a host the same token is the standalone account.
+    g.st.set_directory(None);
+    let (_, me) = g.call("GET", &old, "/Users/Me", None).await;
+    assert_eq!(me["Name"], "nocturne");
+    g.st.stop();
+}

@@ -5,7 +5,7 @@
 //! ponytail: plain UDP broadcast only; mDNS (`_nocturne._tcp`) when a client needs it across subnets.
 use crate::api::{ApiErr, ApiResult};
 use crate::auth::Caller;
-use crate::module::{ApiRouter, BoxFut, Module};
+use crate::module::{ApiRouter, BoxFut, Module, Perm};
 use crate::state::Shared;
 use axum::extract::State;
 use axum::{Extension, Json};
@@ -182,7 +182,7 @@ impl Module for Discovery {
     }
 
     fn routes(&self, r: ApiRouter) -> ApiRouter {
-        r.get("/servers", servers)
+        r.get("/servers", Perm::SourcesManage, servers)
     }
 
     fn start<'a>(&'a self, sh: &'a Shared) -> BoxFut<'a, Result<(), String>> {
@@ -220,7 +220,7 @@ async fn servers(
     State(sh): State<Shared>,
     Extension(c): Extension<Caller>,
 ) -> ApiResult<Vec<Found>> {
-    if !c.admin() {
+    if !c.has(Perm::SourcesManage) {
         return Err(ApiErr::forbidden("only an administrator scans the network"));
     }
     let cfg: DiscoveryCfg = sh.cfg().section(NAME);

@@ -3,7 +3,7 @@
 //! The read handle works whether or not the module runs (the gateway and the library module need the sources even with this module's routes off): [`list`] gives every source with its token, [`subscribe`] tells when the list changed. The module itself adds the management routes and the health checks.
 use crate::api::{ApiErr, ApiResult, ok, saved};
 use crate::auth::Caller;
-use crate::module::{ApiRouter, BoxFut, Module};
+use crate::module::{ApiRouter, BoxFut, Module, Perm};
 use crate::rec;
 use crate::state::{Shared, now};
 use axum::extract::{Path, State};
@@ -571,7 +571,7 @@ pub fn import_app_accounts(sh: &Shared) -> usize {
 // ---------------------------------------------------------------- routes
 
 fn admin(c: &Caller) -> Result<(), ApiErr> {
-    if c.admin() {
+    if c.has(Perm::SourcesManage) {
         Ok(())
     } else {
         Err(ApiErr::forbidden("only an administrator manages sources"))
@@ -902,15 +902,15 @@ impl Module for Sources {
     }
 
     fn routes(&self, r: ApiRouter) -> ApiRouter {
-        r.get("", get_list)
-            .post("", add)
-            .post("/quickconnect", qc_start)
-            .post("/quickconnect/complete", qc_finish)
-            .get("/{id}", get_one)
-            .put("/{id}", patch)
-            .delete("/{id}", remove)
-            .post("/{id}/signin", re_sign_in)
-            .post("/{id}/check", check_one)
+        r.get("", Perm::SourcesManage, get_list)
+            .post("", Perm::SourcesManage, add)
+            .post("/quickconnect", Perm::SourcesManage, qc_start)
+            .post("/quickconnect/complete", Perm::SourcesManage, qc_finish)
+            .get("/{id}", Perm::SourcesManage, get_one)
+            .put("/{id}", Perm::SourcesManage, patch)
+            .delete("/{id}", Perm::SourcesManage, remove)
+            .post("/{id}/signin", Perm::SourcesManage, re_sign_in)
+            .post("/{id}/check", Perm::SourcesManage, check_one)
     }
 
     fn start<'a>(&'a self, sh: &'a Shared) -> BoxFut<'a, Result<(), String>> {

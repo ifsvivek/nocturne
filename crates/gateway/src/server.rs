@@ -254,8 +254,13 @@ async fn gate(
         return status_json(StatusCode::TOO_MANY_REQUESTS, "Too many requests");
     }
     let mut ci: ClientInfo = client_info(req.headers(), req.uri().query());
+    let mut account = None;
     if access != Access::Public {
         let Some(rec) = ci.token.as_deref().and_then(|t| st.tokens.lookup(t)) else {
+            return status_json(StatusCode::UNAUTHORIZED, "Unauthorized");
+        };
+        // The account is looked up per request: a disabled or deleted user, or one who lost media.play, is out at once.
+        let Some(a) = st.account(&rec.user) else {
             return status_json(StatusCode::UNAUTHORIZED, "Unauthorized");
         };
         if !st.limits.token.allow(&rec.id, now) {
@@ -264,18 +269,27 @@ async fn gate(
         if access == Access::Remote && !cfg.gw.remote_control {
             return status_json(StatusCode::FORBIDDEN, "Remote control is off");
         }
-        req.extensions_mut().insert(AuthCtx::from(rec));
+        let mut ctx = AuthCtx::from(rec);
+        ctx.user = a.id.clone();
+        req.extensions_mut().insert(ctx);
+        account = Some(a);
     }
     // Handlers never see the client's token: nothing downstream can forward or log it by accident.
     ci.token = None;
     req.extensions_mut().insert(ci);
-    if streaming {
-        next.run(req).await
-    } else {
-        match tokio::time::timeout(REQUEST_TIMEOUT, next.run(req)).await {
-            Ok(r) => r,
-            Err(_) => status_json(StatusCode::GATEWAY_TIMEOUT, "Timed out"),
+    let run = async move {
+        if streaming {
+            next.run(req).await
+        } else {
+            match tokio::time::timeout(REQUEST_TIMEOUT, next.run(req)).await {
+                Ok(r) => r,
+                Err(_) => status_json(StatusCode::GATEWAY_TIMEOUT, "Timed out"),
+            }
         }
+    };
+    match account {
+        Some(a) => crate::policy::scope(a, run).await,
+        None => run.await,
     }
 }
 

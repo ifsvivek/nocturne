@@ -4,10 +4,13 @@
 //!
 //! 1. A struct implementing [`Module`] in `src/modules/<name>.rs`, one line in `modules::all()`.
 //! 2. Config: a `#[serde(default)]` struct with `pub enabled: bool`, read with `sh.cfg().section::<MyCfg>("<name>")` (written back with `set_section`).
-//! 3. Routes: [`Module::routes`] with [`ApiRouter`]; paths are relative to `/api/v1/<name>` (`""` is the prefix itself). They sit behind the shared auth (handlers get `Extension<Caller>`) and answer 503 while the module is not running. Document each in `docs/api/openapi.yaml` (the `openapi` test fails otherwise) and note it in `docs/api/CHANGES.md`.
+//! 3. Routes: [`Module::routes`] with [`ApiRouter`]; paths are relative to `/api/v1/<name>` (`""` is the prefix itself), and each names what it needs: `r.get("/x", Perm::LibraryManage, h)` (or `Need::SignedIn` for a route that scopes to the caller's own data, `Need::Public` for none). They sit behind the shared auth (handlers get `Extension<Caller>`) and answer 503 while the module is not running. Document each in `docs/api/openapi.yaml` (the `openapi` test fails otherwise) and note it in `docs/api/CHANGES.md`.
 //! 4. State: fields of the struct (behind a `Mutex`), or `sh.ext::<T>()` for something other modules or routes need, `sh.db` with your own [`crate::db::Rec`] tables (`rec!`), `sh.secrets` for keys.
 //! 5. Events: `sh.publish(Event::...)` or `sh.module_event(name, kind, data)`; they reach every `/api/v1/events` client.
 //! 6. Background work: spawn tasks in `start` that end on `sh.stopped()` or on your own stop signal from `stop`.
+use crate::api::ApiErr;
+use crate::auth::Caller;
+pub use crate::perm::{Need, Perm};
 use crate::state::Shared;
 use axum::Router;
 use axum::handler::Handler;
@@ -159,11 +162,39 @@ impl Registry {
     }
 }
 
-/// Routes plus the list of what was registered (checked against the OpenAPI document by a test).
+/// One registered route: method, full path, what it needs.
+pub type RouteInfo = (&'static str, String, Need);
+
+/// Routes plus the list of what was registered (checked against the OpenAPI document by a test). Every route states what it needs ([`Need`]): a permission, any signed-in user, or nothing; the check runs before the handler.
 pub struct ApiRouter {
     base: String,
     pub(crate) router: Router<Shared>,
-    pub(crate) routes: Vec<(&'static str, String)>,
+    pub(crate) routes: Vec<RouteInfo>,
+}
+
+/// The per-route check: `Public` passes; otherwise a caller (set by the auth layer) with the permission.
+async fn require(
+    need: Need,
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    let deny = match (need, req.extensions().get::<Caller>()) {
+        (Need::Public, _) => None,
+        (_, None) => Some(ApiErr(
+            axum::http::StatusCode::UNAUTHORIZED,
+            "sign in or send an API key".into(),
+        )),
+        (Need::Perm(p), Some(c)) if !c.has(p) => Some(ApiErr::forbidden(format!(
+            "this needs the permission {}",
+            p.id()
+        ))),
+        _ => None,
+    };
+    match deny {
+        Some(e) => e.into_response(),
+        None => next.run(req).await,
+    }
 }
 
 impl ApiRouter {
@@ -175,23 +206,62 @@ impl ApiRouter {
         }
     }
 
-    fn add(mut self, method: &'static str, path: &str, mr: MethodRouter<Shared>) -> Self {
+    fn add(
+        mut self,
+        method: &'static str,
+        path: &str,
+        need: Need,
+        mr: MethodRouter<Shared>,
+    ) -> Self {
         let full = format!("{}{path}", self.base);
+        let mr = mr.route_layer(axum::middleware::from_fn(move |req, next| {
+            require(need, req, next)
+        }));
         self.router = self.router.route(&full, mr);
-        self.routes.push((method, full));
+        self.routes.push((method, full, need));
         self
     }
 
-    pub fn get<H: Handler<T, Shared>, T: 'static>(self, path: &str, h: H) -> Self {
-        self.add("get", path, get(h))
+    pub fn get<H: Handler<T, Shared>, T: 'static>(
+        self,
+        path: &str,
+        need: impl Into<Need>,
+        h: H,
+    ) -> Self {
+        self.add("get", path, need.into(), get(h))
     }
-    pub fn post<H: Handler<T, Shared>, T: 'static>(self, path: &str, h: H) -> Self {
-        self.add("post", path, post(h))
+    pub fn post<H: Handler<T, Shared>, T: 'static>(
+        self,
+        path: &str,
+        need: impl Into<Need>,
+        h: H,
+    ) -> Self {
+        self.add("post", path, need.into(), post(h))
     }
-    pub fn put<H: Handler<T, Shared>, T: 'static>(self, path: &str, h: H) -> Self {
-        self.add("put", path, put(h))
+    /// A POST whose body may be up to 256 MiB (a backup) instead of the usual 2 MiB.
+    pub fn post_large<H: Handler<T, Shared>, T: 'static>(
+        self,
+        path: &str,
+        need: impl Into<Need>,
+        h: H,
+    ) -> Self {
+        let mr = post(h).layer(axum::extract::DefaultBodyLimit::max(256 << 20));
+        self.add("post", path, need.into(), mr)
     }
-    pub fn delete<H: Handler<T, Shared>, T: 'static>(self, path: &str, h: H) -> Self {
-        self.add("delete", path, delete(h))
+    pub fn put<H: Handler<T, Shared>, T: 'static>(
+        self,
+        path: &str,
+        need: impl Into<Need>,
+        h: H,
+    ) -> Self {
+        self.add("put", path, need.into(), put(h))
+    }
+    pub fn delete<H: Handler<T, Shared>, T: 'static>(
+        self,
+        path: &str,
+        need: impl Into<Need>,
+        h: H,
+    ) -> Self {
+        self.add("delete", path, need.into(), delete(h))
     }
 }
