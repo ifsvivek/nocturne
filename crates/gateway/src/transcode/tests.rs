@@ -366,6 +366,7 @@ fn spec_args(m: &Media, plan: &Plan, hw: HwAccel, start: u32) -> Vec<String> {
         render_node: Some(Path::new("/dev/dri/renderD129")),
         start,
         dir: Path::new("/cache/100%/abcdef0123456789"),
+        threads: 3,
     };
     args(&s)
         .into_iter()
@@ -405,6 +406,16 @@ fn ffmpeg_arguments_for_an_hdr_seek_with_burn_in() {
     };
     let a = spec_args(&m, &plan, HwAccel::None, 5);
     assert_eq!(after(&a, "-ss"), "30");
+    // Threads are capped for decoding, filters and the encoder (ffmpeg used every CPU).
+    assert_eq!(after(&a, "-filter_threads"), "3");
+    assert_eq!(after(&a, "-threads"), "3");
+    assert_eq!(a.iter().filter(|x| *x == "-threads").count(), 2, "{a:?}");
+    assert!(Settings::default().threads() >= 2);
+    let mine = Settings {
+        threads: 5,
+        ..Default::default()
+    };
+    assert_eq!(mine.threads(), 5);
     assert_eq!(
         after(&a, "-i"),
         "file:/media/Film -i x.mkv",
