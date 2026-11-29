@@ -397,6 +397,7 @@ paths:
       requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/Library"}}}}
       responses:
         "200": {description: created, content: {application/json: {schema: {$ref: "#/components/schemas/Saved"}}}}
+        "409": {description: the root is the same as, inside or above another library's root}
   /api/v1/library/libraries/{id}:
     put:
       x-permission: library.manage
@@ -405,6 +406,7 @@ paths:
       requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/Library"}}}}
       responses:
         "200": {description: ok, content: {application/json: {schema: {$ref: "#/components/schemas/Saved"}}}}
+        "409": {description: the root is the same as, inside or above another library's root}
     delete:
       x-permission: library.manage
       summary: Forget a library folder (refused while a title uses it; files untouched, the server's own index of it is removed)
