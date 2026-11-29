@@ -458,14 +458,31 @@ impl Onboarding {
                 .spacing(t::S2)
                 .align_y(Alignment::Center),
             );
-            col = col.push(line(
-                "Its downloads, library and requests pages appear in the header while they are switched on. Add folders or Jellyfin servers next to fill your library.".into(),
-            ));
-            if self.world.nocturne_jf > 0 {
-                col = col.push(line(
-                    "Its Jellyfin servers stay on the server: to browse their media here, add them as sources too.".into(),
-                ));
+            if let Some(m) = &self.world.nocturne_media {
+                col = col.push(line(m.clone()));
             }
+            if self.world.nocturne_dups > 0 {
+                let n = self.world.nocturne_dups;
+                col = col.push(line(format!(
+                    "You also connect directly to {n} of the servers it has. Pick one way, so titles do not show twice."
+                )));
+                col = col.push(
+                    row![
+                        btn(
+                            "Browse through the server (recommended)",
+                            true,
+                            Item::Through(true)
+                        ),
+                        btn("Keep direct connections", false, Item::Through(false)),
+                    ]
+                    .spacing(t::S2)
+                    .wrap()
+                    .vertical_spacing(t::S2),
+                );
+            }
+            col = col.push(line(
+                "Its downloads, library and requests pages appear in the header while they are switched on.".into(),
+            ));
         }
         // This computer and the network; once connected only Continue is left (Back chooses again).
         if self.world.nocturne.is_none() {
