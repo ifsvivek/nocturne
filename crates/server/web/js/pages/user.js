@@ -38,9 +38,9 @@ export async function render(view, id) {
   const names = new Map(roles.map((r) => [r.key, r.name]));
 
   // Roles, access, limits.
-  const roleBox = h("div.list.roles-pick", roles.map((r) => h("label.inline-check.role-choice",
+  const roleBox = h("ul.list.roles-pick", roles.map((r) => h("li", h("label.inline-check.role-choice",
     h("input", { type: "checkbox", name: "role", value: r.key, checked: u.roles.includes(r.key) }),
-    h("span", h("strong", r.name), r.builtin ? null : [" ", h("span.badge", "Custom")], h("br"), h("span.muted.small", r.description || `${r.permissions.length} permissions`)))));
+    h("span", h("strong", r.name), r.builtin ? null : [" ", h("span.badge", "Custom")], h("br"), h("span.muted.small", r.description || `${r.permissions.length} permissions`))))));
   const access = accessEditor(options, u.access);
   const age = select("max_age", AGES, u.max_age ?? "");
   const quota = h("input", { type: "number", min: "0", name: "quota", value: u.request_quota ?? "", placeholder: "No limit" });
