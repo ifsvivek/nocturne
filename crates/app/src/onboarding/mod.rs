@@ -36,6 +36,13 @@
 //! Outcome::SetWrites(on)   -> settings.allow_server_writes = on; save. (SetSync only comes while writes are on;
 //!                             turning writes off leaves `sync_progress` stored but inert, as everywhere else.)
 //! Outcome::SetSync(on)     -> settings.sync_progress = on; save.
+//! Outcome::Look            -> probe this computer's NOCTURNE server and let a server with discovery scan the
+//!                             network; report through `World.local` / `found` / `nocturne`.
+//! Outcome::UseLocal        -> make this computer's server the active one (no password over its socket).
+//! Outcome::LocalSetup      -> `nocturne-server open`: its first-run setup page, with the code.
+//! Outcome::SignIn(addr)    -> the NOCTURNE server sign-in (address prefilled and checked when given); on its
+//!                             end `ob.returned(Return::Nocturne)`.
+//! Outcome::AddJellyfin(a)  -> like AddServer with the address prefilled.
 //! Outcome::Finish{skipped, add_folders}
 //!                          -> settings.onboarding = nocturne_core::settings::ONBOARDING; save; drop `self.onboarding`;
 //!                             go Home (or, with no source at all, the empty-library state / Sources screen: the
@@ -131,7 +138,37 @@ pub struct World {
     pub sync: bool,
     /// In-window video, or the external mpv window.
     pub embedded_video: bool,
+    /// This computer's NOCTURNE server (`None`: no socket).
+    pub local: Option<Local>,
+    /// Servers a NOCTURNE server's discovery saw on the network (`None`: nobody looked).
+    pub found: Option<Vec<Found>>,
+    /// A network scan is running.
+    pub scanning: bool,
+    /// The active NOCTURNE server's name, once it answered. Never a source: the app drives its pages.
+    pub nocturne: Option<String>,
+    /// Jellyfin servers the active NOCTURNE server connects to (their media is not browsed through it).
+    pub nocturne_jf: usize,
 }
+
+/// State of this computer's NOCTURNE server.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Local {
+    Checking,
+    Ready,
+    NeedsSetup,
+    Down(String),
+}
+
+/// A server seen on the network.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Found {
+    pub jellyfin: bool,
+    pub name: String,
+    pub address: String,
+}
+
+/// At most this many found servers are listed.
+const FOUND_MAX: usize = 4;
 
 impl Default for World {
     fn default() -> Self {
@@ -143,6 +180,11 @@ impl Default for World {
             writes: false,
             sync: false,
             embedded_video: true,
+            local: None,
+            found: None,
+            scanning: false,
+            nocturne: None,
+            nocturne_jf: 0,
         }
     }
 }
@@ -154,6 +196,11 @@ pub enum Outcome {
     AddServer,
     SetWrites(bool),
     SetSync(bool),
+    Look,
+    UseLocal,
+    LocalSetup,
+    SignIn(Option<String>),
+    AddJellyfin(String),
     Finish { skipped: bool, add_folders: bool },
 }
 
@@ -162,6 +209,7 @@ pub enum Outcome {
 pub enum Return {
     Folders,
     Server,
+    Nocturne,
 }
 
 /// A focusable, activatable thing on a step.
@@ -171,6 +219,11 @@ pub enum Item {
     Choose(FirstRun),
     AddFolders,
     AddServer,
+    UseLocal,
+    /// The `n`th found server.
+    Found(usize),
+    EnterAddress,
+    LookAgain,
     Writes,
     Sync,
     NewsFolders,
@@ -225,9 +278,19 @@ impl Onboarding {
         self.win = s;
     }
 
+    /// The focus stays on the same thing when rows come and go (a scan answering); untouched, it
+    /// follows the default (the one-click local server appears a moment after the step).
     pub fn set_world(&mut self, w: World) {
+        let (was, untouched) = (self.focused(), self.focus == self.default_focus());
         self.world = w;
-        self.focus = self.focus.min(self.items().len() - 1);
+        let it = self.items();
+        self.focus = if untouched {
+            self.default_focus()
+        } else {
+            it.iter()
+                .position(|i| *i == was)
+                .unwrap_or(self.focus.min(it.len() - 1))
+        };
     }
 
     // ---- steps ----
@@ -259,7 +322,7 @@ impl Onboarding {
     /// Does this build/world have a server in play? Local-only setups never see the write switches.
     pub fn server_in_play(&self) -> bool {
         self.mode == Mode::Upgrade
-            || self.choice != Some(FirstRun::Local)
+            || !matches!(self.choice, Some(FirstRun::Local | FirstRun::Nocturne))
             || !self.world.servers.is_empty()
     }
 
@@ -298,8 +361,22 @@ impl Onboarding {
             Step::Where => vec![
                 Item::Choose(FirstRun::Local),
                 Item::Choose(FirstRun::Server),
+                Item::Choose(FirstRun::Nocturne),
                 Item::Choose(FirstRun::Both),
             ],
+            Step::SetUp if self.choice == Some(FirstRun::Nocturne) => {
+                if self.world.nocturne.is_some() {
+                    return vec![Item::Next];
+                }
+                let mut v = vec![];
+                if matches!(self.world.local, Some(Local::Ready | Local::NeedsSetup)) {
+                    v.push(Item::UseLocal);
+                }
+                let n = self.world.found.as_ref().map_or(0, Vec::len);
+                v.extend((0..n.min(FOUND_MAX)).map(Item::Found));
+                v.extend([Item::EnterAddress, Item::LookAgain, Item::Next]);
+                v
+            }
             Step::SetUp => {
                 let mut v = match self.choice {
                     Some(FirstRun::Local) => vec![Item::AddFolders],
@@ -320,6 +397,11 @@ impl Onboarding {
         match i {
             Item::AddFolders => !self.world.folders.is_empty(),
             Item::AddServer => !self.world.servers.is_empty(),
+            Item::Found(n) if self.found(n).is_some_and(|f| f.jellyfin) => {
+                !self.world.servers.is_empty()
+            }
+            Item::UseLocal | Item::Found(_) | Item::EnterAddress => self.world.nocturne.is_some(),
+            Item::LookAgain => true,
             _ => false,
         }
     }
@@ -341,6 +423,10 @@ impl Onboarding {
         }
     }
 
+    pub fn found(&self, n: usize) -> Option<&Found> {
+        self.world.found.as_ref()?.get(n)
+    }
+
     pub fn focused(&self) -> Item {
         let it = self.items();
         it[self.focus.min(it.len() - 1)]
@@ -351,8 +437,22 @@ impl Onboarding {
             Item::Next => self.next(),
             Item::Choose(c) => {
                 self.choice = Some(c);
+                if c == FirstRun::Nocturne {
+                    self.outcomes.push(Outcome::Look);
+                }
                 self.go(Step::SetUp, 1.0);
             }
+            Item::UseLocal if self.world.local == Some(Local::NeedsSetup) => {
+                self.outcomes.push(Outcome::LocalSetup)
+            }
+            Item::UseLocal => self.outcomes.push(Outcome::UseLocal),
+            Item::Found(n) => match self.found(n).cloned() {
+                Some(f) if f.jellyfin => self.ask(Return::Server, Outcome::AddJellyfin(f.address)),
+                Some(f) => self.ask(Return::Nocturne, Outcome::SignIn(Some(f.address))),
+                None => {}
+            },
+            Item::EnterAddress => self.ask(Return::Nocturne, Outcome::SignIn(None)),
+            Item::LookAgain => self.outcomes.push(Outcome::Look),
             Item::AddFolders => self.ask(Return::Folders, Outcome::AddFolders),
             Item::AddServer => self.ask(Return::Server, Outcome::AddServer),
             Item::Writes => {
@@ -669,8 +769,10 @@ mod tests {
         let mut o = fresh();
         assert!(o.key(&key("enter")));
         assert_eq!(o.step, Step::Where);
-        // Arrow keys wrap over the three cards, Enter picks (the old welcome behaviour).
+        // Arrow keys wrap over the four cards, Enter picks (the old welcome behaviour).
         assert!(o.key(&key("right")));
+        assert_eq!(o.focused(), Item::Choose(FirstRun::Nocturne));
+        o.key(&key("right"));
         assert_eq!(o.focused(), Item::Choose(FirstRun::Both));
         o.key(&key("right"));
         assert_eq!(o.focused(), Item::Choose(FirstRun::Local));
@@ -697,7 +799,7 @@ mod tests {
         };
         let f = o.focus;
         o.key(&shift_tab);
-        assert_eq!(o.focus, (f + 2) % 3);
+        assert_eq!(o.focus, (f + 3) % 4);
     }
 
     #[test]
@@ -759,6 +861,126 @@ mod tests {
         let s = o.settle(o.moved);
         assert!(s < 1.0 || motion::reduced());
         assert_eq!(o.settle(o.moved + t::SLOW * 2), 1.0);
+    }
+
+    fn nocturne_world(local: Option<Local>, found: Vec<Found>) -> World {
+        World {
+            local,
+            found: Some(found),
+            ..World::default()
+        }
+    }
+    fn jf(addr: &str) -> Found {
+        Found {
+            jellyfin: true,
+            name: "Den".into(),
+            address: addr.into(),
+        }
+    }
+    fn ns(addr: &str) -> Found {
+        Found {
+            jellyfin: false,
+            ..jf(addr)
+        }
+    }
+
+    #[test]
+    fn nocturne_choice_looks_and_lists_what_it_found() {
+        let mut o = fresh();
+        to_setup(&mut o, FirstRun::Nocturne);
+        assert_eq!(take(&mut o), vec![Outcome::Look]);
+        // Nothing known yet: an address can always be typed.
+        assert_eq!(
+            o.items(),
+            vec![Item::EnterAddress, Item::LookAgain, Item::Next]
+        );
+        o.set_world(nocturne_world(
+            Some(Local::Ready),
+            vec![ns("http://10.0.0.5:8100"), jf("http://10.0.0.6:8096")],
+        ));
+        assert_eq!(
+            o.items(),
+            vec![
+                Item::UseLocal,
+                Item::Found(0),
+                Item::Found(1),
+                Item::EnterAddress,
+                Item::LookAgain,
+                Item::Next
+            ]
+        );
+        assert_eq!(
+            o.focused(),
+            Item::UseLocal,
+            "untouched focus moves to the one-click server"
+        );
+        o.update(Msg::Press(0));
+        assert_eq!(take(&mut o), vec![Outcome::UseLocal]);
+        o.update(Msg::Press(1));
+        assert_eq!(
+            take(&mut o),
+            vec![Outcome::SignIn(Some("http://10.0.0.5:8100".into()))]
+        );
+        o.returned(Return::Nocturne);
+        o.update(Msg::Press(2));
+        assert_eq!(
+            take(&mut o),
+            vec![Outcome::AddJellyfin("http://10.0.0.6:8096".into())]
+        );
+        o.returned(Return::Server);
+        o.update(Msg::Press(3));
+        assert_eq!(take(&mut o), vec![Outcome::SignIn(None)]);
+        o.update(Msg::Press(4));
+        assert_eq!(take(&mut o), vec![Outcome::Look]);
+    }
+
+    #[test]
+    fn local_server_waiting_for_setup_opens_its_setup_page() {
+        let mut o = fresh();
+        to_setup(&mut o, FirstRun::Nocturne);
+        o.set_world(nocturne_world(Some(Local::NeedsSetup), vec![]));
+        take(&mut o);
+        o.update(Msg::Press(0));
+        assert_eq!(take(&mut o), vec![Outcome::LocalSetup]);
+        // Not running or not answering: no one-click row.
+        o.set_world(nocturne_world(Some(Local::Down("x".into())), vec![]));
+        assert_eq!(o.items()[0], Item::EnterAddress);
+    }
+
+    #[test]
+    fn connected_nocturne_server_moves_focus_on_and_hides_write_switches() {
+        let mut o = fresh();
+        to_setup(&mut o, FirstRun::Nocturne);
+        let mut w = nocturne_world(Some(Local::Ready), vec![]);
+        o.set_world(w.clone());
+        o.focus = 1; // the user moved: a world change keeps it on the same row
+        w.found = Some(vec![ns("http://a:8100")]);
+        o.set_world(w.clone());
+        assert_eq!(o.focused(), Item::EnterAddress);
+        w.nocturne = Some("This computer".into());
+        o.set_world(w);
+        o.returned(Return::Nocturne); // nothing pending: ignored
+        o.focus = o.default_focus();
+        assert_eq!(o.focused(), Item::Next, "connected: Continue");
+        o.update(Msg::Press(o.focus));
+        assert_eq!(o.step, Step::Behave);
+        assert!(!o.server_in_play(), "no Jellyfin server: no write switches");
+    }
+
+    #[test]
+    fn found_list_is_capped() {
+        let mut o = fresh();
+        to_setup(&mut o, FirstRun::Nocturne);
+        o.set_world(nocturne_world(
+            None,
+            (0..9).map(|i| ns(&format!("http://h{i}"))).collect(),
+        ));
+        let n = o
+            .items()
+            .iter()
+            .filter(|i| matches!(i, Item::Found(_)))
+            .count();
+        assert_eq!(n, FOUND_MAX);
     }
 
     #[test]

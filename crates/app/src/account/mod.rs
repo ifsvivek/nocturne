@@ -27,6 +27,8 @@ pub enum Event {
     Reload,
     /// Esc on the sign-in form that the profile picker opened: show the picker again.
     BackToPicker,
+    /// The address was a NOCTURNE server (`Some`) or this computer's gateway (`None`: use this computer's server).
+    UseNocturne(Option<String>),
 }
 
 /// What the account dialog is for (playlist dialogs arrive with step 4c).
@@ -117,6 +119,8 @@ pub enum Msg {
     /// Tab, arrows or Enter reached the root; the id is the input that really has the cursor.
     Nav(&'static str, Option<widget::Id>),
     ConnectGo,
+    /// Take the offer under the message ([`Other`]).
+    UseOther,
     Pick(usize),
     Forget(usize),
     LoginGo,
@@ -302,6 +306,7 @@ impl Accounts {
                 return self.form_key(key);
             }
             Msg::ConnectGo => return self.connect_go(),
+            Msg::UseOther => self.use_other(),
             Msg::Pick(i) => return self.pick(i),
             Msg::Forget(i) => self.forget(i),
             Msg::LoginGo => return self.login_go(),
@@ -379,6 +384,18 @@ impl Accounts {
             Some(r) => self.check(r, true),
             None => Task::none(),
         }
+    }
+
+    fn use_other(&mut self) {
+        let e = match self.st.other.take() {
+            Some(Other::Nocturne(u)) => Event::UseNocturne(Some(u)),
+            Some(Other::Local) => Event::UseNocturne(None),
+            None => return,
+        };
+        self.st.msg = None;
+        self.st.connect.buttons = 1 + self.st.servers.len();
+        self.st.connect.focus = 0;
+        self.events.push(e);
     }
 
     fn pick(&mut self, i: usize) -> Task<Msg> {
@@ -819,6 +836,7 @@ impl Accounts {
         match self.st.stage {
             Stage::Connect => match self.st.connect.key(key) {
                 Ev::Submit | Ev::Press(0) => return self.connect_go(),
+                Ev::Press(n) if n > self.st.servers.len() => self.use_other(),
                 Ev::Press(n) => return self.pick(n - 1),
                 Ev::Stay => {}
             },
