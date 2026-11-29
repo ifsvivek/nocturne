@@ -1,7 +1,7 @@
 <script>
   import Shot from "./Shot.svelte";
   import Next from "./Next.svelte";
-  import { shipped } from "#lib/site.js";
+  import { shipped, serverShipped } from "#lib/site.js";
   // [title, text, version that ships it (marked until VERSION reaches it)]
   const facts = [
     ["Your files", "Indexed where they are. NOCTURNE never renames, moves, modifies or deletes a local file; its index, resume points and your edits live in its own data folder.", "0.3.0"],
@@ -11,6 +11,10 @@
     ...(shipped("0.7.5") ? [
       ["Server downloads", "Off by default. NOCTURNE ships no indexers or trackers: it searches only the Torznab and Newznab addresses you add, and with downloads off nothing is downloaded or shared and no peer is contacted."],
       ["Library imports", "Files go only below a library folder you chose, by hardlink or copy. An import never overwrites or deletes a file it did not put there itself, and an upgrade removes its own old file only after the new one is in place."],
+      ...(serverShipped("0.8.0") ? [
+        ["Roles and permissions", "Every action on the server checks the person's role first. Nobody can hand out a right they do not have, only an owner manages owners, the last owner cannot be removed, and a disabled account is signed out of every app at once. Each person sees only their own devices, keys and requests."],
+        ["Backups", "A backup holds the whole server but no sign-in tokens or keyring secrets. It does hold every user's password hash, so keep the file as private as the server itself."],
+      ] : []),
       ["Server access", "The server listens on two ports, 8100 for the dashboard and 8099 for the gateway, both on this computer only until you allow more. Creating the administrator over the network needs a one-time code from the machine, sign-in is rate-limited, and every session and API key can be revoked."],
     ] : []),
     ["Several servers", "Each server keeps its own sign-in, and a change goes only to the server the item came from.", "0.3.0"],
