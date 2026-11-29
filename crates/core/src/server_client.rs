@@ -1,6 +1,7 @@
 //! The desktop app as a client of NOCTURNE servers (docs/dev/SERVER_PLAN.md, API: docs/api/openapi.yaml): the list of servers the user added, the typed REST calls the app needs, and the `/api/v1/events` WebSocket with reconnect. This computer's own server is reached over its unix socket, where a same-uid peer is the local admin and needs no credential; other servers by URL with a session token or API key from the keyring. Nothing here runs unless a server is configured or the local socket exists.
 //!
 //! Every call goes through `bridge::spawn` (the app wraps it in `task::run`); the event stream is started from an Iced subscription only while a server is active.
+use crate::gateway::{GatewaySettings, Request, Response};
 use crate::server::types::{MediaKind, Release};
 use crate::server::{
     Candidate, Event, MediaRequest, QueueItem, Status, Title, TitleDetail, socket_path,
@@ -538,6 +539,76 @@ impl Client {
         .await
         .map(|k| k.key)
     }
+
+    /// The gateway part of the `[gateway]` section (the write switches and local folders of the section are the server's own business).
+    pub async fn gateway_settings(&self) -> Result<GatewaySettings, Error> {
+        self.get::<crate::server::ServerConfig>("/config")
+            .await
+            .map(|c| c.section("gateway"))
+    }
+
+    /// Write `g` into the `[gateway]` section; the server applies it (starts, stops or rebinds the gateway). Read, change, write back: the rest of the configuration is untouched.
+    pub async fn set_gateway_settings(&self, g: &GatewaySettings) -> Result<(), Error> {
+        let mut v: serde_json::Value = self.get("/config").await?;
+        merge_gateway(&mut v, g);
+        self.call::<serde_json::Value>(Method::PUT, "/config", Some(v))
+            .await
+            .map(drop)
+    }
+
+    /// A gateway control request answered by the server's gateway module instead of the 0.7 control socket, so Settings > Gateway drives either the same way.
+    pub async fn gateway_request(&self, req: Request) -> Result<Response, Error> {
+        #[derive(Deserialize)]
+        struct Pw {
+            password: String,
+        }
+        Ok(match req {
+            Request::Status => Response::Status(Box::new(self.get("/gateway/status").await?)),
+            Request::Tokens => Response::Tokens(self.gateway_devices().await?),
+            Request::Revoke(id) => self.gateway_revoke(&id).await.map(|()| Response::Ok)?,
+            Request::ApproveQuickConnect(c) => {
+                self.gateway_approve(&c).await.map(|()| Response::Ok)?
+            }
+            Request::RegeneratePassword => Response::Password(
+                self.call::<Pw>(Method::POST, "/gateway/password", None)
+                    .await?
+                    .password,
+            ),
+            Request::RevealPassword => Response::Password(
+                self.call::<Pw>(Method::POST, "/gateway/password/reveal", None)
+                    .await?
+                    .password,
+            ),
+            Request::CreateApiKey(n) => Response::Key(self.gateway_key(&n).await?),
+            Request::Reload => self
+                .post("/gateway/restart", None)
+                .await
+                .map(|()| Response::Ok)?,
+            Request::Stop => Response::Err(
+                "The gateway runs inside the NOCTURNE server: switch it off in Settings > Gateway."
+                    .into(),
+            ),
+        })
+    }
+}
+
+/// `g` into the `gateway` table of a server configuration as JSON: each key set, an unset optional key removed (JSON null has no TOML form), the section's other keys kept.
+pub fn merge_gateway(cfg: &mut serde_json::Value, g: &GatewaySettings) {
+    let serde_json::Value::Object(new) = serde_json::json!(g) else {
+        return;
+    };
+    if !cfg["gateway"].is_object() {
+        cfg["gateway"] = serde_json::json!({});
+    }
+    if let Some(sec) = cfg["gateway"].as_object_mut() {
+        for (k, v) in new {
+            if v.is_null() {
+                sec.remove(&k);
+            } else {
+                sec.insert(k, v);
+            }
+        }
+    }
 }
 
 /// A server found on the network (`FoundServer`).
@@ -751,6 +822,40 @@ pub fn eta(secs: u64) -> String {
 mod tests {
     use super::*;
     use crate::server::ModuleStatus;
+
+    #[test]
+    fn gateway_settings_merge_into_the_section_and_keep_its_other_keys() {
+        let mut cfg = serde_json::json!({"version": 1, "gateway": {"enabled": false, "port": 8099, "local": [{"id": 3}], "allow_server_writes": true, "trusted_proxy": "127.0.0.1"}});
+        let g = GatewaySettings {
+            enabled: true,
+            port: 8199,
+            ..Default::default()
+        };
+        merge_gateway(&mut cfg, &g);
+        let sec = &cfg["gateway"];
+        assert_eq!(
+            (sec["enabled"].clone(), sec["port"].clone()),
+            (true.into(), 8199.into())
+        );
+        assert_eq!(sec["local"][0]["id"], 3);
+        assert_eq!(sec["allow_server_writes"], true);
+        assert!(
+            sec.get("trusted_proxy").is_none(),
+            "unset is removed, never null"
+        );
+        assert!(
+            !sec.as_object()
+                .unwrap()
+                .values()
+                .any(serde_json::Value::is_null)
+        );
+        // No section yet: one is made.
+        let mut bare = serde_json::json!({"version": 1});
+        merge_gateway(&mut bare, &g);
+        assert_eq!(bare["gateway"]["port"], 8199);
+        let back: crate::server::ServerConfig = serde_json::from_value(bare).unwrap();
+        assert_eq!(back.section::<GatewaySettings>("gateway"), g);
+    }
 
     #[test]
     fn urls_are_normalized_and_bad_ones_refused() {

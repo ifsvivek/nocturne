@@ -203,6 +203,9 @@ pub struct Settings {
     pub sonarr: ArrCfg,
     /// The optional gateway companion (`nocturne-gateway`, docs/dev/GATEWAY_PLAN.md); the same `[gateway]` table is read by that process.
     pub gateway: GatewaySettings,
+    /// The app's own `[gateway]` table while `gateway` mirrors this computer's server (Settings > Gateway then edits the server's gateway): saved in place of `gateway`, so the server's values never land in this file.
+    #[serde(skip)]
+    pub gateway_own: Option<GatewaySettings>,
 }
 
 /// Non-secret state of a Radarr or Sonarr connection (the API key is in the keyring, never here).
@@ -270,6 +273,7 @@ impl Default for Settings {
             radarr: ArrCfg::default(),
             sonarr: ArrCfg::default(),
             gateway: GatewaySettings::default(),
+            gateway_own: None,
         }
     }
 }
@@ -1218,7 +1222,14 @@ impl Settings {
     pub fn save_to(&self, path: &Path) -> std::io::Result<()> {
         std::fs::create_dir_all(path.parent().expect("path has a parent"))?;
         let tmp = path.with_extension("toml.tmp");
-        let text = toml::to_string_pretty(self).map_err(std::io::Error::other)?;
+        let text = match &self.gateway_own {
+            Some(own) => toml::to_string_pretty(&Self {
+                gateway: own.clone(),
+                ..self.clone()
+            }),
+            None => toml::to_string_pretty(self),
+        }
+        .map_err(std::io::Error::other)?;
         std::fs::write(&tmp, text)?;
         std::fs::rename(&tmp, path)
     }
@@ -1261,6 +1272,23 @@ fn drop_repeated_keys(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_mirrored_server_gateway_is_never_saved_as_the_apps_own() {
+        let d = dir("gateway-own");
+        let p = d.join("settings.toml");
+        let mut s = Settings::default();
+        s.gateway.port = 8199;
+        s.gateway_own = Some(s.gateway.clone());
+        // Settings > Gateway shows this computer's server: its values are in `gateway`, the app's in `gateway_own`.
+        s.gateway.enabled = true;
+        s.gateway.port = 18096;
+        s.save_to(&p).unwrap();
+        let back = Settings::load_from(&p);
+        assert!(!back.gateway.enabled);
+        assert_eq!(back.gateway.port, 8199);
+        assert_eq!(back.gateway_own, None);
+    }
 
     fn dir(n: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("nocturne-settings-{n}-{}", std::process::id()));
