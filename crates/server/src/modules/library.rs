@@ -139,9 +139,28 @@ async fn libraries(State(sh): State<Shared>) -> ApiResult<Vec<Lib>> {
 /// A new library (or a moved one) is scanned for what is already in its folder.
 async fn add_library(State(sh): State<Shared>, Json(mut l): Json<Lib>) -> ApiResult<Value> {
     l.id = 0;
+    no_overlap(&sh, &l)?;
     let id = Engine::save_library(&sh, l)?;
     start_scan(&sh, id)?;
     saved(id)
+}
+
+/// Two libraries never share files: a root equal to, inside or above another library's root is refused.
+fn no_overlap(sh: &Shared, l: &Lib) -> Result<(), ApiErr> {
+    let real = |p: &std::path::Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let root = real(&l.root);
+    for o in sh.db.all::<Lib>()? {
+        let other = real(&o.root);
+        if o.id != l.id && (root.starts_with(&other) || other.starts_with(&root)) {
+            return Err(ApiErr::conflict(format!(
+                "{} overlaps the folder of the library \"{}\" ({}): a library's folder may not be the same as, inside or above another library's folder",
+                l.root.display(),
+                o.name,
+                o.root.display()
+            )));
+        }
+    }
+    Ok(())
 }
 
 async fn put_library(
@@ -150,6 +169,7 @@ async fn put_library(
     Json(mut l): Json<Lib>,
 ) -> ApiResult<Value> {
     l.id = id;
+    no_overlap(&sh, &l)?;
     let old = sh.db.get::<Lib>(id)?.map(|o| o.root);
     let root = l.root.clone();
     let id = Engine::save_library(&sh, l)?;
