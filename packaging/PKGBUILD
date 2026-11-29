@@ -13,7 +13,7 @@ license=(GPL-3.0-or-later)
 options=(!lto) # aws-lc-sys C objects built with -flto cannot be linked by rustc
 makedepends=(cargo pkgconf dbus systemd-libs libglvnd) # linked or probed at build time; libmpv is no longer linked
 source=("$pkgbase-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('e92c8bad6fed6b90bf16add5b5faed1345cd8277d15cdd78a2dde2ab2bcdd0f0')
+sha256sums=('75a1e8263166c6dd457cb43490f25b534bcceafa2b63b091d0ce45579a679eac')
 
 prepare() {
   cd "$pkgbase-$pkgver"
