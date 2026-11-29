@@ -23,10 +23,10 @@ security:
 paths:
   /api/v1/health:
     get:
-      summary: Liveness, no auth
+      summary: Liveness, server version and API generation, no auth
       security: []
       responses:
-        "200": {description: ok, content: {application/json: {schema: {type: object, properties: {ok: {type: boolean}}}}}}
+        "200": {description: ok, content: {application/json: {schema: {type: object, properties: {ok: {type: boolean}, version: {type: string, description: "the server release (servers before 0.8 send only ok)"}, api_version: {type: integer, description: "the API generation, raised only for a breaking change; absent means 1"}}}}}}
   /api/v1/status:
     get:
       summary: Version, uptime, modules, counters, jobs
@@ -773,6 +773,7 @@ components:
       type: object
       properties:
         version: {type: string}
+        api_version: {type: integer, description: "the API generation, as in /health; absent means 1"}
         uptime_secs: {type: integer}
         setup_needed: {type: boolean}
         modules: {type: array, items: {$ref: "#/components/schemas/ModuleStatus"}}
