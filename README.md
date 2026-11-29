@@ -53,7 +53,7 @@ Screenshots show a generated demo library, not personal media.
 ## Highlights
 
 - **The app**: one library over local folders, Jellyfin servers and NOCTURNE servers, with in-window playback. It works on its own; a server is optional.
-- **The server** (`nocturne-server`, Linux): one headless program and one user service with modules you switch on one by one: a library manager for movies, shows, music and books, downloads with a built-in torrent engine (off by default, and only through indexers you add), requests, the gateway for Jellyfin apps, other servers as sources, storage on local disks, network shares and remote machines, and a web dashboard. The app manages it from Settings > NOCTURNE Servers.
+- **The server** (`nocturne-server`, Linux): one headless program and one user service with modules you switch on one by one: a library manager for movies, shows, music and books, downloads with a built-in torrent engine (off by default, and only through indexers you add), requests, the gateway for Jellyfin apps, other servers as sources, storage on local disks, network shares and remote machines, and a web dashboard. It is also a media server of its own: it scans your folders for artwork and details, transcodes with ffmpeg, and serves the official Jellyfin phone apps with no Jellyfin installed, with users, roles and parental limits for everyone in the house. The app browses it as `Media from <server name>` and manages it from Settings > NOCTURNE Servers.
 - One library over local folders and any number of Jellyfin servers, each with its own account. A title found in several places appears once, with the other copies offered as versions and sources.
 - Local folders are scanned for names, `.nfo` files and sidecar artwork. Files are never modified, moved or deleted.
 - Video plays inside the app window through libmpv with hardware decoding, or in VLC or an mpv window if you prefer. HDR video is tone-mapped to SDR, with an optional HDR pop-out window.
@@ -68,11 +68,40 @@ Screenshots show a generated demo library, not personal media.
 
 The complete list is in [docs/FEATURES.md](docs/FEATURES.md).
 
+## Two ways to use it
+
+### With Jellyfin
+
+You already run a Jellyfin server and want a better desktop client.
+
+1. Install the desktop app, `nocturne` (commands for your distribution under [Install](#install)).
+2. Start it. At "Where is your media?" pick **A Jellyfin server**, enter its address and sign in with a password or Quick Connect. Add more servers or local folders later in Settings > Sources.
+3. Browse, search with Ctrl+K or `/`, press `?` for the keyboard shortcuts.
+
+Nothing on the Jellyfin server changes until you switch on server changes in Settings. The `nocturne-server` package comes along as a dependency but stays idle until you install its service.
+
+### Standalone (no Jellyfin)
+
+NOCTURNE is the media server: it scans your folders, fetches artwork and details, transcodes what a device cannot play and serves the official Jellyfin phone and TV apps.
+
+On the machine that holds your media (a desktop, a NAS, a home server):
+
+```sh
+sudo pacman -Syu nocturne-server ffmpeg jellyfin-web   # or apt / dnf install; ffmpeg and jellyfin-web are optional
+nocturne-server install                                # starts the user service, prints the dashboard link with a one-time setup code
+```
+
+Open the link (`http://127.0.0.1:8100`) and create the owner account. Under Settings > Modules switch on the library manager, storage and the gateway, then add your media folders under Storage (Add library folder). The folder is scanned read-only: titles are matched by `.nfo` ids or by name and year, with posters, backdrops, logos, cast and episode stills. `ffmpeg` lets the server transcode for devices that cannot play a file directly (HDR is tone-mapped); `jellyfin-web` is the web client the official phone apps load (Debian, Ubuntu and Fedora get it from Jellyfin's repository, or press Download jellyfin-web on the dashboard's Gateway page).
+
+**Family and friends.** Under Users, invite people with a one-time link or add them yourself, and give each a role: Owner, Administrator, Library manager, Member, Restricted / Kids, Guest, or one of your own. Each person sees only the libraries you allow, within their own parental limit, and has their own watched state and resume points.
+
+**Phones and TVs.** In a Jellyfin app, add the server at port 8099 of that machine (switch the gateway to local network first) and sign in with your own NOCTURNE account. **This desktop**: install `nocturne` and pick **A NOCTURNE server** at "Where is your media?"; the server on the same computer is found by itself, others by address or on the network.
+
 ## Install
 
 Linux on x86_64 under Wayland is the supported platform. Arch is the primary test target.
 
-From 0.7.5 there are two Linux packages: `nocturne`, the desktop app, depends on `nocturne-server`, the headless server (library manager, downloads, gateway, web dashboard), so installing the app brings both. A headless machine (a NAS, a home server) installs only `nocturne-server` from the same repositories (`sudo pacman -Syu nocturne-server`, `sudo apt install nocturne-server`, `sudo dnf install nocturne-server`), then runs `nocturne-server install` to start it as a user service and print the dashboard address.
+There are two packages with their own versions: `nocturne`, the desktop app, and `nocturne-server`, the headless server. Installing the app brings the server package; a machine without a screen installs only `nocturne-server` (`sudo pacman -Syu nocturne-server`, `sudo apt install nocturne-server`, `sudo dnf install nocturne-server`). Any app works with any server that speaks its API generation; Settings > NOCTURNE Servers says when one of them needs an update.
 
 <details>
 <summary><strong>Arch Linux and derivatives</strong> (package repository, recommended)</summary>
@@ -164,13 +193,6 @@ Optional: VLC, if you want to play in it (Settings > Video player > Player). NOC
 
 Runtime needs: a Wayland session, a Vulkan driver, EGL, libmpv (or the `mpv` program), and a Secret Service provider (gnome-keyring, KWallet or KeePassXC) to remember sign-ins. Problems starting the app are covered in [docs/README.md](docs/README.md#troubleshooting).
 
-## Getting started
-
-1. Start NOCTURNE. The first-run setup asks whether you want a local library, a server, or both.
-2. For a local library, add a folder. For a server, enter its address and sign in with a password or Quick Connect.
-3. Browse, search with Ctrl+K or `/`, and press `?` for the keyboard shortcuts.
-4. Everything else is in Settings: sources, themes, playback, updates and the opt-in features.
-
 ## The server
 
 `nocturne-server` runs on the computer with the app or on its own on a NAS or home server. Every module is off until you switch it on.
@@ -180,14 +202,16 @@ nocturne-server install     # install and start the user service; prints the das
 nocturne-server open        # print the dashboard link again (with the setup code until setup is done)
 nocturne-server status      # modules, queue and jobs
 nocturne-server logs -f
+nocturne-server update      # replaces a per-user install, or names the package manager's command
 ```
 
-- **Dashboard**: open `http://127.0.0.1:8100` (or the link from `install`) and create the administrator with the setup code. It has the library, calendar, queue, history, requests, indexers, quality profiles, storage, servers, gateway, API keys and settings. The app shows the same server under Settings > NOCTURNE Servers and in its Server pages; on the same computer it is the administrator through a local socket, without a password.
+- **Dashboard**: open `http://127.0.0.1:8100` (or the link from `install`) and create the owner with the setup code. It has the library, calendar, queue, history, requests, indexers, quality profiles, storage, servers and gateway, and for administrators users, roles, devices, activity, scheduled tasks, backup and restore, logs, notifications and server info; everyone has a Profile page for their password, API keys and devices. The app shows the same server under Settings > NOCTURNE Servers and in its Server pages; on the same computer it is the owner through a local socket, without a password.
 - **Downloads** are off by default. NOCTURNE ships no indexers or trackers: add your own Torznab or Newznab addresses (Prowlarr and Jackett provide them). The torrent engine can be bound to a network interface such as a VPN. Usenet results are not grabbed yet. Imports go only into library folders you choose, by hardlink or copy, and never overwrite or delete a file NOCTURNE did not import.
-- **Gateway for Jellyfin apps**: switch on the gateway module and point a Jellyfin app or a browser at port 8099. It shows all your servers and folders as one library; sign in with the gateway's password, Quick Connect, or an API key. A phone needs "local network" binding; for anywhere else use your own HTTPS certificate, a private overlay such as Tailscale, or your own `cloudflared` tunnel. The official Jellyfin phone apps load the Jellyfin web client from the gateway's `/web`: without a Jellyfin server as a source, install the `jellyfin-web` package (an optional dependency of `nocturne-server`; Arch `pacman -S jellyfin-web`, Debian/Ubuntu/Fedora from Jellyfin's repository), set `web_dir` under `[gateway]`, or press Download jellyfin-web on the dashboard's Gateway page.
+- **Gateway for Jellyfin apps**: switch on the gateway module and point a Jellyfin app or a browser at port 8099. It shows your library folders and every server you added as one library; each person signs in with their own NOCTURNE account (password, Quick Connect or their own API key). A phone needs "local network" binding; for anywhere else use your own HTTPS certificate, a private overlay such as Tailscale, or your own `cloudflared` tunnel. The official phone apps load the Jellyfin web client from the gateway's `/web`: without a Jellyfin server as a source, install `jellyfin-web`, set `web_dir` under `[gateway]`, or press Download jellyfin-web on the dashboard's Gateway page. Transcoding uses the system `ffmpeg`; hardware encoding is opt-in (`hwaccel` under `[gateway.transcode]`).
+- **Backups**: Backup & restore saves the whole server as one file (no tokens or keyring secrets, but user password hashes), so keep it private.
 - **Exposure**: both ports bind to this computer only by default. To use the dashboard from another machine, set `http.binding` (`nocturne-server config set http.binding lan`, then `nocturne-server restart`).
 
-On a headless machine, `nocturne-server install --linger` keeps the service running without a login, but the keyring unlocks only at login. Details: [docs/FEATURES.md](docs/FEATURES.md#server-075) and [docs/dev/SERVER_PLAN.md](docs/dev/SERVER_PLAN.md).
+On a headless machine, `nocturne-server install --linger` keeps the service running without a login, but the keyring unlocks only at login. Details: [docs/FEATURES.md](docs/FEATURES.md#server) and [docs/dev/SERVER_PLAN.md](docs/dev/SERVER_PLAN.md).
 
 ## Privacy and safety
 
