@@ -148,8 +148,14 @@ pub fn rejections(
             ));
         }
     }
+    // A required term may list alternatives with `|` ("dual|multi audio|eng"): any one of them is enough.
     for t in &p.required {
-        if !name.contains(&t.to_lowercase()) {
+        let any = t
+            .split('|')
+            .map(|a| a.trim().to_lowercase())
+            .filter(|a| !a.is_empty())
+            .any(|a| name.contains(&a));
+        if !any {
             r.push(format!("does not contain \"{t}\""));
         }
     }
@@ -606,6 +612,14 @@ mod tests {
         p.max_mb = 0;
         p.required = vec!["REMUX".into()];
         has(&ok, &p, &u, false, false, "does not contain");
+        p.required = vec!["remux|dual audio| REMUX ".into()];
+        has(&ok, &p, &u, false, false, "does not contain");
+        p.required = vec!["nothing-like-this|BluRay".into()];
+        let v = rejections(&ok, &[&u], &p, TODAY, false, false);
+        assert!(
+            !v.iter().any(|r| r.contains("does not contain")),
+            "one alternative is enough: {v:?}"
+        );
         p.required = vec![];
         p.ignored = vec!["x264".into()];
         has(&ok, &p, &u, false, false, "contains \"x264\"");

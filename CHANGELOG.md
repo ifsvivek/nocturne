@@ -4,6 +4,9 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+### Added
+- Quality profiles: a required term can list alternatives with `|` (for example `dual|multi audio|eng`); a release needs only one of them.
+
 ### Fixed
 - Settings > Gateway with the NOCTURNE server running on this computer no longer starts the old standalone gateway next to the server's one ("The gateway stopped (exit code 1). Another gateway may already hold the port."). When the server's gateway is on, or the standalone one is off, the page shows and controls the server's gateway: on/off, allowed connections, port, caching, remote control, per-server views, announce, status with every address, devices, Quick Connect, password and API keys. "Keep running when NOCTURNE is closed" reads "Runs inside the NOCTURNE server" there, and a still-installed 0.7 gateway service is offered for removal with one click. Without a local server nothing changes.
 - Gateway: a restart or a change of its listener settings no longer fails with "address already in use" on its own port and comes back only seconds later; the old listener is closed before the new one binds, and a bind that finds the port busy retries briefly.

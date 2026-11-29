@@ -792,7 +792,7 @@ components:
         cutoff: {$ref: "#/components/schemas/Quality"}
         upgrades: {type: boolean}
         preferred: {type: array, items: {$ref: "#/components/schemas/Preferred"}}
-        required: {type: array, items: {type: string}}
+        required: {type: array, items: {type: string}, description: "every entry must match; an entry with | matches if any alternative is in the name"}
         ignored: {type: array, items: {type: string}}
         min_mb: {type: integer, description: per unit, 0 = none}
         max_mb: {type: integer}
