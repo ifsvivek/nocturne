@@ -28,7 +28,7 @@ optdepends=('gnome-keyring: Secret Service provider for storing the login token 
             'xdg-desktop-portal: folder picker for local libraries'
             'noto-fonts: the UI font (Noto Sans); falls back to any system sans')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/app-v$pkgver.tar.gz")
-sha256sums=('SKIP') # set to the sha256 of the app-v$pkgver tag archive at release (scripts/publish-repo.sh app refuses SKIP)
+sha256sums=('7482b18d227a22571775a540a21f37de5201c5cbf2e4a70a2730bc0cbfd16121') # set to the sha256 of the app-v$pkgver tag archive at release (scripts/publish-repo.sh app refuses SKIP)
 
 # The tag archive unpacks to one directory named after the repository and tag.
 _src() { cd "$srcdir"/nocturne-*/; }
