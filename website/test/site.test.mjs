@@ -38,7 +38,8 @@ test("RELEASED=false: no repo or release links, coming soon", () => {
   assert.match(read(off, "index.html"), /Coming soon/);
   // Full product content shows while unreleased; only links and download buttons are gated.
   const h = read(off, "index.html");
-  for (const s of ["Scene 1", "Behind the scenes", "Your files are never touched. Nothing on a server changes until you allow it.", "One library", "alternate sources", "Do I need a Jellyfin server?", "Coming soon to Linux", "Technical specifications", "Questions", "srcset=", "Scene 4", "Who's watching?", "Use as default profile", "Default profile", "Scene 6"]) assert.ok(h.includes(s), s);
+  for (const s of ["Scene 1", "Behind the scenes", "One library", "alternate sources", "Do I need a Jellyfin server?", "Coming soon to Linux", "Technical specifications", "Questions", "srcset=", "Scene 4", "Who's watching?", "Use as default profile", "Default profile", "Scene 6"]) assert.ok(h.includes(s), s);
+  assert.ok(h.includes("Your files are never changed or deleted. Nothing on a server changes until you allow it.") || h.includes("Your files are never touched. Nothing on a server changes until you allow it."), "safety sentence");
   assert.doesNotMatch(h, /makepkg|install\.sh|cargo build/);
   assert.doesNotMatch(read(off, "repo.html"), /pacman-key|pacman -S|5204/, "repository steps only once released");
 });

@@ -50,7 +50,7 @@ sudo dnf install nocturne</code></pre>{/if}
       {#if SPLIT}
         <div class="lg:col-span-2">
           <h3 class="role text-ink">Headless server</h3>
-          <p class="m-0 mt-3 text-ink-2">The desktop app package brings <code>nocturne-server</code> with it. On a machine without a screen, install only <code>nocturne-server</code> from the same repositories, or the single files <a class="break-all" href={asset(DEB_SERVER)}>{DEB_SERVER}</a> and <a class="break-all" href={asset(RPM_SERVER)}>{RPM_SERVER}</a>, then start it as a user service; it prints the web dashboard's address.</p>
+          <p class="m-0 mt-3 text-ink-2">The desktop app package brings <code>nocturne-server</code> with it. On a machine without a screen, install only <code>nocturne-server</code> from the same repositories{#if RELEASED}, or the single files <a class="break-all" href={asset(DEB_SERVER)}>{DEB_SERVER}</a> and <a class="break-all" href={asset(RPM_SERVER)}>{RPM_SERVER}</a>{/if}, then start it as a user service; it prints the web dashboard's address.</p>
           {#if RELEASED}<pre class="code"><code>sudo pacman -Syu nocturne-server   # or apt / dnf install nocturne-server
 nocturne-server install</code></pre>{/if}
         </div>
