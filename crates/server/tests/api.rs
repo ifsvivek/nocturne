@@ -449,3 +449,21 @@ async fn switching_off_a_failed_module_clears_its_error_and_says_so() {
         other => panic!("no health event: {other:?}"),
     }
 }
+
+/// `nocturne-server status | head`: a reader that goes away is not a panic ("failed printing to stdout: Broken pipe").
+#[test]
+fn cli_output_to_a_closed_pipe_exits_quietly() {
+    let (r, w) = std::io::pipe().unwrap();
+    drop(r);
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_nocturne-server"))
+        .arg("help")
+        .stdout(w)
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        out.status.success() && err.is_empty(),
+        "{:?} {err}",
+        out.status
+    );
+}
