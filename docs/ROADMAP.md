@@ -1,6 +1,6 @@
 # Roadmap
 
-Everything NOCTURNE does not do yet, in the order it is likely to be built (as of 0.7.0), plus what is intentionally out of scope. What already works is in [FEATURES.md](FEATURES.md); verification status is in [QA_REPORT.md](QA_REPORT.md). No dates are promised. Priorities can change with user feedback and with what upstream Jellyfin changes.
+Everything NOCTURNE does not do yet, in the order it is likely to be built (as of 0.7.5), plus what is intentionally out of scope. What already works is in [FEATURES.md](FEATURES.md); verification status is in [QA_REPORT.md](QA_REPORT.md). No dates are promised. Priorities can change with user feedback and with what upstream Jellyfin changes.
 
 ## 0.2.x (earlier release; GPUI interface)
 
@@ -58,6 +58,17 @@ Not yet verified (see [QA_REPORT.md](QA_REPORT.md) and [FEATURES.md](FEATURES.md
 - **The gateway** (`nocturne-gateway`, optional and off by default; [dev/GATEWAY_PLAN.md](dev/GATEWAY_PLAN.md)): one Jellyfin-compatible address over every server and local folder, so Jellyfin apps can browse and play from it; its own sign-in (a generated password or Quick Connect, devices revocable), loopback by default, the local network or HTTPS with your own certificate on request; remote control across servers behind its own switch; Settings > Gateway with address, QR code, devices and Quick Connect approval; "Keep running when closed" as a systemd user service. Linux only for now. Tried with a Jellyfin client library and a command-line player, not yet with the official phone and TV apps; no transcoding of local files.
 - **Requests**: a Requests button top right and a Discover view (trending, popular, upcoming, search, filters) fed by Seerr, your own TMDB key, Trakt or a Radarr or Sonarr lookup; requests without Seerr as a list on your computer that turns Available when a source has the title; optional Radarr and Sonarr, each request confirmed ([WRITES.md](WRITES.md)).
 
+## Shipped in 0.7.5: client and server
+
+- **`nocturne-server`**: one headless program and one systemd user service with independently enabled modules behind one REST + WebSocket API, a web dashboard (port 8100) and a CLI ([dev/SERVER_PLAN.md](dev/SERVER_PLAN.md)). First-run setup over the network needs a one-time code from the machine.
+- **Library manager** for movies, shows, music and books: monitoring, quality profiles, search, grab and import under naming templates into a managed folder or your existing folders, never deleting a file it did not import. **Downloads** with a built-in torrent engine, off by default; indexers are only the Torznab / Newznab addresses you add. **Requests** on the server.
+- **The gateway inside the server** (port 8099) with API keys; the Jellyfin web client and the phone apps that wrap it work through it. **Sources** (Jellyfin and NOCTURNE servers), **storage** (local folders, SMB / NFS without root, remote agents), optional **remote access** through your own `cloudflared`, and **discovery** of servers on the local network.
+- **The app as a client** of local or remote servers (Settings > NOCTURNE Servers, server pages for downloads, library, requests, storage, sources and gateway); it keeps working without one.
+- **Split Linux packages**: `nocturne-server` (headless, no desktop dependencies) and `nocturne` (the app, which depends on it).
+- Settings redesign (sidebar and cards), one elevation scale, empty states, and a security review of the server and the gateway ([dev/SERVER_PLAN.md](dev/SERVER_PLAN.md) section 9).
+
+Not in 0.7.5: the server on Windows and macOS, a Usenet download client (Newznab results are found, not grabbed), switching off PEX (the torrent library has no option), several users with their own rights, the Seerr and external Radarr / Sonarr connections in the server (they stay in the app), and installing updates from `nocturne-server update` (it only reports).
+
 ## Next: 0.8, add-ons
 
 Add-ons speaking a subset of the Stremio add-on protocol (maintainer, 2026-11-27): an add-on is a web address that answers a few JSON requests (manifest, catalogs, item details, streams, subtitles). No add-on code runs inside NOCTURNE; it only reads data, as it reads a Jellyfin server.
@@ -66,7 +77,7 @@ Add-ons speaking a subset of the Stremio add-on protocol (maintainer, 2026-11-27
 - An Add-ons page: tabs Official, Community and My add-ons (installed, including ones added by URL), a type filter (movies and series, subtitles, anime, ...) and search; one card per add-on with its logo, name, version, what it provides and a one-line description; Install / Uninstall, a settings button for add-ons that have a configuration page (opened in the browser, which returns the configured add-on URL to paste back; no web view in the app), and Share (copies the add-on URL). The curated catalog is read from an index on the website. The 0.6 themes gallery uses the same layout.
 - Add-ons can be written in any language and hosted anywhere (also on the same machine); remote add-ons over https only, with the same size and time limits as theme fetching.
 - The spec, a small SDK, examples and the catalog index live in this repository (`addons/`): pull requests welcome, the maintainer merges. Only add-ons for sources the user is entitled to (own media, public-domain catalogs, trailers, subtitles) are listed. The catalog is a curated list, not a gate: "Add by URL" installs any add-on, listed or not (including one running on the same machine), marked "not reviewed".
-- Only http(s) streams play; torrent streams (`infoHash`, magnet links) are ignored. libtorrent is not part of NOCTURNE: a torrent-streaming program the user runs can be played like any other http stream.
+- Only http(s) streams play; torrent streams (`infoHash`, magnet links) are ignored. The server's torrent engine downloads only for the library manager and does not stream add-on torrents; a torrent-streaming program the user runs can be played like any other http stream.
 
 ## Then: 0.9, living room
 

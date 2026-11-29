@@ -8,6 +8,8 @@
   const v060 = shipped("0.6.0");
   // 0.7.0 copy (the gateway, Discover and requests without Seerr) is gated the same way.
   const v070 = shipped("0.7.0");
+  // 0.7.5 copy (the server, its dashboard, the library manager and downloads) is gated the same way.
+  const v075 = shipped("0.7.5");
   const sources = [
     "A guided setup: local folders, a server, or both, then the promises and the real read-only switch",
     "Several Jellyfin servers, each with its own account",
@@ -83,6 +85,19 @@
     ["Requests without Seerr", "Turn on a request list that lives on this computer. A request becomes Available by itself when any source gets the title, with a notice. Nothing leaves the computer unless you also connect Radarr or Sonarr."],
     ["Radarr and Sonarr", "Optionally connect your own Radarr and Sonarr (their keys stay in the keyring), pick a quality profile and folder, and a request is added there after a confirmation, every time. Off by default, and a separate setting from server changes."],
   ];
+  // Scenes 13 and 14, shown from 0.7.5: [title, text].
+  const server = [
+    ["One server, many jobs", "nocturne-server is one program and one user service on Linux. Its parts are switched on one by one: library manager, downloads, requests, the gateway for Jellyfin apps, other servers as sources, and storage on local disks, network shares or other machines. Each one is off until you turn it on."],
+    ["A dashboard in the browser", "Open it on port 8100 from any browser you allow: library, calendar, queue, history, requests, indexers, quality profiles, storage, servers, the gateway, API keys and settings. First-run setup needs a one-time code from the machine itself."],
+    ["The app is a client", "Settings, NOCTURNE Servers finds the server on this computer, where you are its administrator without a password, and adds others by address. A Server button opens its downloads, library, requests, storage, sources and gateway pages. Without a server the app works as before."],
+    ["Runs on a NAS", "The server has its own package without any desktop parts. Install it on a home server, run nocturne-server install, and use the dashboard or the app from another computer."],
+  ];
+  const manager = [
+    ["Movies, shows, music and books", "Pick what to follow and the quality you want. The server searches, grabs the best release, imports it under your naming template into a folder it manages or one you already have, and looks again for anything missing or worth an upgrade."],
+    ["Downloads, off by default", "A built-in torrent engine with speed limits, seeding goals, a network interface to bind to (a VPN lock) and switches for DHT, local peer discovery and UPnP. With downloads off, nothing is downloaded or shared and no peer is contacted."],
+    ["Only your own indexers", "NOCTURNE ships no indexer, tracker or site. It searches only the Torznab and Newznab addresses you add, and keeps their keys in the keyring."],
+    ["Your files stay yours", "An import adds files only below a library folder you chose, by hardlink or copy, and never overwrites or deletes a file it did not import itself. An upgrade replaces only its own file, after the new one is in place."],
+  ];
   const tick = (p) => (Array.isArray(p) ? p : [p, ""]);
   // Slot widths for the browser's srcset choice: full-bleed (max 1680), the 3:2 split in the 1200 wrap, two-up at 1520, one framed 1320.
   const bleed = "(min-width: 1680px) 1680px, 100vw";
@@ -93,7 +108,7 @@
   const narrow = "(min-width: 800px) 760px, calc(100vw - 40px)";
 </script>
 
-<!-- Ten scenes (an eleventh from 0.6.0, a twelfth from 0.7.0). The first is the story (many sources, one library); the others are large stills from the app with
+<!-- Ten scenes (an eleventh from 0.6.0, a twelfth from 0.7.0, the thirteenth and fourteenth from 0.7.5). The first is the story (many sources, one library); the others are large stills from the app with
      their copy set as a subtitle. 0.4 and 0.5 stills are 3840x2160 headless captures (see README). -->
 <div id="tour">
   <section class="pb-[clamp(110px,14vw,220px)]" aria-labelledby="s0">
@@ -273,6 +288,38 @@
     </div>
     <dl class="stagger mx-auto mt-14 grid w-[min(1000px,100%-40px)] gap-x-14 gap-y-10 md:grid-cols-2">
       {#each [...gateway, ...discover] as [t, d]}
+        <div class="rule pt-5"><dt class="role">{t}</dt><dd class="m-0 mt-3 text-ink-2">{d}</dd></div>
+      {/each}
+    </dl>
+  </section>
+  {/if}
+
+  {#if v075}
+  <section class="pb-[clamp(110px,14vw,220px)]" aria-labelledby="s12">
+    <header class="reveal wrap mb-[clamp(32px,4vw,56px)] text-center"><span class="role">Scene 13</span><h2 id="s12" class="scene-title">The server</h2></header>
+    <p class="subtitle">NOCTURNE now comes in two parts: the app you watch in, and a server that looks after your library, on the same computer or another one.</p>
+    <div class="reveal mx-auto mt-14 w-[min(1320px,100%-40px)]"><Shot name="dashboard" sizes={framed} /></div>
+    <div class="stagger wrap mt-10 grid gap-10 md:grid-cols-2">
+      <figure class="m-0"><Shot name="app-servers" sizes={two} /><figcaption class="mt-4 text-sm text-ink-2">Settings, NOCTURNE Servers: this computer's server with its modules, and a field to add another by address.</figcaption></figure>
+      <figure class="m-0"><Shot name="web-servers" sizes={two} /><figcaption class="mt-4 text-sm text-ink-2">The dashboard's Servers page: add a Jellyfin or NOCTURNE server by password, Quick Connect or API key.</figcaption></figure>
+    </div>
+    <dl class="stagger mx-auto mt-14 grid w-[min(1000px,100%-40px)] gap-x-14 gap-y-10 md:grid-cols-2">
+      {#each server as [t, d]}
+        <div class="rule pt-5"><dt class="role">{t}</dt><dd class="m-0 mt-3 text-ink-2">{d}</dd></div>
+      {/each}
+    </dl>
+  </section>
+
+  <section class="pb-[clamp(110px,14vw,220px)]" aria-labelledby="s13">
+    <header class="reveal wrap mb-[clamp(32px,4vw,56px)] text-center"><span class="role">Scene 14</span><h2 id="s13" class="scene-title">Library manager and downloads</h2></header>
+    <p class="subtitle">Tell it what you want to watch, listen to or read, and it fills the library while you sleep. Everything here is off until you switch it on.</p>
+    <div class="stagger wrap mt-14 grid gap-10 md:grid-cols-2">
+      <figure class="m-0"><Shot name="web-library" sizes={two} /><figcaption class="mt-4 text-sm text-ink-2">The dashboard's Library: films, shows, music and books the server follows.</figcaption></figure>
+      <figure class="m-0"><Shot name="queue" sizes={two} /><figcaption class="mt-4 text-sm text-ink-2">The Queue: a film downloading, another seeding after its import.</figcaption></figure>
+      <figure class="m-0 md:col-span-2 md:mx-auto md:w-1/2"><Shot name="app-downloads" sizes={two} /><figcaption class="mt-4 text-sm text-ink-2">The same downloads in the app, with the torrent engine's network switches.</figcaption></figure>
+    </div>
+    <dl class="stagger mx-auto mt-14 grid w-[min(1000px,100%-40px)] gap-x-14 gap-y-10 md:grid-cols-2">
+      {#each manager as [t, d]}
         <div class="rule pt-5"><dt class="role">{t}</dt><dd class="m-0 mt-3 text-ink-2">{d}</dd></div>
       {/each}
     </dl>

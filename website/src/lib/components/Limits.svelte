@@ -10,6 +10,11 @@
       "Requests for 4K versions, and Seerr's server, profile and folder choices",
     ] : []),
     ...(shipped("0.7.0") ? ["The gateway is Linux only for now: it is not in the Windows and macOS previews"] : []),
+    ...(shipped("0.7.5") ? [
+      "The server is Linux only for now: it is not in the Windows and macOS previews",
+      "No built-in Usenet downloader: Newznab results are found but not grabbed",
+      "Several users with their own rights: the server has one administrator account for now",
+    ] : []),
     "X11 sessions: from 0.5, Linux needs Wayland",
     "Servers other than Jellyfin",
     "Book reading and audiobook playback",
@@ -36,6 +41,10 @@
     ...(shipped("0.7.0") ? [
       "The gateway was tried with a Jellyfin client library and a command-line player, not yet with the official phone and TV apps. Transcoding of local files is not offered, so they must direct play.",
       "A change made directly on a server reaches apps connected to the gateway after a short delay, not at once.",
+    ] : []),
+    ...(shipped("0.7.5") ? [
+      "The torrent engine always uses peer exchange (PEX): the library it is built on has no switch for it.",
+      "The library manager was tested end to end with stand-ins for indexers and torrents, not yet against a long-running real setup.",
     ] : []),
     "Couch mode has not been tried with a real gamepad or on a TV. Remote control was tried through the server, not yet from a phone app.",
     "The .deb and .rpm install from the apt and dnf repositories in clean containers, not yet on a full desktop install. On Ubuntu 24.04, video plays in an external mpv window.",
