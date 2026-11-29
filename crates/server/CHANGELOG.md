@@ -20,6 +20,7 @@ Changes to `nocturne-server`, released under tags `server-vX.Y.Z`. The desktop a
 - `POST /api/v1/gateway/client-key` gives a NOCTURNE app its own gateway key, so the app browses the server's merged catalog without the gateway password.
 
 ### Fixed
+- Library scans read `movie.nfo` (or `<folder>.nfo`) for the only video in a folder also when the file name has no year (`Folder/feature.mkv`), so its ids match the title instead of listing it under Unmatched.
 - `nocturne-server status | head` (any command whose output goes to a pipe that closes early) ends quietly instead of panicking with "Broken pipe".
 - A library whose folder is the same as, inside or above another library's folder is refused (409) instead of scanning the same files into two libraries.
 - `PUT /api/v1/config` merges the body into the current configuration: sections and keys it leaves out keep their values (an empty body used to reset every section and stop every module); `null` removes a key.

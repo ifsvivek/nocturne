@@ -20,6 +20,7 @@ All notable changes to the desktop app (`nocturne`, tags `app-vX.Y.Z`) are docum
 - Server: every API route now checks a permission, and a user can reach only their own sessions, API keys, devices, requests and activity (the open item of the 0.7.5 security review).
 
 ### Fixed
+- Local folders read `movie.nfo` (or `<folder>.nfo`) for the only video in a folder also when the file name has no year (`Folder/feature.mkv`).
 - A show whose episode files are named "Show (Year) - S01E01 - Title" (Sonarr's default) is no longer called "Show (Year)" with the year in its name; local folders show it as "Show" of that year.
 - Home no longer shows grey loading placeholders forever when there is nothing to load. With no source at all, Home and the library pages offer to add a NOCTURNE server, a Jellyfin server or a local folder.
 - Settings > Gateway with the NOCTURNE server running on this computer no longer starts the old standalone gateway next to the server's one ("The gateway stopped (exit code 1). Another gateway may already hold the port."). When the server's gateway is on, or the standalone one is off, the page shows and controls the server's gateway: on/off, allowed connections, port, caching, remote control, per-server views, announce, status with every address, devices, Quick Connect, password and API keys. "Keep running when NOCTURNE is closed" reads "Runs inside the NOCTURNE server" there, and a still-installed 0.7 gateway service is offered for removal with one click. Without a local server nothing changes.
