@@ -68,12 +68,42 @@ export const post = (p, b) => api("POST", p, b);
 export const put = (p, b) => api("PUT", p, b);
 export const del = (p) => api("DELETE", p);
 
-/** GET that resolves to `fallback` instead of failing when a module is off (503) or a route is missing (404). */
+/** GET that resolves to `fallback` instead of failing when a module is off (503), a route is missing (404) or the user may not read it (403). */
 export async function getOr(p, fallback) {
   try { return await get(p); } catch (e) {
-    if (e.status === 503 || e.status === 404) return fallback;
+    if (e.status === 503 || e.status === 404 || e.status === 403) return fallback;
     throw e;
   }
+}
+
+// The signed-in user (GET /auth/me): name, roles, permissions. Pages and the navigation ask `can("users.manage")`.
+export const session = { me: null };
+export const can = (perm) => !!session.me && session.me.permissions.includes(perm);
+export const canAny = (perms) => perms.some(can);
+export async function loadMe() {
+  session.me = await get("/auth/me");
+  return session.me;
+}
+
+/** Download a GET response as a file (the backup). */
+export async function download(path, fallbackName) {
+  const t = token.get();
+  const r = await fetch(`/api/v1${path}`, { headers: t ? { Authorization: `Bearer ${t}` } : {} });
+  if (!r.ok) {
+    let msg = `Request failed (${r.status}).`;
+    try { msg = (await r.json()).error || msg; } catch { /* not JSON */ }
+    throw new ApiError(r.status, msg);
+  }
+  const cd = r.headers.get("content-disposition") || "";
+  const name = (/filename="([^"]+)"/.exec(cd) || [])[1] || fallbackName;
+  const url = URL.createObjectURL(await r.blob());
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 /** GET that never throws for 404/503: `{state: "ok"|"off"|"missing", data}`. For module routes that may not exist in this server version. */

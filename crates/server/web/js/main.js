@@ -1,34 +1,54 @@
 // Boot, sign-in/setup gate, shell and client-side router. The server answers index.html for unknown paths outside /api.
 import { h, clear, toast } from "./ui.js";
-import { get, post, token, setUnauthorizedHandler, connectEvents, disconnectEvents, onSocketState, onEvent, refreshModules } from "./api.js";
+import { get, post, api, token, setUnauthorizedHandler, connectEvents, disconnectEvents, onSocketState, onEvent, refreshModules, session, can, canAny, loadMe } from "./api.js";
 
+// [href, label, what it needs]: a permission id, a list (any of them), or null (everyone signed in). Pages a user may not use are not listed.
+const OVERVIEW = ["server.settings", "library.manage", "downloads.view", "tasks.run"];
 const NAV = [
   [null, [
-    ["/", "Dashboard", "dashboard"],
-    ["/library", "Library", "library"],
-    ["/calendar", "Calendar", "calendar"],
-    ["/queue", "Queue", "queue"],
-    ["/requests", "Requests", "requests"],
-    ["/history", "History", "history"],
+    ["/", "Dashboard", OVERVIEW],
+    ["/library", "Library", "library.manage"],
+    ["/calendar", "Calendar", "library.manage"],
+    ["/queue", "Queue", "downloads.view"],
+    ["/requests", "Requests", "requests.create"],
+    ["/history", "History", "downloads.view"],
   ]],
   ["Setup", [
-    ["/indexers", "Indexers", "indexers"],
-    ["/profiles", "Profiles", "profiles"],
-    ["/storage", "Storage", "storage"],
-    ["/gateway", "Gateway & remote", "gateway"],
-    ["/servers", "Servers", "servers"],
+    ["/indexers", "Indexers", "indexers.manage"],
+    ["/profiles", "Profiles", "profiles.manage"],
+    ["/storage", "Storage", "storage.manage"],
+    ["/gateway", "Gateway & remote", "gateway.manage"],
+    ["/servers", "Servers", "sources.manage"],
+  ]],
+  ["Users & access", [
+    ["/users", "Users", "users.manage"],
+    ["/roles", "Roles", "users.manage"],
+    ["/devices", "Devices", "devices.manage_all"],
+    ["/activity", "Activity", "activity.view"],
   ]],
   ["System", [
-    ["/settings", "Settings", "settings"],
-    ["/apikeys", "API keys", "apikeys"],
+    ["/settings", "Settings", "server.settings"],
+    ["/tasks", "Scheduled tasks", "tasks.run"],
+    ["/backup", "Backup & restore", "server.backup"],
+    ["/logs", "Logs", "logs.view"],
+    ["/notifications", "Notifications", "notifications.manage"],
+    ["/info", "Server info", "server.settings"],
+  ]],
+  ["You", [
+    ["/profile", "Profile", null],
+    ["/apikeys", "API keys", "apikeys.own"],
   ]],
 ];
+
+const allowed = (need) => need === null || (Array.isArray(need) ? canAny(need) : can(need));
 
 const ROUTES = [
   [/^\/$/, "dashboard"],
   [/^\/library\/(\d+)$/, "title"],
   [/^\/library$/, "library"],
-  [/^\/(calendar|queue|requests|history|indexers|profiles|storage|gateway|servers|settings|apikeys)$/, null],
+  [/^\/users\/(\d+)$/, "user"],
+  [/^\/roles\/([\w-]+)$/, "role"],
+  [/^\/(calendar|queue|requests|history|indexers|profiles|storage|gateway|servers|settings|apikeys|users|roles|devices|activity|tasks|backup|logs|notifications|info|profile)$/, null],
 ];
 
 const app = document.getElementById("app");
@@ -54,6 +74,7 @@ async function boot() {
     shell = null;
     authScreen(false);
   });
+  if (location.pathname === "/invite") return inviteScreen(new URLSearchParams(location.search).get("token") || "");
   let needed = false;
   try {
     needed = (await get("/setup")).needed;
@@ -106,12 +127,93 @@ function authScreen(setup) {
     h("label.field", h("span", "Password"), pass),
     setup ? h("label.field", h("span", "Repeat password"), pass2) : null,
     setup ? h("label.field", h("span", "Setup code"), code) : null,
-    btn);
+    btn,
+    setup ? restoreChoice(code, err) : null);
+  clear(app, h("main.auth#main", h("div.card", brand(), form)));
+  user.focus();
+}
+
+/** First run: restore a backup instead of creating an account (needs the same setup code). */
+function restoreChoice(code, err) {
+  const file = h("input.hidden", { type: "file", accept: "application/json,.json" });
+  const btn = h("button.btn", { type: "button" }, "Restore a backup instead");
+  btn.addEventListener("click", () => file.click());
+  file.addEventListener("change", async () => {
+    const f = file.files[0];
+    if (!f) return;
+    err.classList.add("hidden");
+    btn.disabled = true;
+    try {
+      const doc = JSON.parse(await f.text());
+      await api("POST", `/setup/restore?code=${encodeURIComponent(code.value.trim())}`, doc);
+      toast("Backup restored. Sign in with an account from it.");
+      authScreen(false);
+    } catch (e) {
+      err.textContent = e instanceof SyntaxError ? "That file is not a NOCTURNE backup." : e.message;
+      err.classList.remove("hidden");
+    } finally {
+      btn.disabled = false;
+      file.value = "";
+    }
+  });
+  return h("div.stack", h("p.muted.small", "Moving from another NOCTURNE server? Enter the setup code above, then choose the backup file."), btn, file);
+}
+
+/** An invite link: the invitee picks a name and password; no admin ever sees it. */
+async function inviteScreen(tok) {
+  document.title = "Join · NOCTURNE";
+  let info = null;
+  try { info = await get(`/invite/${encodeURIComponent(tok)}`); } catch { info = null; }
+  if (!info) {
+    clear(app, h("main.auth#main", h("div.card", brand(), h("h1", "Invite not valid"),
+      h("p.muted", "This invite was used already, has expired or was withdrawn. Ask whoever sent it for a new one."),
+      h("a.btn", { href: "/" }, "Go to sign-in"))));
+    return;
+  }
+  const err = h("p.error-box.hidden", { role: "alert" });
+  const user = h("input", { type: "text", name: "username", autocomplete: "username", required: true, maxlength: 64 });
+  const pass = h("input", { type: "password", name: "password", autocomplete: "new-password", required: true, minlength: 8 });
+  const pass2 = h("input", { type: "password", name: "password2", autocomplete: "new-password", required: true, minlength: 8 });
+  const btn = h("button.btn.primary", { type: "submit" }, "Create my account");
+  const form = h("form", { on: { submit: async (ev) => {
+    ev.preventDefault();
+    err.classList.add("hidden");
+    if (pass.value !== pass2.value) {
+      err.textContent = "The passwords do not match.";
+      err.classList.remove("hidden");
+      return;
+    }
+    btn.disabled = true;
+    try {
+      const r = await post(`/invite/${encodeURIComponent(tok)}`, { username: user.value.trim(), password: pass.value });
+      token.set(r.token);
+      history.replaceState(null, "", "/");
+      start();
+    } catch (e) {
+      err.textContent = e.message;
+      err.classList.remove("hidden");
+    } finally {
+      btn.disabled = false;
+    }
+  } } },
+  h("h1", "You're invited"),
+  h("p.muted", `You will join as ${info.roles.join(", ") || "a user"}. Choose your name and a password of at least 8 characters; only you will know it. The invite expires ${new Date(info.expires * 1000).toLocaleString()}.`),
+  err,
+  h("label.field", h("span", "Name"), user),
+  h("label.field", h("span", "Password"), pass),
+  h("label.field", h("span", "Repeat password"), pass2),
+  btn);
   clear(app, h("main.auth#main", h("div.card", brand(), form)));
   user.focus();
 }
 
 async function start() {
+  try {
+    await loadMe();
+  } catch (e) {
+    if (e.status === 401) return;
+    throw e;
+  }
   connectEvents();
   buildShell();
   // Pages must know which modules run before they ask for module routes.
@@ -128,11 +230,16 @@ function buildShell() {
   });
   const nav = h("nav.nav", { "aria-label": "Main" },
     brand(),
-    NAV.map(([group, items]) => [
-      group ? h("div.group", group) : null,
-      h("ul", items.map(([href, label]) => h("li", h("a", { href, "data-link": true }, label)))),
-    ]),
+    NAV.map(([group, items]) => {
+      const mine = items.filter(([, , need]) => allowed(need));
+      if (!mine.length) return null;
+      return [
+        group ? h("div.group", group) : null,
+        h("ul", mine.map(([href, label]) => h("li", h("a", { href, "data-link": true }, label)))),
+      ];
+    }),
     h("div.foot", live, liveText, h("span.spacer"),
+      h("a.small.wrap-any", { href: "/profile", "data-link": true, title: "Your profile" }, session.me.name),
       h("button.btn.small", { type: "button", on: { click: signOut } }, "Sign out")));
   const main = h("main#main", { tabindex: "-1" });
   shell = { el: h("div.shell", nav, main), nav, main };
@@ -165,7 +272,12 @@ async function route() {
   if (!shell) return;
   if (cleanup) { try { cleanup(); } catch { /* ignore */ } cleanup = null; }
   shell.el.classList.remove("nav-open");
-  const path = location.pathname.replace(/\/+$/, "") || "/";
+  let path = location.pathname.replace(/\/+$/, "") || "/";
+  // Someone with nothing to oversee starts on their profile.
+  if (path === "/" && !allowed(OVERVIEW)) {
+    history.replaceState(null, "", "/profile");
+    path = "/profile";
+  }
   let page = null;
   let params = [];
   for (const [re, name] of ROUTES) {
@@ -203,7 +315,8 @@ async function route() {
   } catch (e) {
     if (e.status === 401) return;
     const settings = h("a", { href: "/settings", "data-link": true }, "Settings");
-    if (e.status === 503) clear(body, h("div.empty", "This module is switched off. Turn it on in ", settings, "."));
+    if (e.status === 403) clear(body, h("div.empty", "Your role does not include this page. Ask an administrator if you need it. ", h("a", { href: "/profile", "data-link": true }, "Go to your profile")));
+    else if (e.status === 503) clear(body, h("div.empty", "This module is switched off. Turn it on in ", settings, "."));
     else if (e.status === 404) clear(body, h("div.empty", "Not available: this server does not include this module yet, or the item is gone. Modules are listed in ", settings, "."));
     else clear(body, h("div.error-box", { role: "alert" }, e.message || String(e)));
   }

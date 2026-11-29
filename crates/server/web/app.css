@@ -271,9 +271,32 @@ fieldset { border: 1px solid var(--hairline-strong); border-radius: var(--r-xs);
 legend { padding: 0 var(--s1); font-size: 13px; }
 .page-body > .card + .card, .page-body > .stack + .card, .page-body > .cards + .card { margin-top: var(--s4); }
 form.stack > section + section { margin-top: var(--s4); }
+.page-body > section + section, .page-body > .tabs + section, .page-body > .note { margin-top: var(--s4); }
+
+/* Users, roles and the admin pages */
+.tree legend { color: var(--text-2); }
+.roles-pick.list > li, .role-choice { align-items: flex-start; padding: var(--s2) 0; }
+.role-choice input { margin-top: 3px; }
+.role-layout { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: var(--s4); align-items: start; margin-top: var(--s4); }
+.role-layout .stack > .card + .card { margin-top: var(--s4); }
+.sticky { position: sticky; top: var(--s4); max-height: calc(100vh - 2 * var(--s4)); overflow: auto; }
+.cando > div + div { margin-top: var(--s4); border-top: 1px solid var(--hairline); padding-top: var(--s3); }
+.cando ul { margin: var(--s2) 0 0; padding-left: var(--s4); }
+.cando li + li { margin-top: 2px; }
+.perm p { margin: 2px 0 0 52px; }
+.perm .switch strong { font-weight: 500; color: var(--text); }
+.matrix th[scope="row"] { font-weight: 400; min-width: 280px; }
+.matrix thead th { white-space: nowrap; }
+.matrix .group-row th { background: var(--raised); color: var(--text-2); font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; }
+pre.log { font: 12px/1.55 var(--mono); background: var(--surface); border: 1px solid var(--hairline); border-radius: var(--r-panel); padding: var(--s3) var(--s4); margin: 0; height: calc(100vh - 210px); min-height: 240px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-2); }
+details summary { cursor: pointer; color: var(--accent-text); font-size: 14px; margin-top: var(--s2); }
+details[open] summary { margin-bottom: var(--s2); }
+.list progress { width: 100%; }
 
 /* Phone and narrow windows: the navigation becomes a drawer behind a menu button. */
 @media (max-width: 860px) {
+  .role-layout { grid-template-columns: 1fr; }
+  .sticky { position: static; max-height: none; }
   .shell { grid-template-columns: 1fr; }
   .nav { position: fixed; inset: 0 auto 0 0; width: min(280px, 85vw); z-index: 30; transform: translateX(-100%); transition: transform 160ms ease; box-shadow: 0 0 40px rgba(0, 0, 0, 0.6); }
   .shell.nav-open .nav { transform: none; }
