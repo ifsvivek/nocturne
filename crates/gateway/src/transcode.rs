@@ -2427,6 +2427,36 @@ pub async fn local_route(
     }
 }
 
+/// WebVTT cues as Jellyfin's subtitle track events (`Id`, `Text` with `\n` line breaks, start and end in ticks).
+fn vtt_events(vtt: &str) -> Vec<Value> {
+    fn ticks(t: &str) -> Option<i64> {
+        let (hms, ms) = t.split_once('.')?;
+        let secs = hms
+            .split(':')
+            .try_fold(0i64, |a, p| p.parse::<i64>().ok().map(|n| a * 60 + n))?;
+        Some((secs * 1000 + ms.parse::<i64>().ok()?) * 10_000)
+    }
+    let vtt = vtt.replace("\r\n", "\n");
+    let mut out = vec![];
+    for block in vtt.split("\n\n") {
+        let mut lines = block.lines().skip_while(|l| !l.contains("-->"));
+        let Some((a, b)) = lines.next().and_then(|l| l.split_once("-->")) else {
+            continue;
+        };
+        let end = b.split_whitespace().next().unwrap_or("");
+        let (Some(a), Some(b)) = (ticks(a.trim()), ticks(end)) else {
+            continue;
+        };
+        out.push(json!({
+            "Id": (out.len() + 1).to_string(),
+            "Text": lines.collect::<Vec<_>>().join("\n"),
+            "StartPositionTicks": a,
+            "EndPositionTicks": b,
+        }));
+    }
+    out
+}
+
 /// A text subtitle as `vtt`, `srt` or `ass`/`ssa`: a sidecar in that format as it is, anything else converted by ffmpeg once and kept in the cache.
 async fn subtitle(
     st: &crate::state::State,
@@ -2435,6 +2465,18 @@ async fn subtitle(
     index: u32,
     fmt: &str,
 ) -> Response {
+    if fmt == "js" {
+        // jellyfin-web's own subtitle renderer asks for `Stream.js`: the WebVTT cues as Jellyfin's `TrackEvents` JSON.
+        let r = Box::pin(subtitle(st, src, member, index, "vtt")).await;
+        if !r.status().is_success() {
+            return r;
+        }
+        let Ok(b) = axum::body::to_bytes(r.into_body(), 16 << 20).await else {
+            return err(500, "subtitle too large");
+        };
+        return axum::Json(json!({"TrackEvents": vtt_events(&String::from_utf8_lossy(&b))}))
+            .into_response();
+    }
     let (enc, mux, ctype) = match fmt {
         "vtt" => ("webvtt", "webvtt", "text/vtt; charset=utf-8"),
         "srt" => ("srt", "srt", "application/x-subrip; charset=utf-8"),
