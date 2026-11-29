@@ -664,11 +664,8 @@ async fn reveal() -> ApiResult<Value> {
 }
 
 /// `POST /gateway/web/install`: download the pinned jellyfin-web into the server's data dir ([`crate::jfweb`]) and serve it at `/web` unless a local copy comes first. Answers the new `web` status.
-async fn install_web(
-    State(sh): State<Shared>,
-    Extension(c): Extension<Caller>,
-) -> ApiResult<Value> {
-    admin(&c)?;
+async fn install_web(State(sh): State<Shared>) -> ApiResult<Value> {
+    // gateway.manage is checked by the route table.
     static BUSY: Mutex<()> = Mutex::const_new(());
     let _g = BUSY
         .try_lock()
