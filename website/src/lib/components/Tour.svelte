@@ -1,7 +1,7 @@
 <script>
   import Shot from "./Shot.svelte";
   import Next from "./Next.svelte";
-  import { shipped } from "#lib/site.js";
+  import { shipped, serverShipped } from "#lib/site.js";
   // 0.5.2 copy is not marked ahead of time: it shows only once VERSION reaches 0.5.2 and replaces the 0.5 copy it outdates.
   const v052 = shipped("0.5.2");
   // 0.6.0 copy (player choice, Calendar, Requests, links, themes gallery) is gated the same way and text only until its captures exist.
@@ -10,6 +10,9 @@
   const v070 = shipped("0.7.0");
   // 0.7.5 copy (the server, its dashboard, the library manager and downloads) is gated the same way.
   const v075 = shipped("0.7.5");
+  // Server 0.8.0 copy (standalone media server, users and roles) is gated on SERVER_VERSION; the app 0.7.6 stills beside it on VERSION.
+  const s080 = serverShipped("0.8.0");
+  const v076 = shipped("0.7.6");
   const sources = [
     "A guided setup: local folders, a server, or both, then the promises and the real read-only switch",
     "Several Jellyfin servers, each with its own account",
@@ -98,6 +101,19 @@
     ["Only your own indexers", "NOCTURNE ships no indexer, tracker or site. It searches only the Torznab and Newznab addresses you add, and keeps their keys in the keyring."],
     ["Your files stay yours", "An import adds files only below a library folder you chose, by hardlink or copy, and never overwrites or deletes a file it did not import itself. An upgrade replaces only its own file, after the new one is in place."],
   ];
+  // Scenes 15 and 16, shown from server 0.8.0: [title, text].
+  const standalone = [
+    ["No Jellyfin needed", "Point the server at the folders you already have. It scans them read-only, matches each film and show by its .nfo ids or by name and year, and fills in details, posters, backdrops, logos, cast and episode stills. Your files stay where they are, untouched."],
+    ["Plays on everything", "Each device says what it can play. What it can, plays as it is; what it cannot is converted on the fly with ffmpeg: HDR tone-mapped to SDR, another audio track, picture subtitles burned in, seeking anywhere. Hardware encoding is there if you switch it on."],
+    ["Your phone apps work", "The official Jellyfin apps on phones and TVs sign in to the server as if it were a Jellyfin server. It brings the web client they need from your system's jellyfin-web package or a one-click download, so no Jellyfin has to run anywhere."],
+    ["The app on your desktop", "Pick A NOCTURNE server when NOCTURNE first starts. The server on the same computer is found at once, others by address or on the network, and its library appears as Media from that server."],
+  ];
+  const family = [
+    ["A role for everyone", "Owner, Administrator, Library manager, Member, Restricted / Kids and Guest are ready to use, or build your own from plain switches that say what each one allows. Risky ones are marked."],
+    ["Their own account", "Invite someone with a one-time link and they choose their own password. Everyone signs in to the Jellyfin apps with their own name and keeps their own watched list, resume points and favourites."],
+    ["Right for their age", "Choose which libraries each person sees and the highest age rating they get. A child's account shows only what fits, in every app."],
+    ["You stay in charge", "Devices, an activity log of sign-ins and changes, scheduled tasks, logs, notifications and a backup of the whole server, each on its own dashboard page and each only for the people you allow."],
+  ];
   const tick = (p) => (Array.isArray(p) ? p : [p, ""]);
   // Slot widths for the browser's srcset choice: full-bleed (max 1680), the 3:2 split in the 1200 wrap, two-up at 1520, one framed 1320.
   const bleed = "(min-width: 1680px) 1680px, 100vw";
@@ -108,7 +124,7 @@
   const narrow = "(min-width: 800px) 760px, calc(100vw - 40px)";
 </script>
 
-<!-- Ten scenes (an eleventh from 0.6.0, a twelfth from 0.7.0, the thirteenth and fourteenth from 0.7.5). The first is the story (many sources, one library); the others are large stills from the app with
+<!-- Ten scenes (an eleventh from 0.6.0, a twelfth from 0.7.0, the thirteenth and fourteenth from 0.7.5, the fifteenth and sixteenth from server 0.8.0). The first is the story (many sources, one library); the others are large stills from the app with
      their copy set as a subtitle. 0.4 and 0.5 stills are 3840x2160 headless captures (see README). -->
 <div id="tour">
   <section class="pb-[clamp(110px,14vw,220px)]" aria-labelledby="s0">
@@ -320,6 +336,40 @@
     </div>
     <dl class="stagger mx-auto mt-14 grid w-[min(1000px,100%-40px)] gap-x-14 gap-y-10 md:grid-cols-2">
       {#each manager as [t, d]}
+        <div class="rule pt-5"><dt class="role">{t}</dt><dd class="m-0 mt-3 text-ink-2">{d}</dd></div>
+      {/each}
+    </dl>
+  </section>
+  {/if}
+
+  {#if s080}
+  <section class="pb-[clamp(110px,14vw,220px)]" aria-labelledby="s14">
+    <header class="reveal wrap mb-[clamp(32px,4vw,56px)] text-center"><span class="role">Scene 15</span><h2 id="s14" class="scene-title">Your own media server</h2></header>
+    <p class="subtitle">The server can be the whole show: your folders, your artwork, your phone and TV apps, with no other media server anywhere in the house.</p>
+    <div class="reveal mx-auto mt-14 w-[min(1320px,100%-40px)]"><Shot name="web-play" sizes={framed} /></div>
+    <div class="stagger wrap mt-10 grid gap-10 md:grid-cols-2">
+      <figure class="m-0"><Shot name="server-library" sizes={two} /><figcaption class="mt-4 text-sm text-ink-2">The dashboard's Library after a scan: what was already in your folders, with what is on disk.</figcaption></figure>
+      {#if v076}
+      <figure class="m-0"><Shot name="home-server" sizes={two} /><figcaption class="mt-4 text-sm text-ink-2">The same films in the app, browsed through the server.</figcaption></figure>
+      <figure class="m-0 md:col-span-2 md:mx-auto md:w-1/2"><Shot name="first-run-server" sizes={two} /><figcaption class="mt-4 text-sm text-ink-2">First run: A NOCTURNE server, next to local folders and Jellyfin.</figcaption></figure>
+      {/if}
+    </div>
+    <dl class="stagger mx-auto mt-14 grid w-[min(1000px,100%-40px)] gap-x-14 gap-y-10 md:grid-cols-2">
+      {#each standalone as [t, d]}
+        <div class="rule pt-5"><dt class="role">{t}</dt><dd class="m-0 mt-3 text-ink-2">{d}</dd></div>
+      {/each}
+    </dl>
+  </section>
+
+  <section class="pb-[clamp(110px,14vw,220px)]" aria-labelledby="s15">
+    <header class="reveal wrap mb-[clamp(32px,4vw,56px)] text-center"><span class="role">Scene 16</span><h2 id="s15" class="scene-title">Family: users and roles</h2></header>
+    <p class="subtitle">One server for the whole household, and everyone gets their own corner of it.</p>
+    <div class="stagger wrap mt-14 grid gap-10 md:grid-cols-2">
+      <figure class="m-0"><Shot name="users" sizes={two} /><figcaption class="mt-4 text-sm text-ink-2">Users: each person's roles, libraries, age limit and devices.</figcaption></figure>
+      <figure class="m-0"><Shot name="role" sizes={two} /><figcaption class="mt-4 text-sm text-ink-2">A role of your own: switch on what it may do, and read what it cannot.</figcaption></figure>
+    </div>
+    <dl class="stagger mx-auto mt-14 grid w-[min(1000px,100%-40px)] gap-x-14 gap-y-10 md:grid-cols-2">
+      {#each family as [t, d]}
         <div class="rule pt-5"><dt class="role">{t}</dt><dd class="m-0 mt-3 text-ink-2">{d}</dd></div>
       {/each}
     </dl>

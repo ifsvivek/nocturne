@@ -1,16 +1,19 @@
 <script>
   import Next from "./Next.svelte";
-  import { shipped } from "#lib/site.js";
+  import { shipped, serverShipped } from "#lib/site.js";
   // 0.5.2 answers replace the 0.5 ones only once VERSION reaches 0.5.2 (no mark ahead of time).
   const v052 = shipped("0.5.2");
   const v060 = shipped("0.6.0");
   const v070 = shipped("0.7.0");
   const v075 = shipped("0.7.5");
   const v076 = shipped("0.7.6");
+  const s080 = serverShipped("0.8.0");
   // [question, answer, version that ships it (marked until VERSION reaches it)]
   const flatpak = shipped("0.6.0") ? "Flatpak is not available yet" : "Flatpak is being evaluated";
   const items = [
-    ["Do I need a Jellyfin server?", "No. NOCTURNE works with local folders alone, with one or several Jellyfin servers, or with both. The first run asks which, and Settings, Sources changes it later.", "0.3.0"],
+    s080
+      ? ["Do I need a Jellyfin server?", "No. The app works with local folders alone, and the NOCTURNE server is a media server of its own: it scans your folders, fetches artwork, converts what a device cannot play and serves the Jellyfin phone and TV apps. If you already run Jellyfin, NOCTURNE works with it, with one server or several."]
+      : ["Do I need a Jellyfin server?", "No. NOCTURNE works with local folders alone, with one or several Jellyfin servers, or with both. The first run asks which, and Settings, Sources changes it later.", "0.3.0"],
     ["Can I use several servers?", "Yes, each with its own account. Their libraries join one catalog, a source filter shows one at a time, and when one server is offline the others keep working.", "0.3.0"],
     ["What if the same film is on two sources?", "It shows once. Copies are merged only when they share an IMDb, TMDB or TVDB id, and the others are listed as alternate sources on the detail page. Titles that merely look alike stay separate.", "0.3.0"],
     ["Does it change my files?", "Never. Local folders are read in place: nothing is renamed, moved, modified or deleted. The index, resume points and your edits live in NOCTURNE's own data folder.", "0.3.0"],
@@ -42,7 +45,12 @@
       ["Does my phone app still work?", "Yes. A Jellyfin app keeps talking to your Jellyfin server as before, and with the server's gateway on it can also use NOCTURNE's address on port 8099, which shows every server and folder as one library. The Jellyfin web client works through it too."],
       ["How do I run it on a NAS?", "Install only the nocturne-server package (pacman, apt or dnf) on a Linux NAS or home server, run nocturne-server install, and open the printed link with its setup code. To reach the dashboard from other computers, allow the local network in its settings. NAS systems that are not a regular Linux distribution are not supported yet."],
     ] : []),
-    ...(v076 ? [
+    ...(s080 ? [
+      ["Can my kids have their own accounts?", "Yes. Add them on the server's Users page or send an invite, give them the Restricted / Kids role, choose the libraries they see and the highest age rating, and they sign in with their own name. Their watched list is their own, and titles above their limit do not show in any app."],
+      ["Will my phone app work without Jellyfin?", "Yes. The official Jellyfin apps load the Jellyfin web client from the server they are given, and the NOCTURNE server serves it from your distribution's jellyfin-web package or a copy it downloads when you press the button on its Gateway page. Then add the server's address in the app and sign in with your own account."],
+      ["Does it convert files my TV can't play?", "Yes, when ffmpeg is installed. The server asks each device what it plays and converts only what it must: another video codec, HDR to SDR, a different audio track or picture subtitles burned in. Hardware encoding is off until you switch it on."],
+    ] : []),
+    ...(v076 && !s080 ? [
       ["Do the Jellyfin phone apps work without a Jellyfin server?", "Yes, once the server has the Jellyfin web client, which the phone apps load from the address they are given. Install your distribution's jellyfin-web package (it is an optional dependency of nocturne-server), or press Download jellyfin-web on the dashboard's Gateway page. With a Jellyfin server among your sources, its web client is used when there is no local copy."],
     ] : []),
     ["Does it work with other media servers?", "Not yet. Jellyfin is the first server type; local folders need no server at all."],
