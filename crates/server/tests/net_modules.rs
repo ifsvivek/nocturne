@@ -712,3 +712,189 @@ async fn sources_sign_in_three_ways_and_feed_the_gateway() {
     assert_eq!(st["sources"].as_array().unwrap().len(), 1);
     s.sh.stop();
 }
+
+/// The app side of `POST /gateway/client-key`: its core client gets the key, finds the gateway and signs in to it as a Jellyfin source would.
+async fn app_source(s: &Server) -> (String, nocturne_jellyfin_user::Session) {
+    use nocturne_core::server_client::{Client, Target, gateway_url};
+    let t = Target::Remote {
+        url: s.base.trim_end_matches("/api/v1").to_string(),
+        token: Some(s.tok.clone()),
+    };
+    let c = Client::new(&t, Duration::from_secs(15)).unwrap();
+    let k = c.client_key("desk").await.unwrap();
+    let url = gateway_url(&t, &k).unwrap();
+    let anon = nocturne_jellyfin_user::UserClient::anonymous(&url).unwrap();
+    let info = anon.public_info().await.unwrap();
+    assert_eq!(info.id, k.server_id, "the gateway's own ServerId");
+    let blank = nocturne_jellyfin_user::Session {
+        access_token: k.key.clone(),
+        user_id: String::new(),
+        server_id: info.id,
+        user_name: String::new(),
+        is_admin: false,
+    };
+    let me = nocturne_jellyfin_user::UserClient::from_session(&url, &blank)
+        .unwrap()
+        .me(blank)
+        .await
+        .unwrap();
+    assert!(!me.user_id.is_empty());
+    (url, me)
+}
+
+/// The app's catalog slot for that source: what Home and the library pages read.
+fn app_slot(url: &str, s: &nocturne_jellyfin_user::Session) -> nocturne_core::catalog::Slot {
+    use nocturne_core::profile::{Profile, ProfileKind};
+    let p = Profile {
+        id: nocturne_core::source::SourceId(1),
+        label: "Media from test".into(),
+        enabled: true,
+        online: Default::default(),
+        server_ui: false,
+        kind: ProfileKind::Jellyfin {
+            url: url.into(),
+            user_id: s.user_id.clone(),
+            user_name: s.user_name.clone(),
+        },
+    };
+    let token = s.access_token.clone();
+    let tok = move |_: &str, _: &str| Some(token.clone());
+    let dir = tempfile::tempdir().unwrap();
+    nocturne_core::catalog::Slot::build(
+        &p,
+        &nocturne_core::catalog::Env {
+            token: &tok,
+            data_dir: dir.path(),
+            disk: None,
+        },
+    )
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_app_gets_one_gateway_key_per_device_and_browses_through_it() {
+    let s = start().await;
+    s.set(
+        "gateway",
+        &GatewayCfg {
+            gw: GatewaySettings {
+                enabled: true,
+                port: 0,
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    )
+    .await;
+    let (url, first) = app_source(&s).await;
+    let (_, second) = app_source(&s).await;
+    let status = |key: String| {
+        let url = url.clone();
+        async move {
+            reqwest::Client::new()
+                .get(format!("{url}/Users/Me"))
+                .header("X-Emby-Token", key)
+                .send()
+                .await
+                .unwrap()
+                .status()
+                .as_u16()
+        }
+    };
+    assert_eq!(status(second.access_token.clone()).await, 200);
+    assert_eq!(
+        status(first.access_token.clone()).await,
+        401,
+        "asking again replaced the device's key"
+    );
+    let (_, devs) = s.call("GET", "/gateway/devices", None).await;
+    let named = devs
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|d| d["device_name"] == "NOCTURNE app (desk)")
+        .count();
+    assert_eq!(named, 1, "{devs}");
+    // The app's own client reads the (empty) catalog through it.
+    let slot = app_slot(&url, &second);
+    let libs = slot.backend.unwrap().libraries_all().await.unwrap();
+    assert!(libs.is_empty());
+    // A device name is required; without a credential nothing is handed out.
+    let (code, _) = s
+        .call("POST", "/gateway/client-key", Some(json!({"device": " "})))
+        .await;
+    assert_eq!(code, 400);
+    let (code, _) = call(
+        "POST",
+        &format!("{}/gateway/client-key", s.base),
+        None,
+        Some(json!({"device": "x"})),
+    )
+    .await;
+    assert_eq!(code, 401);
+    s.sh.stop();
+}
+
+/// The app browses a throwaway Jellyfin through the server's gateway with the key of `POST /gateway/client-key`.
+/// `scripts/test-jellyfin.sh start`, then `NOCTURNE_JF_TEST_ENV=/tmp/nocturne-jf-test/test.env cargo test -p nocturne-server --test net_modules -- --ignored app_browses`.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a throwaway Jellyfin server: NOCTURNE_JF_TEST_ENV"]
+async fn the_app_browses_a_jellyfin_server_through_the_gateway() {
+    use nocturne_jellyfin_admin::guard::TestServerGuard;
+    let (_, jf, _) = TestServerGuard::connect_env("NOCTURNE_JF_TEST_ENV")
+        .await
+        .expect("guard");
+    let pw = env_value("NOCTURNE_JF_TEST_ENV", "NOCTURNE_JF_TEST_ALICE_PW");
+    let s = start().await;
+    s.set("sources", &nocturne_core::server::Switch { enabled: true })
+        .await;
+    let (code, v) = s
+        .call(
+            "POST",
+            "/sources",
+            Some(json!({"url": jf, "username": "alice", "password": pw})),
+        )
+        .await;
+    assert_eq!(code, 200, "{v}");
+    s.set(
+        "gateway",
+        &GatewayCfg {
+            gw: GatewaySettings {
+                enabled: true,
+                port: 0,
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    )
+    .await;
+    let (url, me) = app_source(&s).await;
+    // The key response names the merged server, so the app can tell a direct connection to it is a duplicate.
+    let t = nocturne_core::server_client::Target::Remote {
+        url: s.base.trim_end_matches("/api/v1").to_string(),
+        token: Some(s.tok.clone()),
+    };
+    let k = nocturne_core::server_client::Client::new(&t, Duration::from_secs(15))
+        .unwrap()
+        .client_key("desk")
+        .await
+        .unwrap();
+    let dups = nocturne_core::server_client::duplicates(
+        [(nocturne_core::source::SourceId(9), jf.as_str(), None)],
+        &k.upstreams,
+    );
+    assert_eq!(dups.len(), 1);
+    let me = nocturne_jellyfin_user::Session {
+        access_token: k.key,
+        ..me
+    };
+    let b = app_slot(&url, &me).backend.unwrap();
+    let libs = b.libraries_all().await.unwrap();
+    assert!(!libs.is_empty(), "the libraries of the Jellyfin server");
+    let mut items = 0;
+    for l in &libs {
+        items += b.latest(l).await.map(|v| v.len()).unwrap_or(0);
+    }
+    println!("libraries: {}, latest items: {items}", libs.len());
+    assert!(items > 0, "items through the gateway");
+    s.sh.stop();
+}
