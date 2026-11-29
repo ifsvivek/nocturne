@@ -5,6 +5,17 @@ use serde_json::{Value, json};
 use std::io::{BufRead, Read, Write};
 use std::path::{Path, PathBuf};
 
+/// `println!` that ends the command quietly when stdout is a closed pipe (`nocturne-server status | head`) instead of panicking.
+macro_rules! out {
+    ($($t:tt)*) => {
+        if let Err(e) = writeln!(std::io::stdout(), $($t)*)
+            && e.kind() == std::io::ErrorKind::BrokenPipe
+        {
+            std::process::exit(0);
+        }
+    };
+}
+
 pub const USAGE: &str = "usage: nocturne-server [command]
 
   serve                     run the server (default; what the service runs)
@@ -167,7 +178,7 @@ fn read_password(prompt: &str) -> Res<String> {
 }
 
 fn print(v: &Value) {
-    println!("{}", serde_json::to_string_pretty(v).unwrap_or_default());
+    out!("{}", serde_json::to_string_pretty(v).unwrap_or_default());
 }
 
 /// The old 0.7.0 gateway service is removed once the gateway module has imported its data (it leaves this marker).
@@ -182,14 +193,14 @@ fn install(linger: bool, paths: &crate::state::Paths) -> Res<()> {
             "installing the service: {e}. Without it, run `nocturne-server serve` in a terminal or from your init system."
         )
     })?;
-    println!("Installed and started {}.", SERVER.unit);
+    out!("Installed and started {}.", SERVER.unit);
     if linger {
         let user = std::env::var("USER").unwrap_or_default();
         match std::process::Command::new("loginctl")
             .args(["enable-linger", &user])
             .status()
         {
-            Ok(s) if s.success() => println!(
+            Ok(s) if s.success() => out!(
                 "Lingering is on: the server starts at boot. Until you log in, the keyring is locked and stored keys (indexers, servers) cannot be read."
             ),
             _ => eprintln!("Could not turn on lingering (loginctl enable-linger)."),
@@ -199,12 +210,12 @@ fn install(linger: bool, paths: &crate::state::Paths) -> Res<()> {
     if old.is_some_and(|p| p.exists()) {
         if gateway_marker(&paths.data).exists() {
             user_unit::disable(&user_unit::GATEWAY).map_err(|e| e.to_string())?;
-            println!(
+            out!(
                 "Removed the old {} (its data now lives in the server).",
                 user_unit::GATEWAY.unit
             );
         } else {
-            println!(
+            out!(
                 "The 0.7.0 {} stays until the server's gateway module has imported its data; enable that module, then run `nocturne-server install` again.",
                 user_unit::GATEWAY.unit
             );
@@ -212,7 +223,7 @@ fn install(linger: bool, paths: &crate::state::Paths) -> Res<()> {
     }
     let cfg = ServerConfig::load_from(&paths.config).unwrap_or_default();
     let url = dashboard_url(&cfg);
-    println!("Dashboard: {url}");
+    out!("Dashboard: {url}");
     // The server writes the code when it starts; give it a moment.
     for _ in 0..20 {
         if crate::auth::setup_code(paths).is_some() {
@@ -221,8 +232,8 @@ fn install(linger: bool, paths: &crate::state::Paths) -> Res<()> {
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
     match setup_link(&url, paths) {
-        Some(l) => println!("First-run setup: {l} (or `nocturne-server user add <name>`)"),
-        None => println!(
+        Some(l) => out!("First-run setup: {l} (or `nocturne-server user add <name>`)"),
+        None => out!(
             "First-run setup: `nocturne-server open` once the server runs, or `nocturne-server user add <name>`"
         ),
     }
@@ -252,7 +263,7 @@ fn update() -> Res<()> {
     let (version, action) =
         match update::decide(cur, &m, kind, update_install::can_self_update(kind, &exe)) {
             UpdateState::UpToDate => {
-                println!("nocturne-server {cur} is the latest version.");
+                out!("nocturne-server {cur} is the latest version.");
                 return Ok(());
             }
             UpdateState::Available {
@@ -261,9 +272,9 @@ fn update() -> Res<()> {
         };
     match action {
         Action::Command(c) => {
-            println!("nocturne-server {version} is available (this is {cur}). Update it with: {c}")
+            out!("nocturne-server {version} is available (this is {cur}). Update it with: {c}")
         }
-        Action::Download(url) => println!(
+        Action::Download(url) => out!(
             "nocturne-server {version} is available (this is {cur}). This install cannot replace itself; download it from {url}"
         ),
         Action::Install(art) => {
@@ -282,7 +293,7 @@ fn update() -> Res<()> {
             done?;
             // Restarts the service only when it runs; a stopped one starts the new binary next time.
             let _ = user_unit::systemctl(&["try-restart", SERVER.unit]);
-            println!("Updated nocturne-server from {cur} to {version}.");
+            out!("Updated nocturne-server from {cur} to {version}.");
         }
     }
     Ok(())
@@ -302,17 +313,17 @@ pub fn run(args: &[String]) -> Option<Res<()>> {
     Some(match a.as_slice() {
         [] | ["serve"] => return None,
         ["help" | "--help" | "-h"] => {
-            println!("{USAGE}");
+            out!("{USAGE}");
             Ok(())
         }
         ["--version" | "version"] => {
-            println!("nocturne-server {} (API {})", crate::VERSION, crate::API_VERSION);
+            out!("nocturne-server {} (API {})", crate::VERSION, crate::API_VERSION);
             Ok(())
         }
         ["install", rest @ ..] => install(rest.contains(&"--linger"), &paths),
         ["uninstall"] => user_unit::disable(&SERVER)
             .map_err(|e| e.to_string())
-            .map(|()| println!("Removed {}. Data and settings stay.", SERVER.unit)),
+            .map(|()| out!("Removed {}. Data and settings stay.", SERVER.unit)),
         ["start"] => ctl("start"),
         ["stop"] => ctl("stop"),
         ["restart"] => ctl("restart"),
@@ -330,7 +341,7 @@ pub fn run(args: &[String]) -> Option<Res<()>> {
         ["open"] => {
             let url = dashboard_url(&ServerConfig::load_from(&paths.config).unwrap_or_default());
             let url = setup_link(&url, &paths).unwrap_or(url);
-            println!("{url}");
+            out!("{url}");
             let _ = std::process::Command::new("xdg-open").arg(&url).status();
             Ok(())
         }
@@ -354,7 +365,7 @@ pub fn run(args: &[String]) -> Option<Res<()>> {
         }),
         ["apikey", "create", name] => api(&sock, "POST", "/apikeys", Some(json!({"name": name})))
             .map(|v| {
-                println!("{}", v["key"].as_str().unwrap_or_default());
+                out!("{}", v["key"].as_str().unwrap_or_default());
                 eprintln!(
                     "Key {} created; it is shown only now.",
                     v["id"].as_str().unwrap_or_default()
@@ -362,7 +373,7 @@ pub fn run(args: &[String]) -> Option<Res<()>> {
             }),
         ["apikey", "list"] => api(&sock, "GET", "/apikeys", None).map(|v| print(&v)),
         ["apikey", "revoke", id] => {
-            api(&sock, "DELETE", &format!("/apikeys/{id}"), None).map(|_| println!("Revoked."))
+            api(&sock, "DELETE", &format!("/apikeys/{id}"), None).map(|_| out!("Revoked."))
         }
         ["user", "add", name] => read_password("Password (8 or more characters): ")
             .and_then(|pw| {
@@ -373,7 +384,7 @@ pub fn run(args: &[String]) -> Option<Res<()>> {
                     Some(json!({"username": name, "password": pw})),
                 )
             })
-            .map(|_| println!("Admin {name} created.")),
+            .map(|_| out!("Admin {name} created.")),
         ["user", "password", name] => read_password("New password: ")
             .and_then(|pw| {
                 api(
@@ -383,7 +394,7 @@ pub fn run(args: &[String]) -> Option<Res<()>> {
                     Some(json!({"user": name, "new": pw})),
                 )
             })
-            .map(|_| println!("Password changed; every session was signed out.")),
+            .map(|_| out!("Password changed; every session was signed out.")),
         _ => Err(format!("unknown command\n\n{USAGE}")),
     })
 }
