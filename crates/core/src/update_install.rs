@@ -231,8 +231,9 @@ fn extract(artifact: &Path, work: &Path) -> Result<PathBuf, String> {
     Ok(new)
 }
 
-/// The companion binaries next to the app binary (Linux tarballs ship `<name>/nocturne-gateway` from 0.7 and `<name>/nocturne-server` from 0.7.5); each is optional in an archive.
-const COMPANIONS: &[&str] = &["nocturne-gateway", "nocturne-server"];
+/// The companion binaries next to the app binary (Linux tarballs ship `<name>/nocturne-gateway` from 0.7); each is optional in an archive.
+/// `nocturne-server` is not one of them: it is released apart and updates itself (`nocturne-server update`, [`install_server`]); only the 0.7.5 app tarball carried it.
+const COMPANIONS: &[&str] = &["nocturne-gateway"];
 
 /// Unpack one companion from the archive. A separate `tar` run per name because a pattern that matches nothing is an error
 /// for tar; an archive without it (older releases, other platforms) is fine.
@@ -334,6 +335,20 @@ pub fn install(kind: InstallKind, artifact: &Path, exe: &Path) -> Result<PathBuf
     });
     let _ = std::fs::remove_dir_all(&work);
     res.map(|()| exe.to_path_buf())
+}
+
+/// The server's own update: its tarball (`<name>/nocturne-server`) replaces `exe`, the old binary kept as `<exe>.old` until the next update. A running service keeps the old inode until it restarts.
+pub fn install_server(kind: InstallKind, artifact: &Path, exe: &Path) -> Result<(), String> {
+    if !can_self_update(kind, exe) {
+        return Err("this install cannot update itself".into());
+    }
+    let work = work_dir(exe).ok_or("no install directory")?;
+    let _ = std::fs::remove_dir_all(&work);
+    let res = extract_companion(artifact, &work, "nocturne-server")
+        .ok_or_else(|| "the update archive has an unexpected layout".to_string())
+        .and_then(|new| swap(exe, &new));
+    let _ = std::fs::remove_dir_all(&work);
+    res
 }
 
 /// The whole flow for the app: download, verify, then unpack and swap on a blocking thread.
@@ -647,40 +662,53 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn install_places_every_companion_the_archive_has() {
+    fn the_app_update_never_touches_the_server() {
         let d = tempfile::tempdir().unwrap();
         let bin = d.path().join("prefix/bin");
         std::fs::create_dir_all(&bin).unwrap();
         let exe = bin.join("nocturne");
         std::fs::write(&exe, "old app").unwrap();
-        std::fs::write(bin.join("nocturne-server"), "old server").unwrap();
+        let s = bin.join("nocturne-server");
+        std::fs::write(&s, "old server").unwrap();
+        // Even a 0.7.5-style app tarball that still carries the server leaves it alone: the server is released apart.
         let tgz = tarball(d.path(), &["nocturne-gateway", "nocturne-server"]);
         install(InstallKind::PerUser, &tgz, &exe).unwrap();
-        for c in COMPANIONS {
-            assert_eq!(
-                std::fs::read_to_string(bin.join(c)).unwrap(),
-                format!("new {c}")
-            );
-        }
+        assert_eq!(std::fs::read_to_string(&exe).unwrap(), "new app");
+        assert_eq!(std::fs::read_to_string(&s).unwrap(), "old server");
+        assert!(!with_suffix(&s, ".old").exists());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_server_updates_itself_from_its_own_tarball() {
+        let d = tempfile::tempdir().unwrap();
+        let bin = d.path().join("prefix/bin");
+        std::fs::create_dir_all(&bin).unwrap();
         let s = bin.join("nocturne-server");
+        std::fs::write(&s, "old server").unwrap();
+        std::fs::write(bin.join("nocturne"), "app").unwrap();
+        install_server(
+            InstallKind::PerUser,
+            &tarball(d.path(), &["nocturne-server"]),
+            &s,
+        )
+        .unwrap();
+        assert_eq!(std::fs::read_to_string(&s).unwrap(), "new nocturne-server");
         assert_eq!(
             std::fs::read_to_string(with_suffix(&s, ".old")).unwrap(),
             "old server"
         );
-        cleanup(&exe);
-        assert!(!with_suffix(&s, ".old").exists());
-        // An archive with only the server (no gateway) leaves an installed gateway alone.
-        std::fs::write(bin.join("nocturne-gateway"), "mine").unwrap();
-        install(
-            InstallKind::PerUser,
-            &tarball(d.path(), &["nocturne-server"]),
-            &exe,
-        )
-        .unwrap();
+        // The app next to it is not the server's business.
         assert_eq!(
-            std::fs::read_to_string(bin.join("nocturne-gateway")).unwrap(),
-            "mine"
+            std::fs::read_to_string(bin.join("nocturne")).unwrap(),
+            "app"
         );
+        // An archive without the server (an app tarball) is refused and changes nothing.
+        std::fs::write(&s, "kept").unwrap();
+        let app_only = tarball(d.path(), &[]);
+        assert!(install_server(InstallKind::PerUser, &app_only, &s).is_err());
+        assert_eq!(std::fs::read_to_string(&s).unwrap(), "kept");
+        assert!(install_server(InstallKind::Dev, &app_only, &s).is_err());
     }
 
     #[test]
