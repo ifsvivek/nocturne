@@ -144,6 +144,32 @@ fn nfo_beats_filename_and_sidecar_art_found() {
     assert_eq!(art.backdrop.unwrap().file_name().unwrap(), "Fanart.PNG");
 }
 
+/// A single video in a folder takes `movie.nfo` or `<folder>.nfo` also when its own name has no year (it used to need "Title (Year)").
+#[test]
+fn folder_nfo_for_a_file_name_without_year() {
+    let f = fx();
+    put(&f.media, "Some Folder Name/feature.mkv");
+    fs::write(
+        f.media.join("Some Folder Name/movie.nfo"),
+        "<movie><title>From Movie Nfo</title><uniqueid type=\"imdb\">tt0000001</uniqueid></movie>",
+    )
+    .unwrap();
+    put(&f.media, "Other/clip.mkv");
+    fs::write(
+        f.media.join("Other/Other.nfo"),
+        "<movie><title>From Folder Nfo</title><year>2001</year></movie>",
+    )
+    .unwrap();
+    let mut lib = Library::open(&f.data).unwrap();
+    scan(&mut lib, &[&f.media]);
+    let id = id_of(&lib, "From Movie Nfo");
+    assert_eq!(
+        lib.provider_ids(id).unwrap().imdb.as_deref(),
+        Some("tt0000001")
+    );
+    id_of(&lib, "From Folder Nfo");
+}
+
 #[test]
 fn series_sidecars_and_episode_nfo() {
     let f = fx();
