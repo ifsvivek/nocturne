@@ -776,6 +776,7 @@ async fn local_files_are_served_only_from_under_a_configured_root() {
         label: "Local".into(),
         kind: UpKind::Local {
             roots: vec![root.clone()],
+            index: None,
         },
         state: UpState::Ready,
     }]);

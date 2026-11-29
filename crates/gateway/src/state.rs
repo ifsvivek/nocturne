@@ -54,6 +54,8 @@ pub enum UpKind {
     },
     Local {
         roots: Vec<PathBuf>,
+        /// Where its index lives; `None`: the app's `local/<id>` next to the gateway's data dir.
+        index: Option<PathBuf>,
     },
 }
 
@@ -81,6 +83,7 @@ pub fn load_upstreams(paths: &Paths) -> Vec<Upstream> {
                 label: p.label.clone(),
                 kind: UpKind::Local {
                     roots: roots.clone(),
+                    index: None,
                 },
                 state: UpState::Ready,
             }),
