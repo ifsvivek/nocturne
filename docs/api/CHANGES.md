@@ -9,7 +9,10 @@ One line per change to `docs/api/openapi.yaml` after its first commit (bf51f3f),
 - `MediaRequest.user`: the server user who asked. `POST /api/v1/requests` answers 403 past the user's `request_quota`; requests of a user with `requests.auto_approve` are approved at once.
 - `GET /api/v1/status`: `disk` only with `server.settings`, `jobs` only with `tasks.run`. `/api/v1/events` sends each client only events of data it may read.
 - `PUT /api/v1/config`: changing `http`, `tunnel` or the gateway's address settings needs `server.network`.
+- `POST /api/v1/gateway/client-key` needs `media.play` and makes a key of the caller's own account (the app then sees that user's libraries within their limits).
 - Gateway: `POST /api/v1/gateway/quickconnect/{code}` approves for the caller's own account (`?user=` with `gateway.manage`); `POST /api/v1/gateway/apikeys` makes a key of the caller's account; `POST /api/v1/gateway/password` sets a new passphrase for the account moved over from 0.7; `POST /api/v1/gateway/password/reveal` answers 400 (apps sign in with server accounts).
+- New `POST /api/v1/gateway/client-key` `{device}` (any signed-in caller): a gateway API key named `NOCTURNE app (<device>)` for the desktop app, replaced on each call, with the gateway's `server_id`, `port`, `tls`, `binding` and the `upstreams` it merges (`url`, `server_id`).
+- Library scan: `POST /api/v1/library/libraries/{id}/scan` (also started by adding a library or changing its root, and by the new `library_scan` job every 6 hours); `GET /api/v1/library/unmatched` and `POST /api/v1/library/unmatched/{id}/match` (a `LookupHit`); `Library.monitor_found` (default true); `FileRecord.found` (a file the scan found: never replaced, moved or deleted); `GET /api/v1/library/titles` rows carry `units` and `on_disk`; module events `library` / `scan` with `{library, phase, done, total}` and a final `{phase: "done", summary}`.
 
 - `POST /api/v1/sources/quickconnect/complete`: 202 `{"pending": true}` while the code is not approved (was 409, which a polling browser logs as an error); optional `id` signs that Jellyfin source in again.
 

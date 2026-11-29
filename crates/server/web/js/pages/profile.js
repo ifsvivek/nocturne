@@ -6,7 +6,7 @@ import { deviceTable, activityTable } from "./user.js";
 export async function render(view) {
   view.title("Profile");
   const me = session.me;
-  const [roles, cat] = await Promise.all([get("/roles").catch(() => null), get("/permissions")]);
+  const [roles, cat] = await Promise.all([can("users.manage") ? get("/roles") : null, get("/permissions")]);
   const roleName = (k) => (roles ? (roles.find((r) => r.key === k) || { name: k }).name : k);
   const groups = cat.groups
     .map((g) => [g, cat.permissions.filter((p) => p.group === g && me.permissions.includes(p.id))])

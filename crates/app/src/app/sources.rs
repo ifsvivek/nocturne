@@ -59,6 +59,11 @@ impl App {
                 return t;
             }
             SrcAct::AddFolder => return self.open_folders(None),
+            SrcAct::AddNocturne => {
+                self.src_open = false;
+                self.settings_reset();
+                return self.settings_section(nocturne_core::settings::Section::Servers);
+            }
             SrcAct::SignIn(id) => return self.sign_in_again(id),
             SrcAct::Use(id) => return self.load_session(id),
             SrcAct::Rescan(id) if !self.scans.contains_key(&id) => return self.rescan_now(id),
@@ -201,6 +206,13 @@ impl App {
         let Some(on) = self.sources.get(id).map(|p| !p.enabled) else {
             return Task::none();
         };
+        self.set_source_enabled(id, on)
+    }
+
+    pub(super) fn set_source_enabled(&mut self, id: SourceId, on: bool) -> Task<Message> {
+        if self.sources.get(id).is_none_or(|p| p.enabled == on) {
+            return Task::none();
+        }
         self.sources.set_enabled(id, on);
         self.save_sources();
         if on {
@@ -223,6 +235,7 @@ impl App {
             return Task::none();
         };
         let name = p.label.clone();
+        let mut tasks = vec![self.ns_media_removed(id)];
         match p.kind {
             ProfileKind::Jellyfin { url, user_id, .. } => self.spawn_forget(url, user_id),
             ProfileKind::Local { .. } => {
@@ -260,15 +273,51 @@ impl App {
             self.th.open = false;
             self.settings_open = false;
             self.setup = None;
-            let t = self.start_onboarding(crate::onboarding::Mode::Fresh);
+            tasks.push(self.start_onboarding(crate::onboarding::Mode::Fresh));
             self.phase = Phase::Account;
-            return t;
+            return Task::batch(tasks);
         }
         self.toast(format!("Removed {name}."));
-        self.retry_page()
+        tasks.push(self.retry_page());
+        Task::batch(tasks)
+    }
+
+    /// No enabled server and no folder: Home and the library pages show [`Self::no_sources_view`].
+    pub(super) fn nothing_to_browse(&self) -> bool {
+        !self.dev && !self.sources.has_media()
     }
 
     // ---- views ----
+
+    /// Nothing to browse (no enabled server, no folder): Home and the library pages say so and offer the three kinds of source, instead of placeholders that never fill.
+    pub(super) fn no_sources_view(&self) -> El<'_> {
+        let add = |label: &str, primary: bool, a: SrcAct| {
+            action_button(label, primary, false, false, false, Message::Src(a))
+        };
+        let body = match self.ns.media_note() {
+            Some(n) => n,
+            None => "Connect a NOCTURNE server, a Jellyfin server or a folder on this computer to start browsing.".to_string(),
+        };
+        container(
+            column![
+                crate::widget::empty_state("layers", "Add a source", &body),
+                row![
+                    add("NOCTURNE server", true, SrcAct::AddNocturne),
+                    add("Jellyfin server", false, SrcAct::AddServer),
+                    add("Local folder", false, SrcAct::AddFolder),
+                ]
+                .spacing(t::S2)
+                .wrap(),
+            ]
+            .align_x(Alignment::Center),
+        )
+        .center(Length::Fill)
+        .padding(Padding {
+            top: t::header_h(),
+            ..Padding::ZERO
+        })
+        .into()
+    }
 
     fn source_row<'a>(&'a self, s: &'a Slot) -> El<'a> {
         let local = matches!(s.profile.kind, ProfileKind::Local { .. });

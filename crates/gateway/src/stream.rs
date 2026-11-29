@@ -1,8 +1,9 @@
 //! Media through the gateway (plan section 3): always proxied, never redirected, so a client holds only its gateway token.
 //! Direct play and direct stream (`/Videos/{id}/stream`, `/Audio/{id}/stream`, universal, download) pass the body through without buffering and honour `Range`; HLS playlists are buffered (capped) and rewritten, segments stream.
-//! Local files are served from the index with Range, read-only, direct play only. No server token, server URL or file path ever reaches a client.
+//! Local files are served from the index with Range, read-only; their HLS transcodes and subtitles come from [`crate::transcode`]. No server token, server URL or file path ever reaches a client.
 //!
 //! ponytail: no per-server cap on concurrent streams (each client holds one upstream connection); add a semaphore per server when a server needs protecting.
+use crate::auth::AuthCtx;
 use crate::idmap::Gid;
 use crate::items::{Srv, client_token, enc, servers};
 use crate::lists::{Query, encode_query};
@@ -10,11 +11,12 @@ use crate::local_dto;
 use crate::rewrite::{UrlCtx, rewrite_playlist};
 use crate::server::{Access, Routes};
 use crate::state::{State, UpKind};
+use axum::Extension;
 use axum::body::{Body, Bytes};
 use axum::extract::State as St;
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{delete, get};
 use nocturne_core::source::SourceId;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -192,14 +194,19 @@ pub struct Stats {
     pub bytes: std::sync::atomic::AtomicU64,
 }
 
-async fn media(St(st): St<State>, headers: HeaderMap, uri: Uri) -> Response {
+async fn media(
+    St(st): St<State>,
+    ctx: Option<Extension<AuthCtx>>,
+    headers: HeaderMap,
+    uri: Uri,
+) -> Response {
     use std::sync::atomic::Ordering::Relaxed;
     let stats = st.ext::<Stats>();
     stats.requests.fetch_add(1, Relaxed);
     if headers.contains_key(header::RANGE) {
         stats.ranged.fetch_add(1, Relaxed);
     }
-    let r = media_inner(st, headers, uri).await;
+    let r = media_inner(st, ctx.map(|c| c.0), headers, uri).await;
     if let Some(n) = r
         .headers()
         .get(header::CONTENT_LENGTH)
@@ -212,7 +219,7 @@ async fn media(St(st): St<State>, headers: HeaderMap, uri: Uri) -> Response {
 }
 
 /// Every media route: `/Videos/{id}/...`, `/Audio/{id}/...`, `/Items/{id}/Download`, `/MediaSegments/{id}`, trickplay, subtitles, attachments.
-async fn media_inner(st: State, headers: HeaderMap, uri: Uri) -> Response {
+async fn media_inner(st: State, ctx: Option<AuthCtx>, headers: HeaderMap, uri: Uri) -> Response {
     if let Some(no) = crate::policy::media_denied(&st, &uri).await {
         return no;
     }
@@ -232,14 +239,24 @@ async fn media_inner(st: State, headers: HeaderMap, uri: Uri) -> Response {
     };
     match dest {
         Dest::Local { src, member } => {
-            // Direct play only: the stream routes, not HLS, subtitles or trickplay.
+            // The file itself on the stream routes; HLS and subtitles from the transcoder.
             let last = segs.last().copied().unwrap_or("").to_ascii_lowercase();
-            let streamish = last == "stream"
-                || last.starts_with("stream.")
-                || last == "universal"
-                || last == "download";
+            // `.../Subtitles/{i}/Stream.vtt` ends like a stream route too.
+            let streamish = path_msid.is_none()
+                && (last == "stream"
+                    || last.starts_with("stream.")
+                    || last == "universal"
+                    || last == "download");
             if !streamish {
-                return StatusCode::NOT_FOUND.into_response();
+                return crate::transcode::local_route(
+                    &st,
+                    ctx.as_ref(),
+                    src,
+                    &member,
+                    &uri,
+                    &headers,
+                )
+                .await;
             }
             serve_local(&st, src, &member, &headers).await
         }
@@ -386,7 +403,7 @@ pub fn content_type(p: &Path) -> &'static str {
 }
 
 /// The index's path for a local file, checked to still be under one of the source's folders.
-async fn local_path(st: &State, src: SourceId, member: &str) -> Option<PathBuf> {
+pub(crate) async fn local_path(st: &State, src: SourceId, member: &str) -> Option<PathBuf> {
     let (st2, m) = (st.clone(), member.to_string());
     let p = tokio::task::spawn_blocking(move || {
         local_dto::with_lib(&st2, src, |lib| local_dto::file_path(lib, &m))
@@ -400,7 +417,7 @@ async fn local_path(st: &State, src: SourceId, member: &str) -> Option<PathBuf> 
 pub fn under_roots(st: &State, src: SourceId, p: &Path) -> Option<PathBuf> {
     let canon = std::fs::canonicalize(p).ok()?;
     let ups = st.upstreams();
-    let UpKind::Local { roots } = &ups.iter().find(|u| u.id == src)?.kind else {
+    let UpKind::Local { roots, .. } = &ups.iter().find(|u| u.id == src)?.kind else {
         return None;
     };
     roots
@@ -511,6 +528,18 @@ pub fn routes(r: Routes) -> Routes {
         .add_stream("/Videos/{itemId}/Trickplay/{width}/{file}", Access::Auth, m())
         .add_stream("/MediaSegments/{itemId}", Access::Auth, m())
         .add_stream("/Items/{itemId}/Download", Access::Auth, m())
+        .add("/Videos/ActiveEncodings", Access::Auth, delete(stop_encodings))
+}
+
+/// `DELETE /Videos/ActiveEncodings?DeviceId=&PlaySessionId=`: the client is done with a transcode (jellyfin-web sends it before switching audio). Only the caller's own transcodes of local files are touched; a server's own transcodes end by its timeout.
+async fn stop_encodings(
+    St(st): St<State>,
+    Extension(ctx): Extension<AuthCtx>,
+    uri: Uri,
+) -> StatusCode {
+    let q = Query::parse(uri.query());
+    crate::transcode::stop(&st, &ctx.token_id, q.get("PlaySessionId")).await;
+    StatusCode::NO_CONTENT
 }
 
 #[cfg(test)]

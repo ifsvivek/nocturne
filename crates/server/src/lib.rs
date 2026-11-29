@@ -19,6 +19,7 @@ pub mod naming;
 pub mod notify;
 pub mod perm;
 pub mod real;
+pub mod scan;
 pub mod state;
 pub mod tls;
 pub mod web;

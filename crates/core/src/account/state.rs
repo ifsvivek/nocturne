@@ -79,6 +79,19 @@ pub enum Stage {
 pub enum ConnectFail {
     Unreachable,
     NotServer,
+    /// A NOCTURNE server's API answered, not Jellyfin's.
+    Nocturne,
+    /// The gateway of this computer's NOCTURNE server (it would loop back into itself as a source).
+    Gateway,
+}
+
+/// What the address turned out to be instead, offered as a button under the message.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Other {
+    /// Sign in to this NOCTURNE server.
+    Nocturne(String),
+    /// Use this computer's NOCTURNE server instead of its gateway.
+    Local,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -129,6 +142,8 @@ pub const MSG_URL: &str = "Enter your server address, for example http://192.168
 pub const MSG_UNREACHABLE: &str =
     "Couldn't reach that server. Check the address and that the server is running.";
 pub const MSG_NOT_SERVER: &str = "That address doesn't look like a media server.";
+pub const MSG_NOCTURNE: &str = "That is a NOCTURNE server, not a Jellyfin server.";
+pub const MSG_GATEWAY: &str = "That is the gateway of the NOCTURNE server on this computer. It is for phone and TV apps and already shows your sources.";
 pub const MSG_USER: &str = "Enter your username.";
 pub const MSG_CREDS: &str = "That username or password didn't match. Try again.";
 pub const MSG_LOGIN_NET: &str = "Couldn't reach the server. Try again in a moment.";
@@ -153,6 +168,8 @@ pub struct Account {
     /// The busy check is a session restore at launch.
     pub restoring: bool,
     pub msg: Option<&'static str>,
+    /// Set with [`MSG_NOCTURNE`] / [`MSG_GATEWAY`]: the button after the remembered servers offers it.
+    pub other: Option<Other>,
     pub qc: Qc,
     pub qc_available: bool,
     pub keyring_down: bool,
@@ -191,6 +208,7 @@ impl Account {
             busy: false,
             restoring: false,
             msg: None,
+            other: None,
             qc: Qc::Off,
             qc_available: false,
             keyring_down: false,
@@ -208,6 +226,7 @@ impl Account {
             secret: false,
         };
         self.connect = Form::new(vec![url_f], 1 + self.servers.len());
+        self.other = None;
     }
 
     pub fn bump_epoch(&mut self) {
@@ -243,6 +262,8 @@ impl Account {
     fn begin_check(&mut self, url: String, restoring: bool) -> Option<(u64, String)> {
         self.stage = Stage::Connect;
         self.connect.fields[0].value = url.clone();
+        self.connect.buttons = 1 + self.servers.len();
+        self.other = None;
         self.busy = true;
         self.restoring = restoring;
         self.msg = None;
@@ -283,7 +304,19 @@ impl Account {
                 self.msg = Some(match e {
                     ConnectFail::Unreachable => MSG_UNREACHABLE,
                     ConnectFail::NotServer => MSG_NOT_SERVER,
+                    ConnectFail::Nocturne => MSG_NOCTURNE,
+                    ConnectFail::Gateway => MSG_GATEWAY,
                 });
+                self.other = match e {
+                    ConnectFail::Nocturne => Some(Other::Nocturne(url.into())),
+                    ConnectFail::Gateway => Some(Other::Local),
+                    _ => None,
+                };
+                if self.other.is_some() {
+                    // One more button, focused: Enter takes the offer.
+                    self.connect.buttons = 2 + self.servers.len();
+                    self.connect.focus = self.connect.fields.len() + self.connect.buttons - 1;
+                }
             }
         }
         true
@@ -537,6 +570,33 @@ mod tests {
             (a.stage, a.msg, a.busy),
             (Stage::Connect, Some(MSG_NOT_SERVER), false)
         );
+    }
+
+    #[test]
+    fn a_nocturne_server_or_the_gateway_is_offered_the_right_way() {
+        let mut a = acct();
+        let n = a.servers.len();
+        type_into(&mut a, "127.0.0.1:8100");
+        let (e, u) = a.start_connect().unwrap();
+        a.probed(e, Err(ConnectFail::Nocturne), &u);
+        assert_eq!(a.msg, Some(MSG_NOCTURNE));
+        assert_eq!(a.other, Some(Other::Nocturne(u)));
+        assert_eq!(a.connect.buttons, n + 2);
+        assert_eq!(
+            a.connect.key("enter"),
+            Ev::Press(n + 1),
+            "Enter takes the offer"
+        );
+        let (e, u) = a.start_connect().unwrap();
+        assert_eq!((a.other.clone(), a.connect.buttons), (None, n + 1));
+        a.probed(e, Err(ConnectFail::Gateway), &u);
+        assert_eq!(
+            (a.msg, a.other.clone()),
+            (Some(MSG_GATEWAY), Some(Other::Local))
+        );
+        let (e, u) = a.start_connect().unwrap();
+        a.probed(e, Err(ConnectFail::NotServer), &u);
+        assert_eq!(a.other, None);
     }
 
     #[test]

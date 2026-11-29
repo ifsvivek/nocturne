@@ -57,6 +57,7 @@ impl Embedded {
     /// End the listeners and write the token and id files.
     pub async fn stop(self) {
         self.st.stop();
+        crate::transcode::stop_all(&self.st).await;
         let _ = tokio::time::timeout(Duration::from_secs(5), self.task).await;
     }
 }

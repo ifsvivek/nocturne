@@ -482,6 +482,17 @@ impl Sources {
     pub fn needs_welcome(&self) -> bool {
         self.profiles.is_empty()
     }
+
+    /// Something to browse is set up: an enabled server, or an enabled local library with folders. Without it Home offers to add a source instead of an empty page.
+    pub fn has_media(&self) -> bool {
+        self.profiles.iter().any(|p| {
+            p.enabled
+                && match &p.kind {
+                    ProfileKind::Jellyfin { .. } => true,
+                    ProfileKind::Local { roots } => !roots.is_empty(),
+                }
+        })
+    }
 }
 
 /// Forget the token of `user_id` on `url` (keyring and `accounts.toml`), plus the active-login
@@ -947,5 +958,22 @@ mod tests {
             s.remove(id);
         }
         assert!(s.needs_welcome(), "all sources removed: welcome again");
+    }
+
+    #[test]
+    fn media_needs_an_enabled_server_or_a_folder() {
+        let mut s = Sources::default();
+        assert!(!s.has_media());
+        // The local library without folders (what is left after removing every server) has nothing to show.
+        let local = s.ensure_local();
+        assert!(!s.has_media() && !s.needs_welcome());
+        let a = s.upsert_server("http://a.test", "u1", "Ann");
+        assert!(s.has_media());
+        s.set_enabled(a, false);
+        assert!(!s.has_media(), "a switched-off server shows nothing");
+        assert!(s.add_root("/m".into()));
+        assert!(s.has_media());
+        s.set_enabled(local, false);
+        assert!(!s.has_media());
     }
 }

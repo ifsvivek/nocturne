@@ -249,6 +249,7 @@ mod tests {
             root: root.into(),
             folder_template: f.into(),
             file_template: n.into(),
+            monitor_found: true,
         }
     }
 

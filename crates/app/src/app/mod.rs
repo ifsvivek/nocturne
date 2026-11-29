@@ -1247,6 +1247,10 @@ impl App {
             Message::PageRetry => self.retry_page(),
             Message::Onboarding(m) => self.ob_msg(m),
             Message::RunSetup => self.run_setup_again(),
+            Message::ObBack => {
+                self.ob_back_from_ns();
+                Task::none()
+            }
             Message::DiskReady(d) => {
                 self.disk = d;
                 self.apply_disk();
@@ -1328,6 +1332,7 @@ impl App {
                 }
                 AcctEvent::BackToPicker if self.picker.is_some() => tasks.push(self.show_picker()),
                 AcctEvent::BackToPicker => tasks.push(self.leave_account()),
+                AcctEvent::UseNocturne(addr) => tasks.push(self.ns_from_account(addr)),
             }
         }
         Task::batch(tasks)
@@ -1337,12 +1342,13 @@ impl App {
     /// updates the one it already has: an account switch), gets a slot using this token, and Home shows.
     fn activate(&mut self, url: String, s: Session) -> Task<Message> {
         let url = url.trim_end_matches('/').to_string();
-        if self.gateway_owns(&s.server_id) {
+        // The server's catalog comes in through Settings > NOCTURNE Servers, which applies the duplicate rule; a hand-added gateway login would bypass it.
+        if self.gateway_owns(&s.server_id) && !self.ns.is_media_url(&url) {
             // The login was stored when it succeeded: take it back out of the keyring and the remembered accounts.
             let _ = nocturne_session::delete_account(&url, &s.user_id);
             nocturne_session::forget_account(&url, &s.user_id);
             let _ = nocturne_session::delete(&url);
-            self.toast("That address is NOCTURNE's own gateway, which already shows your sources. It cannot be added as a source.");
+            self.toast("That address is your NOCTURNE server's gateway. To browse its media, use Settings > NOCTURNE Servers > Browse through the server.");
             return Task::none();
         }
         let id = self.sources.upsert_server(&url, &s.user_id, &s.user_name);
@@ -1464,7 +1470,7 @@ impl App {
     }
 
     /// Esc on an account screen opened from inside the app (or from the first-run choice).
-    fn leave_account(&mut self) -> Task<Message> {
+    pub(super) fn leave_account(&mut self) -> Task<Message> {
         match self.account_back.take() {
             Some(AccountBack::Ready) => {
                 let load = self
@@ -2014,6 +2020,17 @@ impl App {
         if self.ob_visible() {
             return self.ob_key(&k);
         }
+        if self.ob_away == Some(crate::onboarding::Return::Nocturne) {
+            return match key {
+                "escape" | "backspace" => {
+                    self.ob_back_from_ns();
+                    Task::none()
+                }
+                "tab" if k.shift => iced::widget::operation::focus_previous(),
+                "tab" => iced::widget::operation::focus_next(),
+                _ => Task::none(),
+            };
+        }
         if matches!(self.phase, Phase::Picker) {
             return self.picker_key(key);
         }
@@ -2331,6 +2348,9 @@ impl App {
                 ),
                 false,
             ),
+            Phase::Ready if self.ob_away == Some(crate::onboarding::Return::Nocturne) => {
+                self.ns_sign_in_page()
+            }
             Phase::Ready if self.folders.is_some() => self.folders_page(),
             Phase::Ready if self.th.open => self.themes_page(),
             Phase::Ready if self.src_open => self.sources_page(),
@@ -2532,7 +2552,11 @@ impl App {
 
     /// The current page.
     fn page_view(&self) -> Element<'_, Message> {
-        match self.stack.last().map(|p| p.view) {
+        let view = self.stack.last().map(|p| p.view);
+        if matches!(view, Some(View::Home | View::Grid)) && self.nothing_to_browse() {
+            return self.no_sources_view();
+        }
+        match view {
             Some(View::Home) => self.home_page(),
             Some(View::Grid) => {
                 #[cfg(feature = "theme-engine")]

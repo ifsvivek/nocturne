@@ -245,6 +245,13 @@ pub struct Library {
     /// Per file, relative to the title folder, without extension.
     #[serde(default)]
     pub file_template: String,
+    /// Titles a library scan finds here are monitored (their missing units get searched).
+    #[serde(default = "yes")]
+    pub monitor_found: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 impl Library {
@@ -365,7 +372,7 @@ pub struct Title {
     pub added: u64,
 }
 
-/// A file NOCTURNE imported itself (only such files are ever replaced by an upgrade).
+/// The file of a unit: one NOCTURNE imported itself (only such files are ever replaced by an upgrade), or one a library scan found (`found`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileRecord {
     /// Absolute; an album has several.
@@ -373,9 +380,41 @@ pub struct FileRecord {
     pub quality: Quality,
     pub revision: u8,
     pub size: u64,
-    /// The release it came from.
+    /// The release it came from (a found file: its file name).
     pub release: String,
     pub imported: u64,
+    /// Found on disk by a library scan, not imported: never overwritten, moved or deleted. An upgrade imports next to it and leaves it in place.
+    #[serde(default)]
+    pub found: bool,
+}
+
+/// A media file a library scan found, with what its name says.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScannedFile {
+    pub path: PathBuf,
+    pub size: u64,
+    pub season: Option<u32>,
+    pub episode: Option<u32>,
+    /// Last episode of a multi-episode file.
+    pub episode_end: Option<u32>,
+    /// Picture height from ffprobe, for the quality when the name says none.
+    #[serde(default)]
+    pub height: Option<u32>,
+}
+
+/// A folder (or file) of a library that a scan could not match to a title; `POST /library/unmatched/{id}/match` matches it by hand.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Unmatched {
+    pub id: u64,
+    pub library: u64,
+    /// The title's folder (or the file itself when it lies directly in the library folder).
+    pub path: PathBuf,
+    /// What the names say: the guess searched for.
+    pub name: String,
+    pub year: Option<u16>,
+    pub files: Vec<ScannedFile>,
+    /// Why it is unmatched (no provider hit, several, lookup failed).
+    pub reason: String,
 }
 
 /// The wanted leaf of a title: the movie itself, an episode, an album or a book.
@@ -519,14 +558,17 @@ pub enum Job {
     UpgradeSearch,
     /// Episode, album and book lists from the metadata providers.
     RefreshMetadata,
+    /// Scan every library folder for files already there (read-only) and match them to titles.
+    LibraryScan,
 }
 
 impl Job {
-    pub const ALL: [Job; 4] = [
+    pub const ALL: [Job; 5] = [
         Job::RssSync,
         Job::MissingSearch,
         Job::UpgradeSearch,
         Job::RefreshMetadata,
+        Job::LibraryScan,
     ];
 
     /// Seconds between runs.
@@ -536,6 +578,7 @@ impl Job {
             Job::MissingSearch => 24 * 3600,
             Job::UpgradeSearch => 24 * 3600,
             Job::RefreshMetadata => 12 * 3600,
+            Job::LibraryScan => 6 * 3600,
         }
     }
 
@@ -544,7 +587,7 @@ impl Job {
         match last {
             Some(l) => now >= l.saturating_add(self.interval()),
             None => match self {
-                Job::RssSync | Job::RefreshMetadata => true,
+                Job::RssSync | Job::RefreshMetadata | Job::LibraryScan => true,
                 _ => now >= started + Job::RssSync.interval(),
             },
         }

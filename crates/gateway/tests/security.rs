@@ -44,6 +44,7 @@ async fn start_cfg(gw: GatewaySettings, writes: bool, progress: bool, limits: Li
         allow_server_writes: writes,
         sync_progress: progress,
         sync_watched: true,
+        ..Default::default()
     };
     let st = State::open_with(paths, cfg, limits).unwrap();
     let pw = st.users.take_unseen().unwrap();
@@ -776,6 +777,7 @@ async fn local_files_are_served_only_from_under_a_configured_root() {
         label: "Local".into(),
         kind: UpKind::Local {
             roots: vec![root.clone()],
+            index: None,
         },
         state: UpState::Ready,
     }]);
