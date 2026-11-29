@@ -64,7 +64,33 @@ fn genres(v: &Value) -> Vec<String> {
         .collect()
 }
 
-/// A movie, or (with `tv`) a series fetched with `append_to_response=external_ids`.
+/// Cast members (at most [`super::CAST_MAX`]): name, character, profile path.
+fn cast(v: &Value) -> Vec<(String, Option<String>, Option<String>)> {
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|c| {
+            Some((
+                text(c, "name")?,
+                text(c, "character"),
+                text(c, "profile_path"),
+            ))
+        })
+        .take(super::CAST_MAX)
+        .collect()
+}
+
+/// The English logo, else a language-neutral one, else the first.
+fn logo(v: &Value) -> Option<String> {
+    let all: Vec<&Value> = v.as_array().into_iter().flatten().collect();
+    let lang = |l: Option<&str>| all.iter().find(|x| x["iso_639_1"].as_str() == l).copied();
+    lang(Some("en"))
+        .or_else(|| lang(None))
+        .or(all.first().copied())
+        .and_then(|x| text(x, "file_path"))
+}
+
+/// A movie, or (with `tv`) a series fetched with `append_to_response=external_ids,credits,images`.
 pub fn parse_details(v: &Value, tv: bool) -> Option<Fetched> {
     let id = v["id"].as_u64()?.to_string();
     let ext = &v["external_ids"];
@@ -101,6 +127,8 @@ pub fn parse_details(v: &Value, tv: bool) -> Option<Fetched> {
         },
         poster: text(v, "poster_path"),
         backdrop: text(v, "backdrop_path"),
+        logo: logo(&v["images"]["logos"]),
+        people: cast(&v["credits"]["cast"]),
     })
 }
 
@@ -117,8 +145,9 @@ pub fn parse_episode(v: &Value) -> Option<Fetched> {
             rating: rating(v),
             ..Default::default()
         },
-        poster: None,
-        backdrop: None,
+        // The episode's still is its primary picture.
+        poster: text(v, "still_path"),
+        ..Default::default()
     })
 }
 
@@ -176,7 +205,13 @@ impl Tmdb<'_> {
     pub async fn details(&self, tv: bool, id: &str) -> Result<Fetched, Err> {
         let path = format!("/{}/{id}", if tv { "tv" } else { "movie" });
         let v = self
-            .json(&path, &[("append_to_response", "external_ids")])
+            .json(
+                &path,
+                &[
+                    ("append_to_response", "external_ids,credits,images"),
+                    ("include_image_language", "en,null"),
+                ],
+            )
             .await?;
         parse_details(&v, tv).ok_or(Err::Failed)
     }
@@ -197,6 +232,11 @@ impl Tmdb<'_> {
 
     pub fn backdrop_url(&self, p: &str) -> String {
         format!("{}w1280{p}", self.ep.tmdb_img)
+    }
+
+    /// Cast photos and episode stills are small on screen.
+    pub fn small_url(&self, p: &str) -> String {
+        format!("{}w300{p}", self.ep.tmdb_img)
     }
 }
 
@@ -227,6 +267,17 @@ mod tests {
         assert_eq!(f.meta.ids.imdb.as_deref(), Some("tt0133093"));
         assert_eq!(f.meta.ids.tmdb.as_deref(), Some("603"));
         assert_eq!(f.poster.as_deref(), Some("/p.jpg"));
+        assert!(f.people.is_empty() && f.logo.is_none());
+
+        let m = json!({"id":1,"title":"M","credits":{"cast":[{"name":"Ann","character":"Hero","profile_path":"/a.jpg"},{"name":"Bob"}]},
+            "images":{"logos":[{"iso_639_1":"de","file_path":"/de.png"},{"iso_639_1":"en","file_path":"/en.png"}]}});
+        let f = parse_details(&m, false).unwrap();
+        assert_eq!(f.logo.as_deref(), Some("/en.png"));
+        assert_eq!(
+            f.people[0],
+            ("Ann".into(), Some("Hero".into()), Some("/a.jpg".into()))
+        );
+        assert_eq!(f.people[1], ("Bob".into(), None, None));
 
         let tv = json!({"id":1396,"name":"Show","first_air_date":"2008-01-20","episode_run_time":[47],
             "external_ids":{"imdb_id":"tt0903747","tvdb_id":81189},"vote_average":0});
@@ -234,7 +285,8 @@ mod tests {
         assert_eq!(f.meta.ids.tvdb.as_deref(), Some("81189"));
         assert_eq!((f.meta.runtime_min, f.meta.rating), (Some(47), None));
 
-        let e = parse_episode(&json!({"id":9,"name":"Pilot","overview":"It begins.","air_date":"2008-01-20","runtime":58,"vote_average":8.1})).unwrap();
+        let e = parse_episode(&json!({"id":9,"name":"Pilot","overview":"It begins.","air_date":"2008-01-20","runtime":58,"vote_average":8.1,"still_path":"/s.jpg"})).unwrap();
+        assert_eq!(e.poster.as_deref(), Some("/s.jpg"));
         assert_eq!(
             (e.meta.title.as_deref(), e.meta.runtime_min),
             (Some("Pilot"), Some(58))

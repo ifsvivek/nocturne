@@ -17,7 +17,7 @@ mod scan;
 mod store;
 
 pub use naming::Parsed;
-pub use online::{Candidate, OnlineMeta, Target, TargetKind};
+pub use online::{Candidate, OnlineMeta, Person, Target, TargetKind};
 pub use probe::Probe;
 pub use scan::{Progress, ScanReport};
 
@@ -284,6 +284,8 @@ pub struct View {
     pub status: Status,
     pub added: u64,
     pub path: PathBuf,
+    /// Cast from the online layer (photos: [`Library::art_file`]).
+    pub people: Vec<Person>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -318,6 +320,7 @@ pub struct Series {
     pub seasons: Vec<u32>,
     pub episodes: usize,
     pub details_from: Option<&'static str>,
+    pub people: Vec<Person>,
 }
 
 pub fn now_secs() -> u64 {
@@ -491,6 +494,7 @@ impl Library {
             },
             added: it.first_seen,
             path: it.path.clone(),
+            people: vec![],
         };
         match &it.parsed {
             Parsed::Movie { title, year, ids } => {
@@ -558,9 +562,11 @@ impl Library {
             (v.plot, v.runtime_min, v.rating) = (m.plot.clone(), m.runtime_min, m.rating);
             v.genres = m.genres.clone();
             v.ids.fill(&m.ids);
+            v.people = m.people.clone();
             let a = self.online_art(m);
             v.art.poster = v.art.poster.take().or(a.poster);
             v.art.backdrop = v.art.backdrop.take().or(a.backdrop);
+            v.art.logo = v.art.logo.take().or(a.logo);
             v.details_from = Some(online::provider_label(&m.provider));
         }
         if let Some(m) = &it.nfo {
@@ -604,7 +610,7 @@ impl Library {
         Art {
             poster: m.poster.as_deref().map(|n| self.online_art_path(n)),
             backdrop: m.backdrop.as_deref().map(|n| self.online_art_path(n)),
-            logo: None,
+            logo: m.logo.as_deref().map(|n| self.online_art_path(n)),
         }
     }
 
@@ -708,6 +714,7 @@ impl Library {
                     let a = self.online_art(m);
                     art.poster = art.poster.take().or(a.poster);
                     art.backdrop = art.backdrop.take().or(a.backdrop);
+                    art.logo = art.logo.take().or(a.logo);
                 }
                 let mut seasons: Vec<u32> = eps.iter().filter_map(|(v, _)| v.season).collect();
                 seasons.sort_unstable();
@@ -732,6 +739,7 @@ impl Library {
                     seasons,
                     episodes: eps.len(),
                     details_from: om.map(|m| online::provider_label(&m.provider)),
+                    people: om.map(|m| m.people.clone()).unwrap_or_default(),
                 }
             })
             .collect();
@@ -897,6 +905,46 @@ impl Library {
         }
         self.save_index()?;
         Ok(true)
+    }
+
+    /// [`Library::probe`] every present video file that has no probe yet, saving the index once at the end (and every 50 files, so an interrupted run keeps its work). Returns how many were probed; 0 without ffprobe. Blocking.
+    pub fn probe_missing(&mut self, cancel: &AtomicBool) -> Result<usize, Error> {
+        if !probe::available() {
+            return Ok(0);
+        }
+        let todo: Vec<LocalId> = self
+            .index
+            .items
+            .iter()
+            .filter(|i| i.probe.is_none() && i.missing_since.is_none() && !i.unavailable)
+            .filter(|i| i.media == Media::Video)
+            .map(|i| i.id)
+            .collect();
+        let mut n = 0;
+        for id in todo {
+            if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                break;
+            }
+            let Some(p) = self.item(id).and_then(|it| probe::probe(&it.path)) else {
+                continue;
+            };
+            if let Some(it) = self.index.items.iter_mut().find(|i| i.id == id) {
+                it.probe = Some(p);
+                n += 1;
+            }
+            if n % 50 == 0 {
+                self.save_index()?;
+            }
+        }
+        if n > 0 {
+            self.save_index()?;
+        }
+        Ok(n)
+    }
+
+    /// The `ffprobe` result of a file, if it was probed.
+    pub fn probe_of(&self, id: LocalId) -> Option<&Probe> {
+        self.item(id)?.probe.as_ref()
     }
 
     /// Save a downloaded subtitle for `id` in the library's own data directory (never next to the media).
