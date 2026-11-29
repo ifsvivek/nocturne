@@ -637,6 +637,9 @@ async fn activity_tasks_info_and_notifications() {
 async fn a_backup_restores_on_a_fresh_server_without_secrets() {
     let a = start().await;
     let (_, _) = a.user("sam", &["member"]).await;
+    // As after the gateway's first start: its account was looked at (and moved, if it was a 0.7 one).
+    let done = nocturne_server::modules::gateway::LEGACY_DONE;
+    a.sh.db.set_meta(done, 1).unwrap();
     let (_, k) = a
         .as_(&a.owner, "POST", "/apikeys", Some(json!({"name": "k"})))
         .await;
@@ -705,6 +708,10 @@ async fn a_backup_restores_on_a_fresh_server_without_secrets() {
     )
     .await;
     assert_eq!(c, 200, "the user signs in with the old password");
+    assert!(
+        sh.db.meta(done).unwrap().is_some(),
+        "the restored gateway account is not moved again"
+    );
     assert_eq!(
         call(
             "POST",
