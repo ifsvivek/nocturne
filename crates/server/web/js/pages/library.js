@@ -1,7 +1,68 @@
-import { h, clear, KINDS, kindLabel, tabs, table, initial, dialog, field, select, sw, dateOnly } from "../ui.js";
+import { h, clear, KINDS, kindLabel, tabs, table, initial, dialog, field, select, sw, dateOnly, act, toast } from "../ui.js";
 import { get, post, onEvent } from "../api.js";
 
 const VIEW_KEY = "nocturne.library.view";
+
+/** "3 / 10 on disk" for a title row of GET /library/titles. */
+const onDisk = (t) => (t.units ? `${t.on_disk} / ${t.units} on disk` : "");
+
+/** Pick the right title for an unmatched folder: search the provider, pick a hit, or give name and year by hand. Resolves to the title id or null. */
+async function matchDialog(u, kind) {
+  const q = h("input", { type: "search", name: "q", value: u.name, "aria-label": "Search for the title" });
+  const go = h("button.btn", { type: "button" }, "Search");
+  const year = h("input", { type: "number", name: "year", min: "1800", max: "2100", value: u.year || "" });
+  const hits = h("div.stack");
+  let picked = null;
+  go.addEventListener("click", async () => {
+    clear(hits, h("p.muted", "Searching…"));
+    const list = await act(go, () => get(`/library/lookup?kind=${kind}&q=${encodeURIComponent(q.value.trim())}`));
+    if (!list) { clear(hits); return; }
+    clear(hits, list.length ? list.slice(0, 8).map((x) => {
+      const b = h("button.btn.small", { type: "submit", value: "pick" }, "Pick");
+      b.addEventListener("click", () => { picked = x; });
+      return h("div.row", h("span", `${x.name}${x.year ? ` (${x.year})` : ""}`), h("span.spacer"), b);
+    }) : h("p.muted", "No hits. Give the name and year by hand."));
+  });
+  return dialog(`Match ${u.path.split("/").pop()}`, [
+    h("p.muted.mono.wrap-any", u.path),
+    h("p.note", `${u.files.length} file(s). Not matched: ${u.reason}`),
+    h("div.toolbar", q, go), hits,
+    h("div.form-grid", field("Year", year, "Used when you match by name")),
+  ], [{ label: "Cancel", value: "cancel" }, { label: "Match by name", value: "name", primary: true }], {
+    wide: true,
+    onSubmit: async (v) => {
+      const hit = v === "pick" && picked ? picked
+        : { kind, name: q.value.trim(), year: year.value === "" ? null : Number(year.value), overview: "", ids: {} };
+      if (!hit.name) throw new Error("Give a name.");
+      const r = await post(`/library/unmatched/${u.id}/match`, hit);
+      return r.id;
+    },
+  });
+}
+
+/** The folders the scans could not match, each with a Match button. */
+async function unmatchedDialog() {
+  const [list, libs] = await Promise.all([get("/library/unmatched"), get("/library/libraries")]);
+  const kindOf = (id) => libs.find((l) => l.id === id)?.kind || "movie";
+  const libName = (id) => libs.find((l) => l.id === id)?.name || "";
+  const body = h("div");
+  const draw = (items) => clear(body, table(["Folder", ["Library", "hide-narrow"], "Why", ""], items.map((u) => {
+    const b = h("button.btn.small", { type: "button" }, "Match");
+    b.addEventListener("click", async () => {
+      if (await matchDialog(u, kindOf(u.library))) {
+        toast("Matched");
+        draw(items.filter((x) => x.id !== u.id));
+      }
+    });
+    return h("tr",
+      h("td.mono.wrap-any", u.path),
+      h("td.hide-narrow", libName(u.library)),
+      h("td.muted", u.reason),
+      h("td.actions", b));
+  }), "Every folder is matched."));
+  draw(list);
+  await dialog("Unmatched folders", [body], [{ label: "Close", value: "cancel" }], { wide: true });
+}
 
 /** The add-title dialog; resolves to the new title id or null. */
 export async function addTitleDialog(kind, preset = {}) {
@@ -72,7 +133,11 @@ export async function render(view) {
   let mode = localStorage.getItem(VIEW_KEY) || "grid";
   let query = "";
   const add = h("button.btn.primary", { type: "button" }, "Add title");
-  view.actions.append(add);
+  const scan = h("button.btn", { type: "button", title: "Look for files already in the library folders" }, "Scan folders");
+  const unmatchedBtn = h("button.btn", { type: "button", hidden: true });
+  view.actions.append(unmatchedBtn, scan, add);
+  scan.addEventListener("click", () => act(scan, () => post("/library/jobs/library_scan/run"), "Scanning the library folders"));
+  unmatchedBtn.addEventListener("click", async () => { await unmatchedDialog(); load(); });
   const box = h("div");
   view.body.append(box);
   let titles = [];
@@ -102,19 +167,26 @@ export async function render(view) {
       },
       h("div.art", { "aria-hidden": "true" }, initial(t.name)),
       h("div.name", t.name),
-      h("div.sub", [kindLabel(t.kind), t.year, t.monitored ? null : "unmonitored"].filter(Boolean).join(" · "))))));
+      h("div.sub", [kindLabel(t.kind), t.year, onDisk(t), t.monitored ? null : "unmonitored"].filter(Boolean).join(" · "))))));
     } else {
-      clear(results, table(["Name", "Kind", ["Year", "num"], ["Added", "hide-narrow"], "Monitored"], list.map((t) => h("tr",
+      clear(results, table(["Name", "Kind", ["Year", "num"], "On disk", ["Added", "hide-narrow"], "Monitored"], list.map((t) => h("tr",
         h("td", h("a", { href: `/library/${t.id}`, "data-link": true }, t.name)),
         h("td", kindLabel(t.kind)),
         h("td.num", t.year || ""),
+        h("td", t.units ? h("span.badge", { class: t.on_disk === t.units ? "accent" : "" }, `${t.on_disk} / ${t.units}`) : ""),
         h("td.muted.hide-narrow", dateOnly(t.added)),
         h("td", t.monitored ? h("span.badge.accent", "Yes") : h("span.badge", "No"))))));
     }
   }
 
   async function load() {
-    titles = await get(kind ? `/library/titles?kind=${kind}` : "/library/titles");
+    const [list, unmatched] = await Promise.all([
+      get(kind ? `/library/titles?kind=${kind}` : "/library/titles"),
+      get("/library/unmatched").catch(() => []),
+    ]);
+    titles = list;
+    unmatchedBtn.hidden = !unmatched.length;
+    unmatchedBtn.textContent = `Unmatched (${unmatched.length})`;
     titles.sort((a, b) => a.name.localeCompare(b.name));
     const bar = tabs([["", "All"], ...KINDS.map(([k, many]) => [k, many])], kind, (k) => {
       kind = k;
@@ -125,5 +197,12 @@ export async function render(view) {
     draw();
   }
   await load();
-  return onEvent("title", () => load().catch(() => {}));
+  const offTitle = onEvent("title", () => load().catch(() => {}));
+  const offScan = onEvent("module", (m) => {
+    if (m?.module !== "library" || m.kind !== "scan" || m.data?.phase !== "done" || !m.data.summary) return;
+    const s = m.data.summary;
+    toast(`Scan: ${s.files} files, ${s.titles_added} new titles, ${s.unmatched} unmatched`);
+    load().catch(() => {});
+  });
+  return () => { offTitle(); offScan(); };
 }

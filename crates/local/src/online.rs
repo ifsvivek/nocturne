@@ -32,6 +32,24 @@ pub struct OnlineMeta {
     /// File names inside `online-art/`.
     pub poster: Option<String>,
     pub backdrop: Option<String>,
+    /// Clear logo (TMDB), a file name inside `online-art/`.
+    #[serde(default)]
+    pub logo: Option<String>,
+    /// Cast, in billing order.
+    #[serde(default)]
+    pub people: Vec<Person>,
+}
+
+/// One cast member from a provider.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Person {
+    pub name: String,
+    /// The character played.
+    #[serde(default)]
+    pub role: Option<String>,
+    /// A file name inside `online-art/` (see [`Library::art_file`]).
+    #[serde(default)]
+    pub photo: Option<String>,
 }
 
 /// One possible match offered to the user when the search was not clear enough.
@@ -202,6 +220,15 @@ impl Library {
         self.dir.join(ART_DIR).join(name)
     }
 
+    /// A downloaded picture by its file name (a cast photo), if it is a plain name that exists in `online-art/`.
+    pub fn art_file(&self, name: &str) -> Option<PathBuf> {
+        if name.is_empty() || name.contains(['/', '\\']) || name.starts_with('.') {
+            return None;
+        }
+        let p = self.online_art_path(name);
+        p.is_file().then_some(p)
+    }
+
     /// Everything that wants a lookup now: shows first (their id is needed by the episodes), then movies,
     /// episodes and albums.
     pub fn online_targets(&self, now: u64) -> Vec<Target> {
@@ -349,7 +376,15 @@ impl Library {
             .entries
             .values()
             .filter_map(|e| e.meta.as_ref())
-            .flat_map(|m| [m.poster.as_deref(), m.backdrop.as_deref()])
+            .flat_map(|m| {
+                [
+                    m.poster.as_deref(),
+                    m.backdrop.as_deref(),
+                    m.logo.as_deref(),
+                ]
+                .into_iter()
+                .chain(m.people.iter().map(|p| p.photo.as_deref()))
+            })
             .flatten()
             .collect();
         store::remove_unused(&self.dir.join(ART_DIR), &used);

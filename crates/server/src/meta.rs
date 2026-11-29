@@ -1,6 +1,7 @@
 //! Where unit lists come from: episodes, albums and books (movies have one unit and need no lookup). [`Online`] uses the providers in `nocturne_core::online` (TVmaze, MusicBrainz, Open Library; no keys); tests use [`crate::fake::FakeMeta`].
 use crate::module::BoxFut;
 use nocturne_arr_types::{Ids, MediaKind};
+use nocturne_core::local::LocalBackend;
 use nocturne_core::server::{LookupHit, Title, Unit};
 
 pub trait Metadata: Send + Sync + 'static {
@@ -12,6 +13,10 @@ pub trait Metadata: Send + Sync + 'static {
         kind: MediaKind,
         q: &'a str,
     ) -> BoxFut<'a, Result<Vec<LookupHit>, String>>;
+    /// Details and artwork for a scanned library index (cached in the index's own folder). Nothing by default.
+    fn enrich<'a>(&'a self, _index: &'a LocalBackend) -> BoxFut<'a, ()> {
+        Box::pin(async {})
+    }
 }
 
 pub struct Online(pub nocturne_core::online::Engine);
@@ -26,6 +31,21 @@ impl Default for Online {
 }
 
 impl Metadata for Online {
+    fn enrich<'a>(&'a self, index: &'a LocalBackend) -> BoxFut<'a, ()> {
+        Box::pin(async move {
+            // TMDB only with the user's own key (keyring); TVmaze and MusicBrainz need none.
+            let p = nocturne_core::online::Providers {
+                tmdb_key: nocturne_core::online::tmdb_key(),
+                tvmaze: true,
+                musicbrainz: true,
+            };
+            let r = self.0.run(index, &p, |_| {}).await;
+            if r.bad_key {
+                crate::slog!("details: TMDB refused the key");
+            }
+        })
+    }
+
     fn lookup<'a>(
         &'a self,
         kind: MediaKind,

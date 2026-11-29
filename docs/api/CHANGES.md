@@ -3,6 +3,8 @@
 One line per change to `docs/api/openapi.yaml` after its first commit (bf51f3f), newest first.
 
 - New `POST /api/v1/gateway/client-key` `{device}` (any signed-in caller): a gateway API key named `NOCTURNE app (<device>)` for the desktop app, replaced on each call, with the gateway's `server_id`, `port`, `tls`, `binding` and the `upstreams` it merges (`url`, `server_id`).
+- Library scan: `POST /api/v1/library/libraries/{id}/scan` (also started by adding a library or changing its root, and by the new `library_scan` job every 6 hours); `GET /api/v1/library/unmatched` and `POST /api/v1/library/unmatched/{id}/match` (a `LookupHit`); `Library.monitor_found` (default true); `FileRecord.found` (a file the scan found: never replaced, moved or deleted); `GET /api/v1/library/titles` rows carry `units` and `on_disk`; module events `library` / `scan` with `{library, phase, done, total}` and a final `{phase: "done", summary}`.
+
 - `POST /api/v1/sources/quickconnect/complete`: 202 `{"pending": true}` while the code is not approved (was 409, which a polling browser logs as an error); optional `id` signs that Jellyfin source in again.
 
 - `ServerConfig.downloads`: `listen_port`, `bind_interface`, `dht` (default on), `lsd` (default off), `upnp` (default off), `max_active_downloads`, `max_active_seeds`; a change of a start-time setting restarts the torrent engine.

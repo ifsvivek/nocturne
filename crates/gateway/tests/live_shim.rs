@@ -223,7 +223,10 @@ async fn the_shim_is_driven_through_the_gateway() {
         Upstream {
             id: SourceId(3),
             label: "Local".into(),
-            kind: UpKind::Local { roots: vec![media] },
+            kind: UpKind::Local {
+                roots: vec![media],
+                index: None,
+            },
             state: UpState::Ready,
         },
     ]);

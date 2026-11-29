@@ -55,9 +55,17 @@ pub fn parse_search(v: &Value) -> Vec<Hit> {
         .collect()
 }
 
+fn image(v: &Value) -> Option<String> {
+    let img = &v["image"];
+    img["original"]
+        .as_str()
+        .or(img["medium"].as_str())
+        .map(String::from)
+}
+
+/// A show fetched with `?embed=cast` (cast in `_embedded.cast`).
 pub fn parse_show(v: &Value) -> Option<Fetched> {
     let id = v["id"].as_u64()?.to_string();
-    let img = &v["image"];
     Some(Fetched {
         meta: OnlineMeta {
             provider: NAME.into(),
@@ -84,11 +92,19 @@ pub fn parse_show(v: &Value) -> Option<Fetched> {
             native_id: Some(id),
             ..Default::default()
         },
-        poster: img["original"]
-            .as_str()
-            .or(img["medium"].as_str())
-            .map(String::from),
-        backdrop: None,
+        poster: image(v),
+        people: v["_embedded"]["cast"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|c| {
+                let p = &c["person"];
+                let photo = p["image"]["medium"].as_str().map(String::from);
+                Some((text(p, "name")?, text(&c["character"], "name"), photo))
+            })
+            .take(super::CAST_MAX)
+            .collect(),
+        ..Default::default()
     })
 }
 
@@ -105,8 +121,9 @@ pub fn parse_episode(v: &Value) -> Option<Fetched> {
             rating: v["rating"]["average"].as_f64().map(|r| r as f32),
             ..Default::default()
         },
-        poster: None,
-        backdrop: None,
+        // The episode's still is its primary picture.
+        poster: image(v),
+        ..Default::default()
     })
 }
 
@@ -142,7 +159,12 @@ impl Tvmaze<'_> {
     }
 
     pub async fn show(&self, id: &str) -> Result<Fetched, Err> {
-        parse_show(&self.json(&format!("/shows/{id}"), &[]).await?).ok_or(Err::Failed)
+        parse_show(
+            &self
+                .json(&format!("/shows/{id}"), &[("embed", "cast")])
+                .await?,
+        )
+        .ok_or(Err::Failed)
     }
 
     pub async fn episode(&self, show: &str, season: u32, number: u32) -> Result<Fetched, Err> {
@@ -180,8 +202,21 @@ mod tests {
         assert_eq!(f.meta.plot, None);
         assert_eq!(f.poster.as_deref(), Some("https://static.example/o.jpg"));
         assert_eq!(f.meta.native_id.as_deref(), Some("82"));
+        assert!(f.people.is_empty());
+        let show = json!({"id":1,"_embedded":{"cast":[{"person":{"name":"Ann","image":{"medium":"https://static.example/a.jpg"}},"character":{"name":"Hero"}},{"person":{"name":"Bob","image":null},"character":{}}]}});
+        let f = parse_show(&show).unwrap();
+        assert_eq!(
+            f.people[0],
+            (
+                "Ann".into(),
+                Some("Hero".into()),
+                Some("https://static.example/a.jpg".into())
+            )
+        );
+        assert_eq!(f.people[1], ("Bob".into(), None, None));
 
-        let e = parse_episode(&json!({"id":4952,"name":"Winter","airdate":"2011-04-17","runtime":62,"rating":{"average":null},"summary":"<p>Ep.</p>"})).unwrap();
+        let e = parse_episode(&json!({"id":4952,"name":"Winter","airdate":"2011-04-17","runtime":62,"rating":{"average":null},"summary":"<p>Ep.</p>","image":{"medium":"https://static.example/s.jpg"}})).unwrap();
+        assert_eq!(e.poster.as_deref(), Some("https://static.example/s.jpg"));
         assert_eq!(
             (
                 e.meta.title.as_deref(),

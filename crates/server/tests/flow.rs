@@ -527,8 +527,9 @@ async fn movie_episode_album_and_book_from_search_to_import() {
 
     // Counters and jobs are reported.
     let st = t.get("/status").await;
-    assert_eq!(st["titles"], 7, "{st}");
+    // 7 added here, plus the user's own file the scan of the existing folder found.
+    assert_eq!(st["titles"], 8, "{st}");
     assert!(st["missing"].as_u64().unwrap() >= 2, "{st}");
-    assert_eq!(t.get("/library/jobs").await.as_array().unwrap().len(), 4);
+    assert_eq!(t.get("/library/jobs").await.as_array().unwrap().len(), 5);
     sh.stop();
 }

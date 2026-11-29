@@ -96,11 +96,16 @@ impl Providers {
 }
 
 /// A provider answer before its pictures are fetched.
+#[derive(Default)]
 pub struct Fetched {
     pub meta: OnlineMeta,
     /// TMDB: a path under the image base; TVmaze: a full URL.
     pub poster: Option<String>,
     pub backdrop: Option<String>,
+    /// Full image URL of the clear logo.
+    pub logo: Option<String>,
+    /// Cast: name, character, full photo URL.
+    pub people: Vec<(String, Option<String>, Option<String>)>,
 }
 
 /// Client plus one gate per provider (minimum spacing between its requests).
@@ -195,13 +200,17 @@ enum Out {
 }
 
 const IMG_MAX: usize = 8 << 20;
+/// Cast members kept per title (each may cost one photo download).
+pub const CAST_MAX: usize = 12;
 
 /// FNV-1a: a stable file name for a key without putting its text in a path.
 fn art_name(key: &str, what: &str) -> String {
     let h = key.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
         (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3)
     });
-    format!("{h:016x}-{what}.jpg")
+    // TMDB logos are transparent PNGs.
+    let ext = if what == "l" { "png" } else { "jpg" };
+    format!("{h:016x}-{what}.{ext}")
 }
 
 async fn read<T: Send + 'static>(
@@ -353,28 +362,40 @@ impl Engine {
         }
     }
 
+    /// Download the pictures of `f` (poster, backdrop, logo, cast photos) and name them in `meta`. `url` makes a provider path a full URL for a kind: `p`oster, `b`ackdrop, `l`ogo, `c`ast photo. A picture that fails to download is left out.
     async fn pictures(
         &self,
         gate: &Gate,
         f: &Fetched,
         key: &str,
-        base: impl Fn(&str, bool) -> String,
+        url: impl Fn(&str, char) -> String,
     ) -> Out {
         let mut meta = f.meta.clone();
         let mut art = vec![];
-        for (path, what, back) in [(&f.poster, "p", false), (&f.backdrop, "b", true)] {
-            let Some(path) = path else { continue };
-            let rb = self.http.get(&base(path, back));
-            if let Ok(bytes) = self.http.bytes(gate, rb, IMG_MAX).await {
-                let name = art_name(key, what);
-                if back {
-                    meta.backdrop = Some(name.clone())
-                } else {
-                    meta.poster = Some(name.clone())
-                }
-                art.push((name, bytes));
-            }
+        let mut get = async |path: &Option<String>, what: &str| -> Option<String> {
+            let path = path.as_deref()?;
+            let kind = what.chars().next().unwrap_or('p');
+            let bytes = self
+                .http
+                .bytes(gate, self.http.get(&url(path, kind)), IMG_MAX)
+                .await
+                .ok()?;
+            let name = art_name(key, what);
+            art.push((name.clone(), bytes));
+            Some(name)
+        };
+        meta.poster = get(&f.poster, "p").await;
+        meta.backdrop = get(&f.backdrop, "b").await;
+        meta.logo = get(&f.logo, "l").await;
+        let mut people = vec![];
+        for (i, (name, role, photo)) in f.people.iter().enumerate() {
+            people.push(nocturne_local::Person {
+                name: name.clone(),
+                role: role.clone(),
+                photo: get(photo, &format!("c{i}")).await,
+            });
         }
+        meta.people = people;
         Out::Found(Box::new(meta), art)
     }
 
@@ -410,12 +431,10 @@ impl Engine {
             Err(e) => return Err(e),
         };
         Ok(self
-            .pictures(&self.tmdb, &f, &t.key, |p, back| {
-                if back {
-                    tm.backdrop_url(p)
-                } else {
-                    tm.poster_url(p)
-                }
+            .pictures(&self.tmdb, &f, &t.key, |p, k| match k {
+                'b' => tm.backdrop_url(p),
+                'c' => tm.small_url(p),
+                _ => tm.poster_url(p),
             })
             .await)
     }
@@ -474,14 +493,26 @@ impl Engine {
             return Ok(Out::Skip);
         };
         let r = match (show.provider.as_str(), p.tmdb_key.as_deref()) {
-            (tmdb::NAME, Some(k)) => self.tmdb_client(k).episode(&id, s, e).await,
-            (tvmaze::NAME, _) if p.tvmaze => self.tvmaze_client().episode(&id, s, e).await,
+            (tmdb::NAME, Some(k)) => {
+                let tm = self.tmdb_client(k);
+                match tm.episode(&id, s, e).await {
+                    Ok(f) => Ok(self
+                        .pictures(&self.tmdb, &f, &t.key, |p, _| tm.small_url(p))
+                        .await),
+                    Err(e) => Err(e),
+                }
+            }
+            (tvmaze::NAME, _) if p.tvmaze => match self.tvmaze_client().episode(&id, s, e).await {
+                Ok(f) => Ok(self
+                    .pictures(&self.tvmaze, &f, &t.key, |p, _| p.into())
+                    .await),
+                Err(e) => Err(e),
+            },
             _ => return Ok(Out::Skip),
         };
         match r {
-            Ok(f) => Ok(Out::Found(Box::new(f.meta), vec![])),
             Err(Err::NotFound) => Ok(Out::Nothing),
-            Err(e) => Err(e),
+            r => r,
         }
     }
 

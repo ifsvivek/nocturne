@@ -140,6 +140,17 @@ async fn from_server(
     }
 }
 
+/// `p`, canonical, if it is a picture the index downloaded itself (`online-art/` of the source's index directory).
+fn online_art(
+    st: &State,
+    src: nocturne_core::source::SourceId,
+    p: &std::path::Path,
+) -> Option<std::path::PathBuf> {
+    let canon = std::fs::canonicalize(p).ok()?;
+    let dir = std::fs::canonicalize(local_dto::dir(st, src).join("online-art")).ok()?;
+    canon.starts_with(dir).then_some(canon)
+}
+
 /// `/Items/{id}/Images/{type}[/...]` and the by-name forms: the first source that has the image answers.
 async fn image(St(st): St<State>, headers: HeaderMap, uri: Uri) -> Response {
     let segs: Vec<&str> = uri.path().split('/').collect();
@@ -187,6 +198,7 @@ async fn image(St(st): St<State>, headers: HeaderMap, uri: Uri) -> Response {
                 .flatten();
                 if let Some(p) = p
                     && let Some(p) = crate::stream::under_roots(&st, src, &p)
+                        .or_else(|| online_art(&st, src, &p))
                 {
                     return crate::stream::serve_file(&p, &headers, false).await;
                 }

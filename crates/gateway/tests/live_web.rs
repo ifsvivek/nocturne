@@ -132,7 +132,10 @@ async fn start(a: &Srv, b: &Srv) -> Gw {
         Upstream {
             id: SourceId(3),
             label: "Local".into(),
-            kind: UpKind::Local { roots: vec![media] },
+            kind: UpKind::Local {
+                roots: vec![media],
+                index: None,
+            },
             state: UpState::Ready,
         },
     ]);

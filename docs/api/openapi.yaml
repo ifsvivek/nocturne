@@ -134,23 +134,46 @@ paths:
       responses:
         "200": {description: ok, content: {application/json: {schema: {type: array, items: {$ref: "#/components/schemas/Library"}}}}}
     post:
-      summary: Add a library folder. Managed mode creates the root; existing mode needs an existing folder.
+      summary: Add a library folder. Managed mode creates the root; existing mode needs an existing folder. A scan of what is already in it starts right away (see /library/libraries/{id}/scan).
       requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/Library"}}}}
       responses:
         "200": {description: created, content: {application/json: {schema: {$ref: "#/components/schemas/Saved"}}}}
   /api/v1/library/libraries/{id}:
     put:
-      summary: Change a library folder
+      summary: Change a library folder (a new root is scanned)
       parameters: [{$ref: "#/components/parameters/Id"}]
       requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/Library"}}}}
       responses:
         "200": {description: ok, content: {application/json: {schema: {$ref: "#/components/schemas/Saved"}}}}
     delete:
-      summary: Forget a library folder (refused while a title uses it; files untouched)
+      summary: Forget a library folder (refused while a title uses it; files untouched, the server's own index of it is removed)
       parameters: [{$ref: "#/components/parameters/Id"}]
       responses:
         "200": {description: ok}
         "409": {description: in use}
+  /api/v1/library/libraries/{id}/scan:
+    post:
+      summary: "Scan the folder in the background, read-only: index its files (the server's own index, never anything in the folder), fetch details and artwork (TMDB with the user's key, TVmaze, MusicBrainz; .nfo and sidecar images first), ffprobe new files, then match each title folder to a title by .nfo / provider ids, else by a lookup of its name and year. New titles are monitored when the library's monitor_found is on. Their files are recorded as found (FileRecord.found): never overwritten, moved or deleted. Folders without a match go to /library/unmatched. Runs as the library_scan job (also every 6 hours); progress comes as module events (module library, kind scan, data {library, phase files|details|probe|match|done, done, total}; the last one carries the summary). Music and book libraries are indexed for the gateway but not matched."
+      parameters: [{$ref: "#/components/parameters/Id"}]
+      responses:
+        "200": {description: started}
+        "404": {description: no such library}
+  /api/v1/library/unmatched:
+    get:
+      summary: Folders a scan could not match to a title
+      parameters:
+        - {name: library, in: query, required: false, schema: {type: integer}}
+      responses:
+        "200": {description: ok, content: {application/json: {schema: {type: array, items: {$ref: "#/components/schemas/Unmatched"}}}}}
+  /api/v1/library/unmatched/{id}/match:
+    post:
+      summary: "Match an unmatched folder by hand (a LookupHit, e.g. from /library/lookup): the title is created (or the known one used), the folder's files are recorded as found, and the server's index names them so the gateway lists them as that title"
+      parameters: [{$ref: "#/components/parameters/Id"}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/LookupHit"}}}}
+      responses:
+        "200": {description: the title, content: {application/json: {schema: {$ref: "#/components/schemas/Saved"}}}}
+        "400": {description: not the library's kind, or a series folder without episode numbers}
+        "404": {description: no such unmatched folder}
   /api/v1/library/profiles:
     get:
       summary: Quality profiles
@@ -205,11 +228,11 @@ paths:
 
   /api/v1/library/titles:
     get:
-      summary: Monitored movies, series, artists and authors
+      summary: Monitored movies, series, artists and authors, each with its unit count and how many units have a file (on disk)
       parameters:
         - {name: kind, in: query, required: false, schema: {$ref: "#/components/schemas/MediaKind"}}
       responses:
-        "200": {description: ok, content: {application/json: {schema: {type: array, items: {$ref: "#/components/schemas/Title"}}}}}
+        "200": {description: ok, content: {application/json: {schema: {type: array, items: {allOf: [{$ref: "#/components/schemas/Title"}, {type: object, properties: {units: {type: integer}, on_disk: {type: integer}}}]}}}}}
     post:
       summary: Add a title; its units (episodes, albums, books) come from TVmaze, MusicBrainz or Open Library
       requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/NewTitle"}}}}
@@ -798,6 +821,7 @@ components:
         root: {type: string, description: absolute path}
         folder_template: {type: string, description: "empty = default for the kind"}
         file_template: {type: string}
+        monitor_found: {type: boolean, default: true, description: "titles a scan finds here are monitored (their missing units are searched)"}
     Preferred:
       type: object
       properties: {term: {type: string}, score: {type: integer}}
@@ -865,8 +889,28 @@ components:
         quality: {$ref: "#/components/schemas/Quality"}
         revision: {type: integer}
         size: {type: integer}
-        release: {type: string}
+        release: {type: string, description: "the release it came from; a found file: its file name"}
         imported: {type: integer}
+        found: {type: boolean, description: "found on disk by a library scan, not imported: never overwritten, moved or deleted; an upgrade imports next to it"}
+    ScannedFile:
+      type: object
+      properties:
+        path: {type: string}
+        size: {type: integer}
+        season: {type: [integer, "null"]}
+        episode: {type: [integer, "null"]}
+        episode_end: {type: [integer, "null"]}
+        height: {type: [integer, "null"], description: picture height from ffprobe}
+    Unmatched:
+      type: object
+      properties:
+        id: {type: integer}
+        library: {type: integer}
+        path: {type: string, description: "the title folder (or the file, when it lies directly in the library folder)"}
+        name: {type: string}
+        year: {type: [integer, "null"]}
+        files: {type: array, items: {$ref: "#/components/schemas/ScannedFile"}}
+        reason: {type: string}
     Unit:
       type: object
       description: the movie itself, an episode, an album or a book
@@ -1008,7 +1052,7 @@ components:
         guid: {type: string}
         info_hash: {type: [string, "null"]}
         reason: {type: string}
-    Job: {type: string, enum: [rss_sync, missing_search, upgrade_search, refresh_metadata]}
+    Job: {type: string, enum: [rss_sync, missing_search, upgrade_search, refresh_metadata, library_scan]}
     JobInfo:
       type: object
       properties:
