@@ -975,14 +975,17 @@ impl App {
         col = col.push(self.gw_card("Address", addr));
 
         // Sign-in
-        let mut sign = column![
-            small(format!(
+        let served = self.gateway_served();
+        let mut sign = column![small(if served {
+            "Jellyfin apps sign in with each person's own NOCTURNE server account (user and password, Quick Connect or an API key). Manage people under Users in the server's dashboard.".to_string()
+        } else {
+            format!(
                 "User name: {}. Apps sign in with this and the generated password, or with Quick Connect. A server password is never asked for or stored here.",
                 st.user_name
-            )),
-        ]
+            )
+        }),]
         .spacing(t::S2);
-        if let Some(p) = &self.gw.password {
+        if let Some(p) = self.gw.password.as_ref().filter(|_| !served) {
             sign = sign.push(
                 row![
                     mono(p),
@@ -1011,32 +1014,35 @@ impl App {
         if let Some(n) = &self.gw.pw_note {
             sign = sign.push(small(n.clone()));
         }
-        let mut pw_row = row![].spacing(t::S2);
-        if st.password_unseen {
-            pw_row = pw_row.push(action_button(
-                "Show password",
+        // With the server's gateway every person has their own account: there is no shared gateway password to show or regenerate.
+        if !served {
+            let mut pw_row = row![].spacing(t::S2);
+            if st.password_unseen {
+                pw_row = pw_row.push(action_button(
+                    "Show password",
+                    false,
+                    false,
+                    false,
+                    false,
+                    Message::Gateway(Msg::ShowPassword),
+                ));
+            }
+            sign = sign.push(pw_row.push(action_button(
+                "Regenerate password",
                 false,
                 false,
                 false,
                 false,
-                Message::Gateway(Msg::ShowPassword),
-            ));
-        }
-        sign = sign.push(pw_row.push(action_button(
-            "Regenerate password",
-            false,
-            false,
-            false,
-            false,
-            Message::Gateway(Msg::Regenerate),
-        )));
-        sign = sign.push(small(
+                Message::Gateway(Msg::Regenerate),
+            )));
+            sign = sign.push(small(
             if st.password_unseen {
                 "The password can be shown once. Regenerating makes a new one and signs every device out.".into()
             } else {
                 "The password was shown once already. Regenerating makes a new one and signs every device out.".into()
             },
         ));
+        }
         sign = sign.push(rule());
         sign = sign.push(
             row![
