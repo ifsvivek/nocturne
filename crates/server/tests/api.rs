@@ -102,7 +102,10 @@ async fn setup_login_keys_local_admin_and_gating() {
     let b = &s.base;
     assert_eq!(
         call("GET", &format!("{b}/health"), None, None).await,
-        (200, json!({"ok": true}))
+        (
+            200,
+            json!({"ok": true, "version": nocturne_server::VERSION, "api_version": nocturne_server::API_VERSION})
+        )
     );
     assert_eq!(
         call("GET", &format!("{b}/setup"), None, None).await.1["needed"],

@@ -649,6 +649,14 @@ impl App {
         };
         let items = column![
             line("Version", env!("CARGO_PKG_VERSION").to_string()),
+            line("Server API", {
+                use nocturne_core::server_client::{API_MAX, API_MIN};
+                if API_MIN == API_MAX {
+                    API_MIN.to_string()
+                } else {
+                    format!("{API_MIN} to {API_MAX}")
+                }
+            }),
             line("Licence", "GPL-3.0-or-later".into()),
             line("Website", "nocturne.ifsvivek.in".into()),
         ]
