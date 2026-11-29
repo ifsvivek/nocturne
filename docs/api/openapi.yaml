@@ -44,10 +44,12 @@ paths:
         "200": {description: ok, content: {application/json: {schema: {$ref: "#/components/schemas/ServerConfig"}}}}
     put:
       x-permission: server.settings
-      summary: Replace the configuration; modules start or stop to match. Changing `http` takes effect at the next start.
-      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/ServerConfig"}}}}
+      summary: Change the configuration; modules start or stop to match. Changing `http` takes effect at the next start.
+      description: The body is merged into the current configuration (objects key by key, other values replaced); sections and keys it leaves out keep their values, so `{}` changes nothing. `null` removes a key (it falls back to its default).
+      requestBody: {required: true, content: {application/json: {schema: {type: object}}}}
       responses:
         "200": {description: saved, content: {application/json: {schema: {$ref: "#/components/schemas/ServerConfig"}}}}
+        "400": {description: not a JSON object or not a valid configuration}
 
   /api/v1/setup:
     get:
