@@ -1,7 +1,7 @@
 //! The server's state store: one redb file (`$XDG_DATA_HOME/nocturne/server/state.redb`) shared by every module. Every record is JSON under a `u64` id in its own table (a module adds a table by implementing [`Rec`] for its type, with the [`rec!`] macro; tables appear on first write); `meta` holds the schema version, id counters and job runs. No secrets here (keys and passwords' plaintext never; password hashes and token hashes only).
 use nocturne_arr_types::IndexerDef;
 use nocturne_core::server::{
-    BlockEntry, Grab, HistoryEntry, Library, MediaRequest, Profile, Title, Unit,
+    BlockEntry, Grab, HistoryEntry, Library, MediaRequest, Profile, Title, Unit, Unmatched,
 };
 use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition, TableError, TableHandle};
 use serde::Serialize;
@@ -47,6 +47,7 @@ rec!(Grab, "grabs");
 rec!(HistoryEntry, "history");
 rec!(BlockEntry, "blocklist");
 rec!(MediaRequest, "requests");
+rec!(Unmatched, "unmatched");
 
 fn e(x: impl std::fmt::Display) -> String {
     format!("database: {x}")

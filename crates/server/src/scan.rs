@@ -1,0 +1,729 @@
+//! Library scan: what is already in a library folder becomes titles with their files, and the gateway serves it.
+//!
+//! One scan of a library: walk its folder read-only with `nocturne_local` (the app's scanner, naming rules and `.nfo`/sidecar reader) into the server's own index (`<data>/library-index/<library id>/`, never anything in the media folder), add details and artwork from the metadata providers ([`crate::meta::Metadata::enrich`]), ffprobe new files, then match each title folder to a title (ids from `.nfo` or the providers first, then a lookup by name and year) and record its files as found (`FileRecord::found`: never replaced, moved or deleted; an upgrade imports next to them). Folders that match nothing are kept as [`Unmatched`] for a manual match. Music and book libraries are indexed (the gateway serves them) but not matched to titles.
+use crate::db::Res;
+use crate::decide::norm;
+use crate::library::Engine;
+use crate::state::{Shared, now};
+use nocturne_arr_types::{Ids, MediaKind, Quality};
+use nocturne_core::local::LocalBackend;
+use nocturne_core::server::{
+    Event, FileRecord, Library, LookupHit, Monitor, NewTitle, Profile, ScannedFile, Title, Unit,
+    Unmatched,
+};
+use nocturne_core::source::SourceId;
+use nocturne_local::{Kind, ProviderIds};
+use serde::Serialize;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+
+/// Gateway source ids of the server's libraries: above the app's local folders (small numbers) and the gateway's server sources (1 000 000 + id).
+pub const SOURCE_BASE: u32 = 2_000_000;
+
+pub fn index_dir(sh: &Shared, library: u64) -> PathBuf {
+    sh.paths
+        .data
+        .join("library-index")
+        .join(library.to_string())
+}
+
+pub fn source_id(library: u64) -> SourceId {
+    SourceId(SOURCE_BASE + library as u32)
+}
+
+/// What one scan did (the `scan` event's `done` data and the route's answer).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct ScanSummary {
+    pub library: u64,
+    /// Media files in the folder.
+    pub files: usize,
+    pub titles_added: usize,
+    /// Units that got (or changed) a found file.
+    pub recorded: usize,
+    /// Units whose found file is gone again.
+    pub cleared: usize,
+    pub unmatched: usize,
+    /// The folder could not be read (not mounted?): nothing was changed.
+    pub unavailable: bool,
+}
+
+/// What the store holds, loaded once per scan: which title each recorded file belongs to, and units by title.
+pub(crate) struct Have {
+    by_path: HashMap<PathBuf, u64>,
+    units: HashMap<u64, Vec<Unit>>,
+}
+
+impl Have {
+    fn load(sh: &Shared) -> Res<Self> {
+        let mut h = Have {
+            by_path: HashMap::new(),
+            units: HashMap::new(),
+        };
+        for u in sh.db.all::<Unit>()? {
+            for p in u.file.iter().flat_map(|r| &r.paths) {
+                h.by_path.insert(p.clone(), u.title);
+            }
+            h.units.entry(u.title).or_default().push(u);
+        }
+        Ok(h)
+    }
+}
+
+/// A title folder as the names, `.nfo` and the providers describe it.
+#[derive(Clone, Debug, PartialEq)]
+struct Found {
+    path: PathBuf,
+    name: String,
+    year: Option<u16>,
+    ids: Ids,
+    files: Vec<ScannedFile>,
+    /// Why it cannot be matched at all (no episode numbers in a series library).
+    hopeless: Option<String>,
+}
+
+fn ids_of(p: &ProviderIds) -> Ids {
+    Ids {
+        imdb: p.imdb.clone(),
+        tmdb: p.tmdb.as_deref().and_then(|s| s.parse().ok()),
+        tvdb: p.tvdb.as_deref().and_then(|s| s.parse().ok()),
+        ..Ids::default()
+    }
+}
+
+fn has_ids(i: &Ids) -> bool {
+    i.imdb.is_some() || i.tmdb.is_some() || i.tvdb.is_some() || i.tvmaze.is_some()
+}
+
+/// The folder a title's files live in: the file's own folder, or the file itself when it lies directly in the library folder.
+fn title_dir(root: &Path, file: &Path, series: bool) -> PathBuf {
+    let d = if series {
+        nocturne_local::naming::show_dir(file)
+    } else {
+        file.parent()
+    };
+    match d {
+        Some(d) if d != root && d.starts_with(root) => d.to_path_buf(),
+        _ => file.to_path_buf(),
+    }
+}
+
+fn scanned(v: &nocturne_local::View, size: u64, height: Option<u32>) -> ScannedFile {
+    ScannedFile {
+        path: v.path.clone(),
+        size,
+        season: v.season,
+        episode: v.episode,
+        episode_end: v.episode_end,
+        height,
+    }
+}
+
+/// Group the index's files into title folders. Pure apart from reading the index.
+fn group(l: &nocturne_local::Library, root: &Path, kind: MediaKind) -> Vec<Found> {
+    let size = |v: &nocturne_local::View| std::fs::metadata(&v.path).map_or(0, |m| m.len());
+    let height = |v: &nocturne_local::View| {
+        l.probe_of(v.id)
+            .and_then(|p| p.streams.iter().find_map(|s| s.height))
+    };
+    let mut out: BTreeMap<PathBuf, Found> = BTreeMap::new();
+    let mut add = |dir: PathBuf, name: &str, year, ids: Ids, f: ScannedFile, hopeless| {
+        out.entry(dir.clone())
+            .or_insert_with(|| Found {
+                path: dir,
+                name: name.to_string(),
+                year,
+                ids,
+                files: vec![],
+                hopeless,
+            })
+            .files
+            .push(f);
+    };
+    match kind {
+        MediaKind::Movie => {
+            for v in l
+                .items(Kind::Movie)
+                .into_iter()
+                .chain(l.items(Kind::Unmatched))
+                .filter(|v| v.media == nocturne_local::Media::Video)
+            {
+                let f = scanned(&v, size(&v), height(&v));
+                add(
+                    title_dir(root, &v.path, false),
+                    &v.title,
+                    v.year,
+                    ids_of(&v.ids),
+                    f,
+                    None,
+                );
+            }
+        }
+        MediaKind::Series => {
+            for s in l.series() {
+                for n in &s.seasons {
+                    for v in l.episodes(&s.show, *n) {
+                        let f = scanned(&v, size(&v), height(&v));
+                        add(
+                            title_dir(root, &v.path, true),
+                            &s.name,
+                            s.year,
+                            ids_of(&s.ids),
+                            f,
+                            None,
+                        );
+                    }
+                }
+            }
+            for v in l
+                .items(Kind::Movie)
+                .into_iter()
+                .chain(l.items(Kind::Unmatched))
+                .filter(|v| v.media == nocturne_local::Media::Video)
+            {
+                let f = scanned(&v, size(&v), height(&v));
+                add(
+                    title_dir(root, &v.path, true),
+                    &v.title,
+                    v.year,
+                    Ids::default(),
+                    f,
+                    Some("no season and episode numbers in the file names".into()),
+                );
+            }
+        }
+        MediaKind::Music | MediaKind::Book => {}
+    }
+    out.into_values().collect()
+}
+
+/// The provider hit for a folder's name and year: one hit of that name (and year, when both know it; a year off by one is fine).
+pub fn pick(name: &str, year: Option<u16>, hits: &[LookupHit]) -> Result<LookupHit, String> {
+    let named: Vec<&LookupHit> = hits
+        .iter()
+        .filter(|h| norm(&h.name) == norm(name))
+        .collect();
+    let fits = |exact: bool| -> Vec<&LookupHit> {
+        named
+            .iter()
+            .copied()
+            .filter(|h| match (year, h.year) {
+                (Some(a), Some(b)) => {
+                    if exact {
+                        a == b
+                    } else {
+                        a.abs_diff(b) <= 1
+                    }
+                }
+                _ => true,
+            })
+            .collect()
+    };
+    let mut c = fits(true);
+    if c.is_empty() {
+        c = fits(false);
+    }
+    match c.as_slice() {
+        [h] => Ok((*h).clone()),
+        [] => Err(format!(
+            "no title called {name}{} found",
+            year.map(|y| format!(" ({y})")).unwrap_or_default()
+        )),
+        _ => Err(format!(
+            "several titles are called {name}; match it by hand"
+        )),
+    }
+}
+
+/// A title already known for these ids, or this name and year.
+fn known<'a>(titles: &'a [Title], kind: MediaKind, f: &Found) -> Option<&'a Title> {
+    let i = &f.ids;
+    titles.iter().find(|t| {
+        t.kind == kind
+            && ((i.imdb.is_some() && t.ids.imdb == i.imdb)
+                || (i.tmdb.is_some() && t.ids.tmdb == i.tmdb)
+                || (i.tvdb.is_some() && t.ids.tvdb == i.tvdb)
+                || (norm(&t.name) == norm(&f.name) && (t.year == f.year || f.year.is_none())))
+    })
+}
+
+/// Quality from the file name, else from the picture height ffprobe saw.
+fn quality(e: &Engine, f: &ScannedFile) -> (Quality, u8) {
+    let stem = f
+        .path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default();
+    let p = e.ix.parse(stem);
+    let q = match (p.quality, f.height) {
+        (Quality::Unknown, Some(h)) if h >= 1800 => Quality::WebDl2160,
+        (Quality::Unknown, Some(h)) if h >= 900 => Quality::WebDl1080,
+        (Quality::Unknown, Some(h)) if h >= 600 => Quality::WebDl720,
+        (Quality::Unknown, Some(h)) if h > 0 => Quality::WebDl480,
+        (q, _) => q,
+    };
+    (q, p.revision())
+}
+
+fn record_of(e: &Engine, files: &[&ScannedFile]) -> Option<FileRecord> {
+    let best = files.iter().max_by_key(|f| f.size)?;
+    let (quality, revision) = quality(e, best);
+    let mut paths: Vec<PathBuf> = files.iter().map(|f| f.path.clone()).collect();
+    paths.sort();
+    Some(FileRecord {
+        paths,
+        quality,
+        revision,
+        size: files.iter().map(|f| f.size).sum(),
+        release: best
+            .path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+        imported: now(),
+        found: true,
+    })
+}
+
+/// Put the found files on the title's units. A unit with a file NOCTURNE imported keeps it. Returns the changed units.
+fn assign(e: &Engine, kind: MediaKind, units: &mut [Unit], files: &[ScannedFile]) -> Vec<Unit> {
+    let mut want: HashMap<u64, Vec<&ScannedFile>> = HashMap::new();
+    for f in files {
+        match kind {
+            MediaKind::Movie => {
+                if let Some(u) = units.first() {
+                    want.entry(u.id).or_default().push(f);
+                }
+            }
+            _ => {
+                let (Some(s), Some(ep)) = (f.season, f.episode) else {
+                    continue;
+                };
+                for n in ep..=f.episode_end.unwrap_or(ep).max(ep) {
+                    if let Some(u) = units
+                        .iter()
+                        .find(|u| u.season == Some(s) && u.episode == Some(n))
+                    {
+                        want.entry(u.id).or_default().push(f);
+                    }
+                }
+            }
+        }
+    }
+    let mut changed = vec![];
+    for u in units.iter_mut() {
+        let Some(fs) = want.get(&u.id) else { continue };
+        if u.file.as_ref().is_some_and(|f| !f.found) {
+            continue;
+        }
+        let Some(mut r) = record_of(e, fs) else {
+            continue;
+        };
+        if let Some(old) = &u.file
+            && old.paths == r.paths
+            && old.size == r.size
+        {
+            continue;
+        }
+        if let Some(old) = &u.file {
+            r.imported = old.imported;
+        }
+        u.file = Some(r);
+        changed.push(u.clone());
+    }
+    changed
+}
+
+impl Engine {
+    /// Scan every library (the `library_scan` job).
+    pub async fn scan_all(self: &Arc<Self>, sh: &Shared) -> Res<()> {
+        let mut errs = vec![];
+        for l in sh.db.all::<Library>()? {
+            if let Err(e) = self.scan_library(sh, l.id).await {
+                errs.push(format!("{}: {e}", l.name));
+            }
+        }
+        if errs.is_empty() {
+            Ok(())
+        } else {
+            Err(errs.join("; "))
+        }
+    }
+
+    /// Scan one library. Scans run one at a time.
+    pub async fn scan_library(self: &Arc<Self>, sh: &Shared, id: u64) -> Res<ScanSummary> {
+        let _one = self.scan.lock().await;
+        let lib = sh.db.get::<Library>(id)?.ok_or("no such library")?;
+        let event = |phase: &str, done: usize, total: usize| {
+            sh.module_event(
+                "library",
+                "scan",
+                serde_json::json!({"library": id, "phase": phase, "done": done, "total": total}),
+            );
+        };
+        event("files", 0, 0);
+        let (dir, root, sh2) = (index_dir(sh, id), lib.root.clone(), sh.clone());
+        let (idx, unavailable) = tokio::task::spawn_blocking(move || {
+            let mut idx = nocturne_local::Library::open(&dir).map_err(|e| e.to_string())?;
+            let rep = idx
+                .scan(&[root], &AtomicBool::new(false), |p| {
+                    if p.done % 100 == 0 || p.done == p.total {
+                        sh2.module_event(
+                            "library",
+                            "scan",
+                            serde_json::json!({"library": id, "phase": "files", "done": p.done, "total": p.total}),
+                        );
+                    }
+                })
+                .map_err(|e| e.to_string())?;
+            Ok::<_, String>((idx, !rep.unavailable_roots.is_empty()))
+        })
+        .await
+        .map_err(|e| e.to_string())??;
+        let mut sum = ScanSummary {
+            library: id,
+            unavailable,
+            ..Default::default()
+        };
+        if unavailable {
+            event("done", 0, 0);
+            return Err(format!(
+                "{} cannot be read (not mounted?)",
+                lib.root.display()
+            ));
+        }
+        let b = LocalBackend::new(source_id(id), idx);
+        event("details", 0, 0);
+        self.meta.enrich(&b).await;
+        event("probe", 0, 0);
+        let b2 = b.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            b2.with_mut(|l| l.probe_missing(&AtomicBool::new(false)))
+        })
+        .await;
+        let (root, kind) = (lib.root.clone(), lib.kind);
+        let found = b.with(|l| group(l, &root, kind));
+        sum.files = found.iter().map(|f| f.files.len()).sum();
+        let present: HashSet<PathBuf> = found
+            .iter()
+            .flat_map(|f| f.files.iter().map(|x| x.path.clone()))
+            .collect();
+        if matches!(kind, MediaKind::Movie | MediaKind::Series) {
+            let mut unmatched = vec![];
+            let mut have = Have::load(sh)?;
+            for (i, f) in found.iter().enumerate() {
+                event("match", i, found.len());
+                match self.match_found(sh, &lib, f, &mut have).await {
+                    Ok((added, n)) => {
+                        sum.titles_added += usize::from(added);
+                        sum.recorded += n;
+                    }
+                    Err(reason) => unmatched.push(Unmatched {
+                        id: 0,
+                        library: id,
+                        path: f.path.clone(),
+                        name: f.name.clone(),
+                        year: f.year,
+                        files: f.files.clone(),
+                        reason,
+                    }),
+                }
+            }
+            sum.unmatched = unmatched.len();
+            let old: Vec<u64> = sh
+                .db
+                .all::<Unmatched>()?
+                .into_iter()
+                .filter(|u| u.library == id)
+                .map(|u| u.id)
+                .collect();
+            sh.db.delete::<Unmatched>(&old)?;
+            sh.db.put_all(&mut unmatched)?;
+            sum.cleared = Self::clear_gone(sh, id, &present)?;
+        }
+        Self::count(sh);
+        crate::modules::gateway::libraries_changed(sh).await;
+        sh.module_event(
+            "library",
+            "scan",
+            serde_json::json!({"phase": "done", "summary": sum}),
+        );
+        Ok(sum)
+    }
+
+    /// Match one folder to a title (known, by ids, or by lookup), create it if new, record its files. `(created, units recorded)`, or why it stays unmatched.
+    async fn match_found(
+        self: &Arc<Self>,
+        sh: &Shared,
+        lib: &Library,
+        f: &Found,
+        have: &mut Have,
+    ) -> Result<(bool, usize), String> {
+        let titles: Vec<Title> = sh.db.all()?;
+        // Files already recorded on a title (an earlier scan or a manual match) stay with it.
+        let mine = f
+            .files
+            .iter()
+            .find_map(|x| have.by_path.get(&x.path).copied())
+            .and_then(|t| titles.iter().find(|x| x.id == t))
+            .or_else(|| known(&titles, lib.kind, f).filter(|t| t.library == lib.id));
+        if let Some(t) = mine {
+            return Ok((false, self.record(sh, t, &f.files, have)?));
+        }
+        if let Some(why) = &f.hopeless {
+            return Err(why.clone());
+        }
+        let (name, year, ids) = if has_ids(&f.ids) {
+            (f.name.clone(), f.year, f.ids.clone())
+        } else {
+            match self.meta.lookup(lib.kind, &f.name).await {
+                Ok(hits) => {
+                    let h = pick(&f.name, f.year, &hits)?;
+                    (h.name, h.year.or(f.year), h.ids)
+                }
+                // Movies need no provider to be searched for: a name with a year is enough (the lookup needs the user's TMDB key).
+                Err(_) if lib.kind == MediaKind::Movie && f.year.is_some() => {
+                    (f.name.clone(), f.year, Ids::default())
+                }
+                Err(e) => return Err(e),
+            }
+        };
+        let (added, n, _) = self
+            .adopt(sh, lib, (name, year, ids), &f.files, have)
+            .await?;
+        Ok((added, n))
+    }
+
+    /// Create the title (or find it, when the match names a known one) and record `files` on it: `(created, units recorded, title id)`.
+    async fn adopt(
+        self: &Arc<Self>,
+        sh: &Shared,
+        lib: &Library,
+        (name, year, ids): (String, Option<u16>, Ids),
+        files: &[ScannedFile],
+        have: &mut Have,
+    ) -> Result<(bool, usize, u64), String> {
+        let titles: Vec<Title> = sh.db.all()?;
+        let probe = Found {
+            path: PathBuf::new(),
+            name: name.clone(),
+            year,
+            ids: ids.clone(),
+            files: vec![],
+            hopeless: None,
+        };
+        if let Some(t) = known(&titles, lib.kind, &probe) {
+            return Ok((false, self.record(sh, t, files, have)?, t.id));
+        }
+        let profile = sh
+            .db
+            .all::<Profile>()?
+            .into_iter()
+            .find(|p| p.kind == lib.kind)
+            .ok_or("no quality profile for this kind of media")?;
+        let id = self
+            .add_title(
+                sh,
+                NewTitle {
+                    kind: lib.kind,
+                    name,
+                    year,
+                    ids,
+                    profile: profile.id,
+                    library: lib.id,
+                    monitor: if lib.monitor_found {
+                        Monitor::All
+                    } else {
+                        Monitor::None
+                    },
+                    search: false,
+                },
+            )
+            .await?;
+        let t = sh.db.get::<Title>(id)?.ok_or("the new title is gone")?;
+        Ok((true, self.record(sh, &t, files, have)?, id))
+    }
+
+    fn record(&self, sh: &Shared, t: &Title, files: &[ScannedFile], have: &mut Have) -> Res<usize> {
+        let units = match have.units.entry(t.id) {
+            std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
+            std::collections::hash_map::Entry::Vacant(e) => e.insert(Self::units_of(sh, t.id)?),
+        };
+        let mut changed = assign(self, t.kind, units, files);
+        // An import may have finished meanwhile: its record wins over the cached one.
+        changed.retain(|u| {
+            sh.db
+                .get::<Unit>(u.id)
+                .ok()
+                .flatten()
+                .is_some_and(|now| now.file.as_ref().is_none_or(|f| f.found))
+        });
+        for u in &changed {
+            for p in u.file.iter().flat_map(|r| &r.paths) {
+                have.by_path.insert(p.clone(), t.id);
+            }
+        }
+        let n = changed.len();
+        if n > 0 {
+            sh.db.put_all(&mut changed)?;
+            sh.publish(Event::Title(t.id));
+        }
+        Ok(n)
+    }
+
+    /// Found files that are no longer in the folder: their units are missing again.
+    fn clear_gone(sh: &Shared, library: u64, present: &HashSet<PathBuf>) -> Res<usize> {
+        let titles: HashSet<u64> = sh
+            .db
+            .all::<Title>()?
+            .into_iter()
+            .filter(|t| t.library == library)
+            .map(|t| t.id)
+            .collect();
+        let mut gone: Vec<Unit> = sh
+            .db
+            .all::<Unit>()?
+            .into_iter()
+            .filter(|u| titles.contains(&u.title))
+            .filter(|u| {
+                u.file
+                    .as_ref()
+                    .is_some_and(|f| f.found && !f.paths.iter().any(|p| present.contains(p)))
+            })
+            .collect();
+        for u in &mut gone {
+            u.file = None;
+            sh.publish(Event::Title(u.title));
+        }
+        sh.db.put_all(&mut gone)?;
+        Ok(gone.len())
+    }
+
+    /// `POST /library/unmatched/{id}/match`: the user's pick for an unmatched folder. Returns the title id.
+    pub async fn match_unmatched(
+        self: &Arc<Self>,
+        sh: &Shared,
+        id: u64,
+        hit: LookupHit,
+    ) -> Res<u64> {
+        let um = sh
+            .db
+            .get::<Unmatched>(id)?
+            .ok_or("no such unmatched folder")?;
+        let lib = sh
+            .db
+            .get::<Library>(um.library)?
+            .ok_or("the library is gone")?;
+        if hit.kind != lib.kind {
+            return Err("the match is not the library's kind of media".into());
+        }
+        if lib.kind == MediaKind::Series && um.files.iter().all(|f| f.episode.is_none()) {
+            return Err("no file of this folder names a season and episode".into());
+        }
+        let name = hit.name.trim().to_string();
+        if name.is_empty() {
+            return Err("the match needs a name".into());
+        }
+        let (_, _, t) = self
+            .adopt(
+                sh,
+                &lib,
+                (name.clone(), hit.year, hit.ids),
+                &um.files,
+                &mut Have::load(sh)?,
+            )
+            .await?;
+        sh.db.delete::<Unmatched>(&[id])?;
+        let (dir, files, year) = (index_dir(sh, lib.id), um.files.clone(), hit.year);
+        tokio::task::spawn_blocking(move || name_in_index(&dir, lib.kind, &files, &name, year))
+            .await
+            .map_err(|e| e.to_string())??;
+        crate::modules::gateway::libraries_changed(sh).await;
+        Ok(t)
+    }
+}
+
+/// A manual match also names the files in the server's index (an override there, never a change to the files), so the gateway lists them as that movie or under that series.
+fn name_in_index(
+    dir: &Path,
+    kind: MediaKind,
+    files: &[ScannedFile],
+    name: &str,
+    year: Option<u16>,
+) -> Res<()> {
+    let mut l = nocturne_local::Library::open(dir).map_err(|e| e.to_string())?;
+    let ids: Vec<nocturne_local::LocalId> = [Kind::Movie, Kind::Episode, Kind::Unmatched]
+        .into_iter()
+        .flat_map(|k| l.items(k))
+        .filter(|v| files.iter().any(|f| f.path == v.path))
+        .map(|v| v.id)
+        .collect();
+    for id in ids {
+        let o = match kind {
+            MediaKind::Movie => nocturne_local::Override {
+                kind: Some(Kind::Movie),
+                title: Some(name.to_string()),
+                year,
+                ..Default::default()
+            },
+            _ => nocturne_local::Override {
+                show: Some(name.to_string()),
+                ..Default::default()
+            },
+        };
+        l.set_override(id, o).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hit(name: &str, year: Option<u16>) -> LookupHit {
+        LookupHit {
+            kind: MediaKind::Movie,
+            name: name.into(),
+            year,
+            overview: String::new(),
+            ids: Ids::default(),
+        }
+    }
+
+    #[test]
+    fn picks_one_hit_by_name_and_year() {
+        let hits = [
+            hit("Heat", Some(1995)),
+            hit("Heat", Some(1986)),
+            hit("Heat Wave", Some(1995)),
+        ];
+        assert_eq!(pick("Heat", Some(1995), &hits).unwrap().year, Some(1995));
+        assert_eq!(pick("heat", Some(1996), &hits).unwrap().year, Some(1995));
+        assert!(pick("Heat", None, &hits).unwrap_err().contains("several"));
+        assert!(
+            pick("Heat", Some(2010), &hits)
+                .unwrap_err()
+                .contains("no title")
+        );
+        assert!(pick("Cold", None, &hits).is_err());
+        assert_eq!(pick("Heat Wave", None, &hits).unwrap().year, Some(1995));
+    }
+
+    #[test]
+    fn title_folders_are_below_the_root() {
+        let r = Path::new("/m");
+        assert_eq!(
+            title_dir(r, Path::new("/m/Movie (2000)/Movie (2000).mkv"), false),
+            Path::new("/m/Movie (2000)")
+        );
+        assert_eq!(
+            title_dir(r, Path::new("/m/Loose.mkv"), false),
+            Path::new("/m/Loose.mkv")
+        );
+        assert_eq!(
+            title_dir(r, Path::new("/m/Show/Season 01/Show - S01E01.mkv"), true),
+            Path::new("/m/Show")
+        );
+    }
+}

@@ -4104,6 +4104,7 @@ dependencies = [
  "nocturne-indexer",
  "nocturne-jellyfin-admin",
  "nocturne-jellyfin-user",
+ "nocturne-local",
  "nocturne-session",
  "nocturne-storage",
  "nocturne-torrent",
