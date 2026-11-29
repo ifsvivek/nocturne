@@ -1,6 +1,6 @@
 <script>
   import Seo from "#lib/components/Seo.svelte";
-  import { RELEASED, SITE, DEB, RPM, DEB_SERVER, RPM_SERVER, SPLIT, asset } from "#lib/site.js";
+  import { RELEASED, SITE, DEB, RPM, DEB_SERVER, RPM_SERVER, SPLIT, asset, serverAsset } from "#lib/site.js";
   import Next from "#lib/components/Next.svelte";
   // The signing key and the pacman.conf block, exactly as the repository is published (website/static/repo/ at deploy).
   const KEY_URL = `${SITE}/repo/ARCH-GPG-KEY`;
@@ -70,7 +70,7 @@
         <p class="m-0"><span class="text-ink">Check the key</span> with <code>gpg --show-keys {KEYRING}</code>: the fingerprint must match the one below.</p>
         <p class="m-0"><span class="text-ink">Ubuntu 24.04</span> ships libmpv 0.37, which in-window video cannot use yet, so video plays in an external mpv window there.</p>
         {#if SPLIT}
-          <p class="m-0"><span class="text-ink">One file instead:</span> download <a class="break-all" href={asset(DEB_SERVER)}>{DEB_SERVER}</a> and <a class="break-all" href={asset(DEB)}>{DEB}</a> and run <code class="break-all">sudo apt install ./{DEB_SERVER} ./{DEB}</code> (the app needs the server package; a headless machine takes only <code class="break-all">./{DEB_SERVER}</code>); updates then mean installing the next release's files.</p>
+          <p class="m-0"><span class="text-ink">One file instead:</span> download <a class="break-all" href={serverAsset(DEB_SERVER)}>{DEB_SERVER}</a> and <a class="break-all" href={asset(DEB)}>{DEB}</a> and run <code class="break-all">sudo apt install ./{DEB_SERVER} ./{DEB}</code> (the app needs the server package; a headless machine takes only <code class="break-all">./{DEB_SERVER}</code>); updates then mean installing the next release's files.</p>
         {:else}
           <p class="m-0"><span class="text-ink">One file instead:</span> download <a class="break-all" href={asset(DEB)}>{DEB}</a> and run <code>sudo apt install ./{DEB}</code>; updates then mean installing the next release's file.</p>
         {/if}
@@ -85,7 +85,7 @@
         <p class="m-0"><span class="text-ink">dnf asks once to import the signing key.</span> Compare its fingerprint with the one below, then answer <code>y</code>.</p>
         <p class="m-0"><span class="text-ink">On dnf4</span>, which has no <code>addrepo</code>: use <code class="break-all">sudo dnf config-manager --add-repo {RPM_REPO}</code> (package <code>dnf-plugins-core</code>), or save the file to <code>/etc/yum.repos.d/</code> yourself.</p>
         {#if SPLIT}
-          <p class="m-0"><span class="text-ink">One file instead:</span> download <a class="break-all" href={asset(RPM_SERVER)}>{RPM_SERVER}</a> and <a class="break-all" href={asset(RPM)}>{RPM}</a> and run <code class="break-all">sudo dnf install ./{RPM_SERVER} ./{RPM}</code> (the app needs the server package; a headless machine takes only <code class="break-all">./{RPM_SERVER}</code>); updates then mean installing the next release's files.</p>
+          <p class="m-0"><span class="text-ink">One file instead:</span> download <a class="break-all" href={serverAsset(RPM_SERVER)}>{RPM_SERVER}</a> and <a class="break-all" href={asset(RPM)}>{RPM}</a> and run <code class="break-all">sudo dnf install ./{RPM_SERVER} ./{RPM}</code> (the app needs the server package; a headless machine takes only <code class="break-all">./{RPM_SERVER}</code>); updates then mean installing the next release's files.</p>
         {:else}
           <p class="m-0"><span class="text-ink">One file instead:</span> download <a class="break-all" href={asset(RPM)}>{RPM}</a> and run <code>sudo dnf install ./{RPM}</code>; updates then mean installing the next release's file.</p>
         {/if}
