@@ -59,6 +59,8 @@ pub enum FirstRun {
     Local,
     Server,
     Both,
+    /// A NOCTURNE server (this computer's or another): it is made the active server, not a source.
+    Nocturne,
 }
 
 /// A step of first-run setup.
@@ -76,6 +78,7 @@ impl FirstRun {
         match self {
             Self::Local => Step::Folders,
             Self::Server | Self::Both => Step::Server,
+            Self::Nocturne => Step::Done,
         }
     }
 

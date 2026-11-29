@@ -6,6 +6,8 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ### Added
 - Quality profiles: a required term can list alternatives with `|` (for example `dual|multi audio|eng`); a release needs only one of them.
+- First-run setup offers "A NOCTURNE server" next to local folders and Jellyfin: one click uses the server on this computer (no password over its socket; a server still waiting for its first-run setup opens its setup page), servers its discovery found on the network are listed (NOCTURNE ones sign in with a user and password or an API key, Jellyfin ones open the usual sign-in), and any other address can be typed. The server becomes the active one; it is never added as a source.
+- The Jellyfin address screen recognises a NOCTURNE server's address and offers to connect it as one, and recognises the gateway of this computer's NOCTURNE server, explains that it is for phone and TV apps and offers "Use the server on this computer" instead.
 
 ### Fixed
 - Settings > Gateway with the NOCTURNE server running on this computer no longer starts the old standalone gateway next to the server's one ("The gateway stopped (exit code 1). Another gateway may already hold the port."). When the server's gateway is on, or the standalone one is off, the page shows and controls the server's gateway: on/off, allowed connections, port, caching, remote control, per-server views, announce, status with every address, devices, Quick Connect, password and API keys. "Keep running when NOCTURNE is closed" reads "Runs inside the NOCTURNE server" there, and a still-installed 0.7 gateway service is offered for removal with one click. Without a local server nothing changes.
