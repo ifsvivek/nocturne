@@ -113,6 +113,7 @@ async fn start(a: &Srv, b: &Srv) -> Gw {
         allow_server_writes: false,
         sync_progress: false,
         sync_watched: false,
+        ..Default::default()
     };
     let st = State::open_with(paths, cfg, wide).unwrap();
     let srv = |id: u32, label: &str, s: &Srv| Upstream {

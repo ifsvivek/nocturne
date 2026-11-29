@@ -41,6 +41,8 @@ pub struct GatewayCfg {
     pub sync_progress: bool,
     pub sync_watched: bool,
     pub local: Vec<LocalSource>,
+    /// `[gateway.transcode]`: transcoding of local files with the system ffmpeg.
+    pub transcode: nocturne_gateway::transcode::Settings,
 }
 
 impl GatewayCfg {
@@ -50,6 +52,7 @@ impl GatewayCfg {
             allow_server_writes: self.allow_server_writes,
             sync_progress: self.sync_progress,
             sync_watched: self.sync_watched,
+            transcode: self.transcode.clone(),
         }
     }
 }
@@ -172,6 +175,7 @@ pub fn migrate(sh: &Shared) -> Result<(), String> {
                         _ => None,
                     })
                     .collect(),
+                ..Default::default()
             };
             cfg.set_section(NAME, &g)?;
             sh.save_cfg(cfg)?;

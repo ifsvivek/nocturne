@@ -44,6 +44,7 @@ async fn start_cfg(gw: GatewaySettings, writes: bool, progress: bool, limits: Li
         allow_server_writes: writes,
         sync_progress: progress,
         sync_watched: true,
+        ..Default::default()
     };
     let st = State::open_with(paths, cfg, limits).unwrap();
     let pw = st.users.take_unseen().unwrap();
