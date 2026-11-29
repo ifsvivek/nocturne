@@ -82,6 +82,8 @@ pub struct Engine {
     running: Mutex<HashSet<Job>>,
     /// Wakes the poll loop when something was grabbed.
     pub wake: tokio::sync::Notify,
+    /// One library scan at a time.
+    pub(crate) scan: tokio::sync::Mutex<()>,
 }
 
 impl Engine {
@@ -93,6 +95,7 @@ impl Engine {
             queue: tokio::sync::Mutex::new(()),
             running: Mutex::default(),
             wake: tokio::sync::Notify::new(),
+            scan: tokio::sync::Mutex::new(()),
         })
     }
 
@@ -720,7 +723,13 @@ impl Engine {
             if moves.is_empty() {
                 continue;
             }
-            let old: Vec<_> = u.file.as_ref().map(|f| f.paths.clone()).unwrap_or_default();
+            // A file a scan found is the user's: never replaced or retired (rule 3); only NOCTURNE's own imports are.
+            let old: Vec<_> = u
+                .file
+                .as_ref()
+                .filter(|f| !f.found)
+                .map(|f| f.paths.clone())
+                .unwrap_or_default();
             let managed: HashSet<_> = old.iter().cloned().collect();
             let mut placed = vec![];
             let mut size = 0;
@@ -746,6 +755,7 @@ impl Engine {
                 size,
                 release: g.release.title.clone(),
                 imported: now(),
+                found: false,
             });
             imported += 1;
         }
@@ -866,20 +876,58 @@ impl Engine {
     }
 
     pub async fn run_job(self: &Arc<Self>, sh: &Shared, j: Job) -> Res<()> {
-        if !self.running.lock().unwrap().insert(j) {
+        if self.running.lock().unwrap().contains(&j) {
             return Ok(());
         }
-        sh.publish(Event::Job(JobEvent {
-            job: j,
-            running: true,
-            message: None,
-        }));
-        let r = match j {
-            Job::RssSync => self.rss_sync(sh).await,
-            Job::MissingSearch => self.sweep(sh, false).await,
-            Job::UpgradeSearch => self.sweep(sh, true).await,
-            Job::RefreshMetadata => self.refresh_all(sh).await,
-        };
+        let me = self.clone();
+        self.track(sh, j, async move {
+            match j {
+                Job::RssSync => me.rss_sync(sh).await,
+                Job::MissingSearch => me.sweep(sh, false).await,
+                Job::UpgradeSearch => me.sweep(sh, true).await,
+                Job::RefreshMetadata => me.refresh_all(sh).await,
+                Job::LibraryScan => me.scan_all(sh).await,
+            }
+        })
+        .await
+    }
+
+    /// Scan one library, shown as the `library_scan` job while it runs.
+    pub async fn scan_tracked(
+        self: &Arc<Self>,
+        sh: &Shared,
+        id: u64,
+    ) -> Res<crate::scan::ScanSummary> {
+        let me = self.clone();
+        let mut out = None;
+        self.track(sh, Job::LibraryScan, async {
+            out = Some(me.scan_library(sh, id).await?);
+            Ok(())
+        })
+        .await?;
+        out.ok_or_else(|| "the scan did not run".into())
+    }
+
+    /// Run `f` as job `j`: flagged running in `/status`, with start and end events. A second run of a running job waits for nothing and does not flag twice.
+    async fn track(
+        &self,
+        sh: &Shared,
+        j: Job,
+        f: impl std::future::Future<Output = Res<()>>,
+    ) -> Res<()> {
+        let first = self.running.lock().unwrap().insert(j);
+        if first {
+            sh.publish(Event::Job(JobEvent {
+                job: j,
+                running: true,
+                message: None,
+            }));
+            *sh.ext::<crate::api::JobSlot>().0.lock().unwrap() = self.jobs(sh);
+        }
+        let r = f.await;
+        if !first {
+            return r;
+        }
         self.running.lock().unwrap().remove(&j);
         let _ = sh.db.set_meta(&job_key(j), now());
         *sh.ext::<crate::api::JobSlot>().0.lock().unwrap() = self.jobs(sh);
@@ -1017,7 +1065,15 @@ impl Engine {
                 for j in Job::ALL {
                     let last = sh2.db.meta(&job_key(j)).ok().flatten();
                     if j.due(last, sh2.started, t) {
-                        let _ = me.run_job(&sh2, j).await;
+                        if j == Job::LibraryScan {
+                            // A first scan of a big folder takes long (details, ffprobe): the other jobs do not wait for it.
+                            let (me, sh) = (me.clone(), sh2.clone());
+                            tokio::spawn(async move {
+                                let _ = me.run_job(&sh, j).await;
+                            });
+                        } else {
+                            let _ = me.run_job(&sh2, j).await;
+                        }
                     }
                 }
                 Self::count(&sh2);

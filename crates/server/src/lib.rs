@@ -15,6 +15,7 @@ pub mod module;
 pub mod modules;
 pub mod naming;
 pub mod real;
+pub mod scan;
 pub mod state;
 pub mod tls;
 pub mod web;

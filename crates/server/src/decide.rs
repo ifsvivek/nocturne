@@ -463,6 +463,7 @@ mod tests {
             size: 1,
             release: "old".into(),
             imported: 0,
+            found: false,
         }
     }
 
