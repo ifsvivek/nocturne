@@ -7,7 +7,9 @@ info:
 
     Transport: HTTP on the configured address (loopback by default) and the same API on the unix socket `$XDG_RUNTIME_DIR/nocturne/server.sock`. A unix-socket peer with the server's own uid is the local admin and needs no credential.
 
-    Auth: `Authorization: Bearer <session token or API key>` or `X-Api-Key: <API key>`. Every route needs it except `GET /api/v1/health`, `GET /api/v1/setup`, `POST /api/v1/setup` (only until an admin exists; over TCP it needs the one-time setup code) and `POST /api/v1/auth/login`. The WebSocket also accepts `?token=` because browsers cannot set headers on it.
+    Auth: `Authorization: Bearer <session token or API key>` or `X-Api-Key: <API key>`. Every route needs it except those marked `x-permission: public` (health, setup, setup restore, sign-in, invites). The WebSocket also accepts `?token=` because browsers cannot set headers on it.
+
+    Permissions: every operation has `x-permission`, what the caller needs: `public`, `signed_in` (any user; the route works on the caller's own data), or a permission id (`GET /api/v1/permissions`). A caller without it gets 403. Users get permissions through roles (docs/dev/SERVER_PLAN.md section 10); the unix-socket local admin is an owner. `crates/server/tests/openapi.rs` checks every `x-permission` against the router.
 
     Conventions: JSON bodies; ids are integers unless noted; times are unix seconds; enums are snake_case strings. Errors are `{"error": "message"}` with 400 (bad input), 401 (no or bad credential), 403 (not allowed), 404, 409 (conflict, e.g. already set up), 503 (module off). A route of a module that is switched off answers 503.
 
@@ -23,21 +25,25 @@ security:
 paths:
   /api/v1/health:
     get:
+      x-permission: public
       summary: Liveness, no auth
       security: []
       responses:
         "200": {description: ok, content: {application/json: {schema: {type: object, properties: {ok: {type: boolean}}}}}}
   /api/v1/status:
     get:
+      x-permission: signed_in
       summary: Version, uptime, modules, counters, jobs
       responses:
         "200": {description: ok, content: {application/json: {schema: {$ref: "#/components/schemas/Status"}}}}
   /api/v1/config:
     get:
+      x-permission: server.settings
       summary: The server configuration (server.toml)
       responses:
         "200": {description: ok, content: {application/json: {schema: {$ref: "#/components/schemas/ServerConfig"}}}}
     put:
+      x-permission: server.settings
       summary: Replace the configuration; modules start or stop to match. Changing `http` takes effect at the next start.
       requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/ServerConfig"}}}}
       responses:
@@ -45,11 +51,13 @@ paths:
 
   /api/v1/setup:
     get:
+      x-permission: public
       summary: Whether first-run setup is still needed
       security: []
       responses:
         "200": {description: ok, content: {application/json: {schema: {type: object, properties: {needed: {type: boolean}}}}}}
     post:
+      x-permission: public
       summary: Create the admin user (only while none exists) and sign in
       security: []
       requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/Credentials"}}}}
@@ -59,6 +67,7 @@ paths:
         "409": {description: already set up}
   /api/v1/auth/login:
     post:
+      x-permission: public
       summary: Sign in; 5 failures per address and name in 10 minutes, then 429 with Retry-After
       security: []
       requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/Credentials"}}}}
@@ -68,16 +77,19 @@ paths:
         "429": {description: too many failed sign-ins}
   /api/v1/auth/logout:
     post:
+      x-permission: signed_in
       summary: Revoke the session token used for this call
       responses:
         "200": {description: ok}
   /api/v1/auth/me:
     get:
+      x-permission: signed_in
       summary: The caller
       responses:
         "200": {description: ok, content: {application/json: {schema: {$ref: "#/components/schemas/User"}}}}
   /api/v1/auth/password:
     put:
+      x-permission: signed_in
       summary: Change the caller's password (needs `current`), or as the local admin (unix socket) any user's by `user`; every session is revoked (API keys stay)
       requestBody: {required: true, content: {application/json: {schema: {type: object, required: [new], properties: {current: {type: string}, new: {type: string, minLength: 8}, user: {type: string, description: "local admin only: the user whose password is reset"}}}}}}
       responses:
@@ -85,27 +97,32 @@ paths:
         "403": {description: wrong current password}
   /api/v1/auth/sessions:
     get:
+      x-permission: signed_in
       summary: Signed-in sessions (tokens are never shown)
       responses:
         "200": {description: ok, content: {application/json: {schema: {type: array, items: {$ref: "#/components/schemas/Session"}}}}}
   /api/v1/auth/sessions/{id}:
     delete:
+      x-permission: signed_in
       summary: Revoke a session
       parameters: [{$ref: "#/components/parameters/StrId"}]
       responses:
         "200": {description: ok}
   /api/v1/apikeys:
     get:
+      x-permission: apikeys.own
       summary: Named API keys (the key itself only at creation)
       responses:
         "200": {description: ok, content: {application/json: {schema: {type: array, items: {$ref: "#/components/schemas/ApiKey"}}}}}
     post:
+      x-permission: apikeys.own
       summary: Create a named API key
       requestBody: {required: true, content: {application/json: {schema: {type: object, required: [name], properties: {name: {type: string}}}}}}
       responses:
         "200": {description: created; `key` is shown only here, content: {application/json: {schema: {$ref: "#/components/schemas/NewApiKey"}}}}
   /api/v1/apikeys/{id}:
     delete:
+      x-permission: apikeys.own
       summary: Revoke an API key
       parameters: [{$ref: "#/components/parameters/StrId"}]
       responses:
@@ -113,6 +130,7 @@ paths:
 
   /api/v1/events:
     get:
+      x-permission: signed_in
       summary: WebSocket upgrade; one JSON `Event` per text message
       description: Queue progress at most every 2 s while something downloads, plus history, title, job, request and health events. Auth by header or `?token=`.
       parameters:
@@ -122,30 +140,271 @@ paths:
 
   /api/v1/logs:
     get:
+      x-permission: logs.view
       summary: The newest server log lines, oldest first (redacted when written; admin only)
       parameters:
         - {name: lines, in: query, required: false, schema: {type: integer, default: 200, maximum: 1000}}
       responses:
         "200": {description: ok, content: {application/json: {schema: {type: array, items: {type: object, properties: {at: {type: integer}, line: {type: string}}}}}}}
 
+  /api/v1/permissions:
+    get:
+      x-permission: signed_in
+      summary: Every permission (stable id, group, one-line description, risky) and the group order
+      responses:
+        "200": {description: ok, content: {application/json: {schema: {type: object, properties: {groups: {type: array, items: {type: string}}, permissions: {type: array, items: {$ref: "#/components/schemas/Permission"}}}}}}}
+  /api/v1/roles:
+    get:
+      x-permission: users.manage
+      summary: Roles, built-in first, with member counts
+      responses:
+        "200": {description: ok, content: {application/json: {schema: {type: array, items: {$ref: "#/components/schemas/Role"}}}}}
+    post:
+      x-permission: roles.manage
+      summary: Create a custom role; it cannot hold a permission the caller lacks (owners excepted)
+      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/RoleBody"}}}}
+      responses:
+        "200": {description: created, content: {application/json: {schema: {type: object, properties: {key: {type: string}}}}}}
+        "409": {description: a role with that name exists}
+  /api/v1/roles/{key}:
+    put:
+      x-permission: roles.manage
+      summary: Change a role (not Owner); refused if it would take users.manage or roles.manage from the caller
+      parameters: [{name: key, in: path, required: true, schema: {type: string}}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/RoleBody"}}}}
+      responses:
+        "200": {description: ok}
+        "403": {description: Owner, a permission the caller lacks, or the caller would lock themselves out}
+    delete:
+      x-permission: roles.manage
+      summary: Delete a custom role nobody has
+      parameters: [{name: key, in: path, required: true, schema: {type: string}}]
+      responses:
+        "200": {description: ok}
+        "403": {description: built-in role}
+        "409": {description: users still have it}
+  /api/v1/users:
+    get:
+      x-permission: users.manage
+      summary: Every user with roles, permissions, library access, limits and device count
+      responses:
+        "200": {description: ok, content: {application/json: {schema: {type: array, items: {$ref: "#/components/schemas/UserView"}}}}}
+    post:
+      x-permission: users.manage
+      summary: Create a user (default role Member). Guard rails apply (see SERVER_PLAN.md section 10)
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [name, password], properties: {name: {type: string}, password: {type: string, minLength: 8}, roles: {type: array, items: {type: string}}, access: {$ref: "#/components/schemas/LibAccess"}, max_age: {type: [integer, "null"]}, request_quota: {type: [integer, "null"]}}}}}}
+      responses:
+        "200": {description: created, content: {application/json: {schema: {type: object, properties: {id: {type: integer}}}}}}
+        "403": {description: a role the caller may not give}
+  /api/v1/users/access:
+    get:
+      x-permission: users.manage
+      summary: What library access can name - library-manager folders, Jellyfin sources, gateway folders
+      responses:
+        "200": {description: ok, content: {application/json: {schema: {type: object, properties: {libraries: {type: array, items: {type: object}}, sources: {type: array, items: {type: object}}, folders: {type: array, items: {type: object}}}}}}}
+  /api/v1/users/{id}:
+    get:
+      x-permission: users.manage
+      summary: One user
+      parameters: [{$ref: "#/components/parameters/Id"}]
+      responses:
+        "200": {description: ok, content: {application/json: {schema: {$ref: "#/components/schemas/UserView"}}}}
+    put:
+      x-permission: users.manage
+      summary: Change name, roles, disabled, library access, parental limit (`null` removes it) or request quota. Disabling signs the user out everywhere
+      parameters: [{$ref: "#/components/parameters/Id"}]
+      requestBody: {required: true, content: {application/json: {schema: {type: object, properties: {name: {type: string}, roles: {type: array, items: {type: string}}, disabled: {type: boolean}, access: {$ref: "#/components/schemas/LibAccess"}, max_age: {type: [integer, "null"]}, request_quota: {type: [integer, "null"]}}}}}}
+      responses:
+        "200": {description: ok}
+        "403": {description: guard rail (owner, last owner, own users.manage, own account, missing permission)}
+    delete:
+      x-permission: users.manage
+      summary: Delete a user, their tokens and their Jellyfin devices
+      parameters: [{$ref: "#/components/parameters/Id"}]
+      responses:
+        "200": {description: ok}
+        "403": {description: themselves, the last owner, or someone the caller may not manage}
+  /api/v1/users/{id}/password:
+    post:
+      x-permission: users.manage
+      summary: Set a user's password (an admin resetting it); signs them out everywhere, API keys stay
+      parameters: [{$ref: "#/components/parameters/Id"}]
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [password], properties: {password: {type: string, minLength: 8}}}}}}
+      responses:
+        "200": {description: ok}
+  /api/v1/users/{id}/signout:
+    post:
+      x-permission: users.manage
+      summary: Sign a user out of every session and Jellyfin app (API keys stay; the caller's own session stays)
+      parameters: [{$ref: "#/components/parameters/Id"}]
+      responses:
+        "200": {description: ok}
+  /api/v1/invites:
+    get:
+      x-permission: users.manage
+      summary: Open invites (never their tokens)
+      responses:
+        "200": {description: ok, content: {application/json: {schema: {type: array, items: {$ref: "#/components/schemas/Invite"}}}}}
+    post:
+      x-permission: users.manage
+      summary: A one-time invite with a role preset, optional library access and limits; expires after `hours` (1 to 720, default 72)
+      requestBody: {required: true, content: {application/json: {schema: {type: object, properties: {roles: {type: array, items: {type: string}}, access: {$ref: "#/components/schemas/LibAccess"}, max_age: {type: [integer, "null"]}, request_quota: {type: [integer, "null"]}, hours: {type: integer}, note: {type: string}}}}}}
+      responses:
+        "200": {description: created; `token` and `path` (the dashboard's /invite page) are shown only here, content: {application/json: {schema: {type: object, properties: {id: {type: integer}, token: {type: string}, path: {type: string}, expires: {type: integer}}}}}}
+  /api/v1/invites/{id}:
+    delete:
+      x-permission: users.manage
+      summary: Withdraw an invite
+      parameters: [{$ref: "#/components/parameters/Id"}]
+      responses:
+        "200": {description: ok}
+  /api/v1/invite/{token}:
+    get:
+      x-permission: public
+      summary: What an invite gives (role names, expiry); 404 when unknown, used or expired
+      security: []
+      parameters: [{name: token, in: path, required: true, schema: {type: string}}]
+      responses:
+        "200": {description: ok, content: {application/json: {schema: {type: object, properties: {roles: {type: array, items: {type: string}}, expires: {type: integer}}}}}}
+    post:
+      x-permission: public
+      summary: Accept an invite - the invitee chooses name and password; signs them in; the invite is used up
+      security: []
+      parameters: [{name: token, in: path, required: true, schema: {type: string}}]
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [username, password], properties: {username: {type: string}, password: {type: string, minLength: 8}}}}}}
+      responses:
+        "200": {description: ok, content: {application/json: {schema: {$ref: "#/components/schemas/LoginResult"}}}}
+  /api/v1/devices:
+    get:
+      x-permission: signed_in
+      summary: Sessions, API keys and Jellyfin apps; the caller's own, or with devices.manage_all everyone's (`?user=` for one user)
+      parameters:
+        - {name: user, in: query, required: false, schema: {type: integer}}
+      responses:
+        "200": {description: ok, content: {application/json: {schema: {type: array, items: {$ref: "#/components/schemas/Device"}}}}}
+  /api/v1/devices/{id}:
+    delete:
+      x-permission: signed_in
+      summary: Sign a device out (`s<n>` session, `k<n>` API key, `g<id>` Jellyfin app); 404 for another user's without devices.manage_all
+      parameters: [{$ref: "#/components/parameters/StrId"}]
+      responses:
+        "200": {description: ok}
+  /api/v1/activity:
+    get:
+      x-permission: signed_in
+      summary: The activity log, newest first; without activity.view only the caller's own entries
+      parameters:
+        - {name: kind, in: query, required: false, schema: {type: string}, description: "comma-separated: signin, signin_failed, playback_start, playback_stop, download, request, settings, user, role, device, invite, backup, task, notification"}
+        - {name: actor, in: query, required: false, schema: {type: string}}
+        - {name: since, in: query, required: false, schema: {type: integer}}
+        - {name: q, in: query, required: false, schema: {type: string}}
+        - {name: limit, in: query, required: false, schema: {type: integer, default: 200, maximum: 1000}}
+      responses:
+        "200": {description: ok, content: {application/json: {schema: {type: array, items: {$ref: "#/components/schemas/Activity"}}}}}
+  /api/v1/tasks:
+    get:
+      x-permission: tasks.run
+      summary: Scheduled tasks (the library manager's jobs and the server's housekeeping) with last run and result
+      responses:
+        "200": {description: ok, content: {application/json: {schema: {type: array, items: {$ref: "#/components/schemas/Task"}}}}}
+  /api/v1/tasks/{id}/run:
+    post:
+      x-permission: tasks.run
+      summary: Run a task now (library jobs in the background, housekeeping at once with its result)
+      parameters: [{$ref: "#/components/parameters/StrId"}]
+      responses:
+        "200": {description: ok}
+        "404": {description: no such task}
+        "503": {description: the library module is off}
+  /api/v1/backup:
+    get:
+      x-permission: server.backup
+      summary: The whole server as one JSON document (server.toml, every table but tokens and invites, the gateway's data files). No secret is in it - tokens, keys and notification addresses stay in the keyring - but user password hashes are, so keep it private
+      responses:
+        "200": {description: a download (Content-Disposition), content: {application/json: {schema: {type: object}}}}
+  /api/v1/backup/restore:
+    post:
+      x-permission: server.backup
+      summary: Replace this server's state with a backup (owner only). Everyone signs in again; keyring secrets are re-entered by hand. Bodies up to 256 MiB
+      requestBody: {required: true, content: {application/json: {schema: {type: object}}}}
+      responses:
+        "200": {description: ok}
+        "400": {description: not a backup, or from a newer NOCTURNE}
+  /api/v1/setup/restore:
+    post:
+      x-permission: public
+      summary: Restore a backup instead of first-run setup (only while no user exists; over TCP with `?code=`, the setup code)
+      security: []
+      parameters:
+        - {name: code, in: query, required: false, schema: {type: string}}
+      requestBody: {required: true, content: {application/json: {schema: {type: object}}}}
+      responses:
+        "200": {description: ok}
+        "403": {description: setup code missing or wrong}
+        "409": {description: already set up}
+  /api/v1/notifications:
+    get:
+      x-permission: notifications.manage
+      summary: Notification targets (never their addresses; `url_set` says one is in the keyring) and the events they can ask for
+      responses:
+        "200": {description: ok, content: {application/json: {schema: {type: object, properties: {targets: {type: array, items: {$ref: "#/components/schemas/NotifyTarget"}}, events: {type: array, items: {type: object}}}}}}}
+    post:
+      x-permission: notifications.manage
+      summary: Add a target; `url` goes to the keyring
+      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/NotifyBody"}}}}
+      responses:
+        "200": {description: created, content: {application/json: {schema: {type: object, properties: {id: {type: integer}}}}}}
+  /api/v1/notifications/{id}:
+    put:
+      x-permission: notifications.manage
+      summary: Change a target; an absent or empty `url` keeps the stored one
+      parameters: [{$ref: "#/components/parameters/Id"}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/NotifyBody"}}}}
+      responses:
+        "200": {description: ok}
+    delete:
+      x-permission: notifications.manage
+      summary: Remove a target and its keyring entry
+      parameters: [{$ref: "#/components/parameters/Id"}]
+      responses:
+        "200": {description: ok}
+  /api/v1/notifications/{id}/test:
+    post:
+      x-permission: notifications.manage
+      summary: Send a test message now
+      parameters: [{$ref: "#/components/parameters/Id"}]
+      responses:
+        "200": {description: delivered}
+        "502": {description: the address failed (the error says how, never the address)}
+  /api/v1/info:
+    get:
+      x-permission: server.settings
+      summary: Version, uptime, OS, paths, ffmpeg and ffprobe, disk, users and modules
+      responses:
+        "200": {description: ok, content: {application/json: {schema: {type: object}}}}
+
   /api/v1/library/libraries:
     get:
+      x-permission: library.manage
       summary: Library folders (module library)
       responses:
         "200": {description: ok, content: {application/json: {schema: {type: array, items: {$ref: "#/components/schemas/Library"}}}}}
     post:
+      x-permission: library.manage
       summary: Add a library folder. Managed mode creates the root; existing mode needs an existing folder.
       requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/Library"}}}}
       responses:
         "200": {description: created, content: {application/json: {schema: {$ref: "#/components/schemas/Saved"}}}}
   /api/v1/library/libraries/{id}:
     put:
+      x-permission: library.manage
       summary: Change a library folder
       parameters: [{$ref: "#/components/parameters/Id"}]
       requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/Library"}}}}
       responses:
         "200": {description: ok, content: {application/json: {schema: {$ref: "#/components/schemas/Saved"}}}}
     delete:
+      x-permission: library.manage
       summary: Forget a library folder (refused while a title uses it; files untouched)
       parameters: [{$ref: "#/components/parameters/Id"}]
       responses:
@@ -153,22 +412,26 @@ paths:
         "409": {description: in use}
   /api/v1/library/profiles:
     get:
+      x-permission: profiles.manage
       summary: Quality profiles
       responses:
         "200": {description: ok, content: {application/json: {schema: {type: array, items: {$ref: "#/components/schemas/Profile"}}}}}
     post:
+      x-permission: profiles.manage
       summary: Add a quality profile
       requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/Profile"}}}}
       responses:
         "200": {description: created, content: {application/json: {schema: {$ref: "#/components/schemas/Saved"}}}}
   /api/v1/library/profiles/{id}:
     put:
+      x-permission: profiles.manage
       summary: Change a quality profile
       parameters: [{$ref: "#/components/parameters/Id"}]
       requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/Profile"}}}}
       responses:
         "200": {description: ok, content: {application/json: {schema: {$ref: "#/components/schemas/Saved"}}}}
     delete:
+      x-permission: profiles.manage
       summary: Delete a profile (refused while a title uses it)
       parameters: [{$ref: "#/components/parameters/Id"}]
       responses:
@@ -176,28 +439,33 @@ paths:
         "409": {description: in use}
   /api/v1/library/indexers:
     get:
+      x-permission: indexers.manage
       summary: User-added Torznab / Newznab indexers (API keys are never returned)
       responses:
         "200": {description: ok, content: {application/json: {schema: {type: array, items: {$ref: "#/components/schemas/IndexerDef"}}}}}
     post:
+      x-permission: indexers.manage
       summary: Add an indexer; `api_key` goes to the keyring
       requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/IndexerSave"}}}}
       responses:
         "200": {description: created, content: {application/json: {schema: {$ref: "#/components/schemas/Saved"}}}}
   /api/v1/library/indexers/{id}:
     put:
+      x-permission: indexers.manage
       summary: Change an indexer; `api_key` null keeps the stored key, "" deletes it
       parameters: [{$ref: "#/components/parameters/Id"}]
       requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/IndexerSave"}}}}
       responses:
         "200": {description: ok, content: {application/json: {schema: {$ref: "#/components/schemas/Saved"}}}}
     delete:
+      x-permission: indexers.manage
       summary: Delete an indexer and its key
       parameters: [{$ref: "#/components/parameters/Id"}]
       responses:
         "200": {description: ok}
   /api/v1/library/indexers/{id}/test:
     post:
+      x-permission: indexers.manage
       summary: Fetch the indexer's caps
       parameters: [{$ref: "#/components/parameters/Id"}]
       responses:
@@ -205,12 +473,14 @@ paths:
 
   /api/v1/library/titles:
     get:
+      x-permission: library.manage
       summary: Monitored movies, series, artists and authors
       parameters:
         - {name: kind, in: query, required: false, schema: {$ref: "#/components/schemas/MediaKind"}}
       responses:
         "200": {description: ok, content: {application/json: {schema: {type: array, items: {$ref: "#/components/schemas/Title"}}}}}
     post:
+      x-permission: library.manage
       summary: Add a title; its units (episodes, albums, books) come from TVmaze, MusicBrainz or Open Library
       requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/NewTitle"}}}}
       responses:
@@ -218,23 +488,27 @@ paths:
         "409": {description: already monitored}
   /api/v1/library/titles/{id}:
     get:
+      x-permission: library.manage
       summary: A title with its units
       parameters: [{$ref: "#/components/parameters/Id"}]
       responses:
         "200": {description: ok, content: {application/json: {schema: {$ref: "#/components/schemas/TitleDetail"}}}}
     delete:
+      x-permission: library.manage
       summary: Stop managing a title; its downloads are removed, imported files stay
       parameters: [{$ref: "#/components/parameters/Id"}]
       responses:
         "200": {description: ok}
   /api/v1/library/titles/{id}/refresh:
     post:
+      x-permission: library.scan
       summary: Refresh the unit list from the metadata provider
       parameters: [{$ref: "#/components/parameters/Id"}]
       responses:
         "200": {description: ok}
   /api/v1/library/titles/{id}/monitor:
     put:
+      x-permission: library.manage
       summary: Monitor or unmonitor the title (`units` empty) or some of its units
       parameters: [{$ref: "#/components/parameters/Id"}]
       requestBody: {required: true, content: {application/json: {schema: {type: object, required: [monitored], properties: {units: {type: array, items: {type: integer}}, monitored: {type: boolean}}}}}}
@@ -242,6 +516,7 @@ paths:
         "200": {description: ok}
   /api/v1/library/titles/{id}/search:
     post:
+      x-permission: library.manage
       summary: Automatic search and grab in the background (`units` empty = every wanted unit); results arrive as events
       parameters: [{$ref: "#/components/parameters/Id"}]
       requestBody: {required: false, content: {application/json: {schema: {$ref: "#/components/schemas/Units"}}}}
@@ -249,6 +524,7 @@ paths:
         "200": {description: started}
   /api/v1/library/titles/{id}/releases:
     post:
+      x-permission: library.manage
       summary: Interactive search; every release found with the decision on it
       parameters: [{$ref: "#/components/parameters/Id"}]
       requestBody: {required: false, content: {application/json: {schema: {$ref: "#/components/schemas/Units"}}}}
@@ -256,6 +532,7 @@ paths:
         "200": {description: ok, content: {application/json: {schema: {type: array, items: {$ref: "#/components/schemas/Candidate"}}}}}
   /api/v1/library/titles/{id}/grab:
     post:
+      x-permission: library.manage
       summary: Grab one release from the interactive search (overrides rejections except Usenet and the blocklist)
       parameters: [{$ref: "#/components/parameters/Id"}]
       requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/Release"}}}}
@@ -264,11 +541,13 @@ paths:
 
   /api/v1/library/queue:
     get:
+      x-permission: downloads.view
       summary: Grabs that are downloading, seeding or waiting for an import fix
       responses:
         "200": {description: ok, content: {application/json: {schema: {type: array, items: {$ref: "#/components/schemas/QueueItem"}}}}}
   /api/v1/library/queue/{id}:
     delete:
+      x-permission: downloads.manage
       summary: Remove a grab with its torrent and download data; optionally blocklist the release and search again
       parameters:
         - {$ref: "#/components/parameters/Id"}
@@ -278,24 +557,28 @@ paths:
         "200": {description: ok}
   /api/v1/library/queue/{id}/retry:
     post:
+      x-permission: downloads.manage
       summary: Retry the import of a grab in `import_blocked`
       parameters: [{$ref: "#/components/parameters/Id"}]
       responses:
         "200": {description: ok}
   /api/v1/library/queue/{id}/pause:
     post:
+      x-permission: downloads.manage
       summary: Pause the grab's torrent
       parameters: [{$ref: "#/components/parameters/Id"}]
       responses:
         "200": {description: ok}
   /api/v1/library/queue/{id}/resume:
     post:
+      x-permission: downloads.manage
       summary: Resume the grab's torrent
       parameters: [{$ref: "#/components/parameters/Id"}]
       responses:
         "200": {description: ok}
   /api/v1/library/history:
     get:
+      x-permission: downloads.view
       summary: Newest first
       parameters:
         - {name: title, in: query, required: false, schema: {type: integer}}
@@ -304,17 +587,20 @@ paths:
         "200": {description: ok, content: {application/json: {schema: {type: array, items: {$ref: "#/components/schemas/HistoryEntry"}}}}}
   /api/v1/library/blocklist:
     get:
+      x-permission: downloads.view
       summary: Blocklisted releases
       responses:
         "200": {description: ok, content: {application/json: {schema: {type: array, items: {$ref: "#/components/schemas/BlockEntry"}}}}}
   /api/v1/library/blocklist/{id}:
     delete:
+      x-permission: downloads.manage
       summary: Remove from the blocklist
       parameters: [{$ref: "#/components/parameters/Id"}]
       responses:
         "200": {description: ok}
   /api/v1/library/calendar:
     get:
+      x-permission: library.manage
       summary: Units of monitored titles dated in a range, by date
       parameters:
         - {name: from, in: query, required: false, schema: {type: string, description: "YYYY-MM-DD, default today"}}
@@ -323,6 +609,7 @@ paths:
         "200": {description: ok, content: {application/json: {schema: {type: array, items: {$ref: "#/components/schemas/CalendarEntry"}}}}}
   /api/v1/library/lookup:
     get:
+      x-permission: requests.create
       summary: "Search a metadata provider by name to add a title: TMDB for movies (needs the user's TMDB key, else 400), TVmaze for series, MusicBrainz for artists, Open Library for authors"
       parameters:
         - {name: kind, in: query, required: true, schema: {$ref: "#/components/schemas/MediaKind"}}
@@ -331,11 +618,13 @@ paths:
         "200": {description: ok, content: {application/json: {schema: {type: array, items: {$ref: "#/components/schemas/LookupHit"}}}}}
   /api/v1/library/jobs:
     get:
+      x-permission: tasks.run
       summary: Scheduled jobs and their last and next runs
       responses:
         "200": {description: ok, content: {application/json: {schema: {type: array, items: {$ref: "#/components/schemas/JobInfo"}}}}}
   /api/v1/library/jobs/{job}/run:
     post:
+      x-permission: tasks.run
       summary: Run a job now (in the background)
       parameters:
         - {name: job, in: path, required: true, schema: {$ref: "#/components/schemas/Job"}}
@@ -344,11 +633,13 @@ paths:
 
   /api/v1/downloads:
     get:
+      x-permission: downloads.view
       summary: Every torrent of the engine (module downloads)
       responses:
         "200": {description: ok, content: {application/json: {schema: {type: array, items: {$ref: "#/components/schemas/TorrentStatus"}}}}}
   /api/v1/downloads/limits:
     put:
+      x-permission: downloads.manage
       summary: Global transfer limits (also saved in the config)
       requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/Limits"}}}}
       responses:
@@ -356,22 +647,26 @@ paths:
 
   /api/v1/requests:
     get:
+      x-permission: requests.create
       summary: Requests (module requests)
       responses:
         "200": {description: ok, content: {application/json: {schema: {type: array, items: {$ref: "#/components/schemas/Request"}}}}}
     post:
+      x-permission: requests.create
       summary: Request a title. With auto-approve on and the library module running it becomes a monitored title at once (default library and profile of its kind unless given).
       requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/NewRequest"}}}}
       responses:
         "200": {description: created, content: {application/json: {schema: {$ref: "#/components/schemas/Saved"}}}}
   /api/v1/requests/{id}:
     delete:
+      x-permission: requests.create
       summary: Cancel a request (a title it created stays monitored)
       parameters: [{$ref: "#/components/parameters/Id"}]
       responses:
         "200": {description: ok}
   /api/v1/requests/{id}/approve:
     post:
+      x-permission: requests.approve
       summary: Approve a pending request (adds the title)
       parameters: [{$ref: "#/components/parameters/Id"}]
       responses:
@@ -379,10 +674,12 @@ paths:
 
   /api/v1/sources:
     get:
+      x-permission: sources.manage
       summary: Servers this server connects to (module sources; administrators). Never a token.
       responses:
         "200": {description: ok, content: {application/json: {schema: {type: array, items: {$ref: "#/components/schemas/Source"}}}}}
     post:
+      x-permission: sources.manage
       summary: Add a Jellyfin or NOCTURNE server by signing in with a user name and password, or an API key (a Jellyfin key needs the user name it acts for). The token goes to the keyring only.
       requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/SourceSignIn"}}}}
       responses:
@@ -390,12 +687,14 @@ paths:
         "409": {description: this account on this server is already a source}
   /api/v1/sources/quickconnect:
     post:
+      x-permission: sources.manage
       summary: Quick Connect step 1 for a Jellyfin server; show `code` to the user, keep `secret` for step 2
       requestBody: {required: true, content: {application/json: {schema: {type: object, required: [url], properties: {url: {type: string}}}}}}
       responses:
         "200": {description: ok, content: {application/json: {schema: {type: object, properties: {code: {type: string}, secret: {type: string}}}}}}
   /api/v1/sources/quickconnect/complete:
     post:
+      x-permission: sources.manage
       summary: Quick Connect step 2; 202 while the code is not approved yet (ask again). With `id`, signs that Jellyfin source in again (keeps its id, label and switch; `url` is ignored) instead of adding one.
       requestBody: {required: true, content: {application/json: {schema: {type: object, required: [secret], properties: {url: {type: string, description: required without id}, secret: {type: string}, label: {type: string}, id: {type: integer, description: a source to sign in again}}}}}}
       responses:
@@ -404,23 +703,27 @@ paths:
         "409": {description: already a source, or the address is now a different server}
   /api/v1/sources/{id}:
     get:
+      x-permission: sources.manage
       summary: One source with its last health
       parameters: [{$ref: "#/components/parameters/Id"}]
       responses:
         "200": {description: ok, content: {application/json: {schema: {$ref: "#/components/schemas/Source"}}}}
     put:
+      x-permission: sources.manage
       summary: Rename or switch a source on or off
       parameters: [{$ref: "#/components/parameters/Id"}]
       requestBody: {required: true, content: {application/json: {schema: {type: object, properties: {label: {type: string}, enabled: {type: boolean}}}}}}
       responses:
         "200": {description: ok}
     delete:
+      x-permission: sources.manage
       summary: Remove a source and its token here (nothing is sent to the server)
       parameters: [{$ref: "#/components/parameters/Id"}]
       responses:
         "200": {description: ok}
   /api/v1/sources/{id}/signin:
     post:
+      x-permission: sources.manage
       summary: Sign in again (same server; keeps the id, label and switch)
       parameters: [{$ref: "#/components/parameters/Id"}]
       requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/SourceSignIn"}}}}
@@ -428,6 +731,7 @@ paths:
         "200": {description: ok, content: {application/json: {schema: {$ref: "#/components/schemas/Saved"}}}}
   /api/v1/sources/{id}/check:
     post:
+      x-permission: sources.manage
       summary: Check reachability and sign-in now
       parameters: [{$ref: "#/components/parameters/Id"}]
       responses:
@@ -435,43 +739,51 @@ paths:
 
   /api/v1/gateway/status:
     get:
+      x-permission: gateway.manage
       summary: "The Jellyfin-compatible gateway (module gateway; administrators), as the 0.7 control socket reported it; `addresses` lists every URL clients can use (each LAN address in lan mode, and a quick tunnel's public address while it exposes the gateway), `address` is the first"
       responses:
         "200": {description: ok, content: {application/json: {schema: {type: object}}}}
   /api/v1/gateway/restart:
     post:
+      x-permission: gateway.manage
       summary: Stop and start the gateway (signed-in devices stay signed in)
       responses:
         "200": {description: ok}
   /api/v1/gateway/devices:
     get:
+      x-permission: gateway.manage
       summary: Signed-in devices and named API keys of the gateway (`api_key` marks a key); never a token
       responses:
         "200": {description: ok, content: {application/json: {schema: {type: array, items: {type: object}}}}}
   /api/v1/gateway/devices/{id}:
     delete:
+      x-permission: gateway.manage
       summary: Sign a device out, or revoke an API key
       parameters: [{$ref: "#/components/parameters/StrId"}]
       responses:
         "200": {description: ok}
   /api/v1/gateway/quickconnect/{code}:
     post:
+      x-permission: media.play
       summary: Approve the Quick Connect code a Jellyfin app shows
       parameters: [{name: code, in: path, required: true, schema: {type: string}}]
       responses:
         "200": {description: ok}
   /api/v1/gateway/password:
     post:
+      x-permission: gateway.manage
       summary: New gateway password; every device is signed out (API keys stay)
       responses:
         "200": {description: ok, content: {application/json: {schema: {type: object, properties: {password: {type: string}}}}}}
   /api/v1/gateway/password/reveal:
     post:
+      x-permission: gateway.manage
       summary: The password made at first start, once
       responses:
         "200": {description: ok, content: {application/json: {schema: {type: object, properties: {password: {type: string}}}}}}
   /api/v1/gateway/apikeys:
     post:
+      x-permission: media.play
       summary: A named API key for a Jellyfin client (shown only here); listed and revoked under devices
       requestBody: {required: true, content: {application/json: {schema: {type: object, required: [name], properties: {name: {type: string}}}}}}
       responses:
@@ -479,37 +791,44 @@ paths:
 
   /api/v1/tunnel/status:
     get:
+      x-permission: server.network
       summary: Remote access through the installed cloudflared (module tunnel; administrators)
       responses:
         "200": {description: ok, content: {application/json: {schema: {$ref: "#/components/schemas/TunnelStatus"}}}}
   /api/v1/tunnel/restart:
     post:
+      x-permission: server.network
       summary: Restart cloudflared
       responses:
         "200": {description: ok}
   /api/v1/tunnel/token:
     put:
+      x-permission: server.network
       summary: Store the token of a tunnel made in the Cloudflare dashboard (keyring only; used on the next start)
       requestBody: {required: true, content: {application/json: {schema: {type: object, required: [token], properties: {token: {type: string}}}}}}
       responses:
         "200": {description: ok}
     delete:
+      x-permission: server.network
       summary: Forget the tunnel token
       responses:
         "200": {description: ok}
 
   /api/v1/discovery/servers:
     get:
+      x-permission: sources.manage
       summary: Scan the local network for Jellyfin and NOCTURNE servers (two seconds; module discovery; administrators)
       responses:
         "200": {description: ok, content: {application/json: {schema: {type: array, items: {$ref: "#/components/schemas/FoundServer"}}}}}
 
   /api/v1/storage/roots:
     get:
+      x-permission: storage.manage
       summary: Storage roots with live health (module storage; administrators). Local folders, SMB/NFS shares and remote agents.
       responses:
         "200": {description: ok, content: {application/json: {schema: {type: array, items: {$ref: "#/components/schemas/StorageRoot"}}}}}
     post:
+      x-permission: storage.manage
       summary: Add a storage root. Local needs an existing folder; SMB/NFS use the given path, else an existing mount of the URL, else (SMB) the GVfs folder; NFS that is not mounted answers 409 with fstab instructions. Agent roots are checked against the agent first. Logins and keys go to the keyring.
       requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/NewStorageRoot"}}}}
       responses:
@@ -518,11 +837,13 @@ paths:
         "409": {description: an NFS share that is not mounted; error holds the instructions}
   /api/v1/storage/roots/{id}:
     get:
+      x-permission: storage.manage
       summary: One storage root with live health
       parameters: [{$ref: "#/components/parameters/Id"}]
       responses:
         "200": {description: ok, content: {application/json: {schema: {$ref: "#/components/schemas/StorageRoot"}}}}
     put:
+      x-permission: storage.manage
       summary: Change a root's label or role, or give an agent root a new agent key (checked against the agent before it replaces the old one in the keyring)
       parameters: [{$ref: "#/components/parameters/Id"}]
       requestBody: {required: true, content: {application/json: {schema: {type: object, properties: {label: {type: string}, role: {$ref: "#/components/schemas/StorageRole"}, key: {type: string, description: agent roots only}}}}}}
@@ -530,18 +851,21 @@ paths:
         "200": {description: ok, content: {application/json: {schema: {$ref: "#/components/schemas/Saved"}}}}
         "400": {description: "a key for a root that is not an agent, or the agent refused it"}
     delete:
+      x-permission: storage.manage
       summary: Forget a storage root and its login (files untouched)
       parameters: [{$ref: "#/components/parameters/Id"}]
       responses:
         "200": {description: ok}
   /api/v1/storage/roots/{id}/mount:
     post:
+      x-permission: storage.manage
       summary: Mount an SMB root in user space through GVfs (gio mount, no root). NFS, or a failed mount, returns instructions instead.
       parameters: [{$ref: "#/components/parameters/Id"}]
       responses:
         "200": {description: ok, content: {application/json: {schema: {type: object, properties: {mounted: {type: boolean}, path: {type: string}, error: {type: [string, "null"]}, instructions: {type: [string, "null"]}}}}}}
   /api/v1/storage/roots/{id}/browse:
     get:
+      x-permission: storage.manage
       summary: A folder of a root (path relative to the root; escapes refused)
       parameters:
         - {$ref: "#/components/parameters/Id"}
@@ -550,6 +874,7 @@ paths:
         "200": {description: ok, content: {application/json: {schema: {type: array, items: {$ref: "#/components/schemas/StorageEntry"}}}}}
   /api/v1/storage/mounts:
     get:
+      x-permission: storage.manage
       summary: Network file systems mounted on this machine (cifs, nfs, GVfs), candidates for roots
       responses:
         "200": {description: ok, content: {application/json: {schema: {type: array, items: {type: object, properties: {point: {type: string}, fstype: {type: string}, source: {type: string}}}}}}}
@@ -679,7 +1004,43 @@ components:
       properties: {token: {type: string}, user: {$ref: "#/components/schemas/User"}}
     User:
       type: object
-      properties: {id: {type: integer}, name: {type: string}, admin: {type: boolean}, created: {type: integer}, local: {type: boolean, description: "true for the unix-socket local admin"}}
+      properties: {id: {type: integer}, name: {type: string}, admin: {type: boolean, description: "may manage users (kept for 0.7 clients)"}, owner: {type: boolean}, created: {type: integer}, local: {type: boolean, description: "true for the unix-socket local admin"}, roles: {type: array, items: {type: string}}, permissions: {type: array, items: {type: string}}}
+    Permission:
+      type: object
+      properties: {id: {type: string, example: users.manage}, group: {type: string}, description: {type: string}, risky: {type: boolean}}
+    Role:
+      type: object
+      properties: {key: {type: string, description: "owner, admin, library_manager, member, restricted, guest, or custom-<n>"}, name: {type: string}, description: {type: string}, permissions: {type: array, items: {type: string}}, builtin: {type: boolean}, editable: {type: boolean}, members: {type: integer}}
+    RoleBody:
+      type: object
+      required: [name, permissions]
+      properties: {name: {type: string}, description: {type: string}, permissions: {type: array, items: {type: string}}}
+    LibAccess:
+      type: object
+      description: What a user sees through the gateway. `all` true = everything; else only the listed library-manager folders, Jellyfin sources (ids of /api/v1/sources) and gateway folders.
+      properties: {all: {type: boolean}, libraries: {type: array, items: {type: integer}}, sources: {type: array, items: {type: integer}}, folders: {type: array, items: {type: integer}}}
+    UserView:
+      type: object
+      properties: {id: {type: integer}, name: {type: string}, roles: {type: array, items: {type: string}}, permissions: {type: array, items: {type: string}}, owner: {type: boolean}, disabled: {type: boolean}, created: {type: integer}, last_login: {type: integer}, access: {$ref: "#/components/schemas/LibAccess"}, max_age: {type: [integer, "null"], description: "highest age rating shown in Jellyfin apps"}, request_quota: {type: [integer, "null"], description: "requests per 7 days"}, devices: {type: integer}, jellyfin_id: {type: string}}
+    Invite:
+      type: object
+      properties: {id: {type: integer}, roles: {type: array, items: {type: string}}, access: {$ref: "#/components/schemas/LibAccess"}, max_age: {type: [integer, "null"]}, request_quota: {type: [integer, "null"]}, expires: {type: integer}, created_by: {type: string}, created: {type: integer}, note: {type: string}}
+    Device:
+      type: object
+      properties: {id: {type: string}, kind: {type: string, enum: [session, api_key, jellyfin, jellyfin_key]}, user_id: {type: integer}, user_name: {type: string}, client: {type: string}, device: {type: string}, created: {type: integer}, last_used: {type: integer}, current: {type: boolean}}
+    Activity:
+      type: object
+      properties: {id: {type: integer}, at: {type: integer}, kind: {type: string}, actor: {type: string}, text: {type: string}, ip: {type: string}}
+    Task:
+      type: object
+      properties: {id: {type: string}, name: {type: string}, description: {type: string}, group: {type: string}, available: {type: boolean}, running: {type: boolean}, last_run: {type: [integer, "null"]}, next_run: {type: [integer, "null"]}, last_result: {type: [string, "null"]}}
+    NotifyTarget:
+      type: object
+      properties: {id: {type: integer}, name: {type: string}, kind: {type: string, enum: [webhook, ntfy, discord]}, events: {type: array, items: {type: string}}, enabled: {type: boolean}, url_set: {type: boolean}, last_sent: {type: integer}, last_error: {type: [string, "null"]}}
+    NotifyBody:
+      type: object
+      required: [name, kind]
+      properties: {name: {type: string}, kind: {type: string, enum: [webhook, ntfy, discord]}, events: {type: array, items: {type: string, enum: [request_approved, download_finished, failure]}}, enabled: {type: boolean}, url: {type: string, description: "write-only, kept in the keyring"}}
     Session:
       type: object
       properties: {id: {type: string}, created: {type: integer}, last_used: {type: integer}, client: {type: string}, current: {type: boolean}}

@@ -16,7 +16,9 @@ impl Module for Probe {
         "probe"
     }
     fn routes(&self, r: ApiRouter) -> ApiRouter {
-        r.get("/ping", || async { "pong" })
+        r.get("/ping", nocturne_server::perm::Need::SignedIn, || async {
+            "pong"
+        })
     }
     fn start<'a>(&'a self, _: &'a Shared) -> BoxFut<'a, Result<(), String>> {
         self.starts.fetch_add(1, Ordering::SeqCst);
@@ -318,7 +320,15 @@ async fn setup_login_keys_local_admin_and_gating() {
         "{csp}"
     );
 
-    // Password change revokes sessions.
+    // Password change revokes the user's other sessions; the one that changed it stays.
+    let (_, v) = call(
+        "POST",
+        &format!("{b}/auth/login"),
+        None,
+        Some(json!({"username": "admin", "password": "correct horse"})),
+    )
+    .await;
+    let other = v["token"].as_str().unwrap().to_string();
     let (code, _) = call(
         "PUT",
         &format!("{b}/auth/password"),
@@ -328,10 +338,16 @@ async fn setup_login_keys_local_admin_and_gating() {
     .await;
     assert_eq!(code, 200);
     assert_eq!(
-        call("GET", &format!("{b}/auth/me"), Some(&tok), None)
+        call("GET", &format!("{b}/auth/me"), Some(&other), None)
             .await
             .0,
         401
+    );
+    assert_eq!(
+        call("GET", &format!("{b}/auth/me"), Some(&tok), None)
+            .await
+            .0,
+        200
     );
     s.sh.stop();
 }

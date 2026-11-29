@@ -2,7 +2,7 @@
 use crate::api::{ApiResult, ok};
 use crate::dl::{DlSlot, DynDownloader};
 use crate::fake::FakeDownloader;
-use crate::module::{ApiRouter, BoxFut, Module};
+use crate::module::{ApiRouter, BoxFut, Module, Perm};
 use crate::real::Torrent;
 use crate::state::Shared;
 use axum::Json;
@@ -73,7 +73,8 @@ impl Module for Downloads {
     }
 
     fn routes(&self, r: ApiRouter) -> ApiRouter {
-        r.get("", list).put("/limits", limits)
+        r.get("", Perm::DownloadsView, list)
+            .put("/limits", Perm::DownloadsManage, limits)
     }
 
     fn start<'a>(&'a self, sh: &'a Shared) -> BoxFut<'a, Result<(), String>> {

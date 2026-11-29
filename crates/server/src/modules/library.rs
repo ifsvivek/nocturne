@@ -1,7 +1,7 @@
 //! Module `library`: the library manager's routes and lifecycle (engine: `crate::library`). Starting it seeds a standard quality profile per media kind on first use and starts the queue and job loops; stopping it ends them.
 use crate::api::{ApiErr, ApiResult, ok, saved};
 use crate::library::Engine;
-use crate::module::{ApiRouter, BoxFut, Module};
+use crate::module::{ApiRouter, BoxFut, Module, Perm};
 use crate::state::Shared;
 use axum::Json;
 use axum::extract::{Path, Query, State};
@@ -49,40 +49,42 @@ impl Module for Library {
     }
 
     fn routes(&self, r: ApiRouter) -> ApiRouter {
-        r.get("/libraries", libraries)
-            .post("/libraries", add_library)
-            .put("/libraries/{id}", put_library)
-            .delete("/libraries/{id}", delete_library)
-            .get("/profiles", profiles)
-            .post("/profiles", add_profile)
-            .put("/profiles/{id}", put_profile)
-            .delete("/profiles/{id}", delete_profile)
-            .get("/indexers", indexers)
-            .post("/indexers", add_indexer)
-            .put("/indexers/{id}", put_indexer)
-            .delete("/indexers/{id}", delete_indexer)
-            .post("/indexers/{id}/test", test_indexer)
-            .get("/titles", titles)
-            .post("/titles", add_title)
-            .get("/titles/{id}", title)
-            .delete("/titles/{id}", remove_title)
-            .post("/titles/{id}/refresh", refresh)
-            .put("/titles/{id}/monitor", monitor)
-            .post("/titles/{id}/search", search)
-            .post("/titles/{id}/releases", releases)
-            .post("/titles/{id}/grab", grab)
-            .get("/queue", queue)
-            .delete("/queue/{id}", remove_grab)
-            .post("/queue/{id}/retry", retry)
-            .post("/queue/{id}/pause", pause)
-            .post("/queue/{id}/resume", resume)
-            .get("/history", history)
-            .get("/blocklist", blocklist)
-            .delete("/blocklist/{id}", unblock)
-            .get("/calendar", calendar)
-            .get("/lookup", lookup)
-            .get("/jobs", jobs)
-            .post("/jobs/{job}/run", run_job)
+        use Perm::*;
+        r.get("/libraries", LibraryManage, libraries)
+            .post("/libraries", LibraryManage, add_library)
+            .put("/libraries/{id}", LibraryManage, put_library)
+            .delete("/libraries/{id}", LibraryManage, delete_library)
+            .get("/profiles", ProfilesManage, profiles)
+            .post("/profiles", ProfilesManage, add_profile)
+            .put("/profiles/{id}", ProfilesManage, put_profile)
+            .delete("/profiles/{id}", ProfilesManage, delete_profile)
+            .get("/indexers", IndexersManage, indexers)
+            .post("/indexers", IndexersManage, add_indexer)
+            .put("/indexers/{id}", IndexersManage, put_indexer)
+            .delete("/indexers/{id}", IndexersManage, delete_indexer)
+            .post("/indexers/{id}/test", IndexersManage, test_indexer)
+            .get("/titles", LibraryManage, titles)
+            .post("/titles", LibraryManage, add_title)
+            .get("/titles/{id}", LibraryManage, title)
+            .delete("/titles/{id}", LibraryManage, remove_title)
+            .post("/titles/{id}/refresh", LibraryScan, refresh)
+            .put("/titles/{id}/monitor", LibraryManage, monitor)
+            .post("/titles/{id}/search", LibraryManage, search)
+            .post("/titles/{id}/releases", LibraryManage, releases)
+            .post("/titles/{id}/grab", LibraryManage, grab)
+            .get("/queue", DownloadsView, queue)
+            .delete("/queue/{id}", DownloadsManage, remove_grab)
+            .post("/queue/{id}/retry", DownloadsManage, retry)
+            .post("/queue/{id}/pause", DownloadsManage, pause)
+            .post("/queue/{id}/resume", DownloadsManage, resume)
+            .get("/history", DownloadsView, history)
+            .get("/blocklist", DownloadsView, blocklist)
+            .delete("/blocklist/{id}", DownloadsManage, unblock)
+            .get("/calendar", LibraryManage, calendar)
+            // Searching for a title to ask for.
+            .get("/lookup", RequestsCreate, lookup)
+            .get("/jobs", TasksRun, jobs)
+            .post("/jobs/{job}/run", TasksRun, run_job)
     }
 
     fn start<'a>(&'a self, sh: &'a Shared) -> BoxFut<'a, Result<(), String>> {
