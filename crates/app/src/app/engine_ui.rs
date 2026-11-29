@@ -285,7 +285,8 @@ impl App {
 
     /// No full-screen page (settings, themes, sources...) covers the main view.
     fn eng_overlay_free(&self) -> bool {
-        self.folders.is_none()
+        !self.nothing_to_browse()
+            && self.folders.is_none()
             && !self.th.open
             && !self.src_open
             && !self.settings_open
