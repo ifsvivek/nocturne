@@ -62,6 +62,7 @@ pub fn parse_group(v: &Value) -> Option<Fetched> {
         },
         poster: None,
         backdrop: None,
+        ..Default::default()
     })
 }
 
