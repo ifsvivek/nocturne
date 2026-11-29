@@ -5,6 +5,12 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 ## [Unreleased]
 
 ### Added
+- Server: users with roles. Owner, Administrator, Library manager, Member, Restricted / Kids and Guest are built in, and you can make your own roles from permissions. Each user has their own library access, parental limit and request quota; you can disable, sign out, reset or delete them, and invite people with a one-time link where they choose their own password.
+- Jellyfin apps sign in with each person's own NOCTURNE server account (password, Quick Connect or their own API key) and see only their libraries within their parental limit, with their own watched, resume and favourites. Remote control reaches only your own devices unless your role allows everyone's. The gateway account of 0.7 becomes a user of its own, and its phones and TVs stay signed in.
+- Dashboard: new Users, Roles, Devices, Activity, Scheduled tasks, Backup & restore, Logs, Notifications and Server info pages, and a Profile page where everyone changes their password and manages their API keys and devices.
+- Activity log of sign-ins, failed sign-ins, playback, downloads, requests and every settings, user and role change.
+- Backup & restore: the whole server as one file (no tokens or keys), restorable on a fresh server instead of the first-run setup.
+- Notifications by webhook, ntfy or Discord when a request is approved, a download finishes or something fails; the address stays in the keyring.
 - Server: library folders are scanned for what is already in them. Adding a library (and Scan on the Storage page, Scan folders on the Library page, and every 6 hours) walks the folder read-only, matches each title folder by its `.nfo` ids or by name and year at the metadata providers, and adds the titles (monitored unless the library says otherwise) with their files recorded as on disk, so only missing episodes are searched and found files are upgraded only per profile, never replaced, moved or deleted. Folders nothing matched are listed under Library > Unmatched for a match by hand.
 - The server's gateway serves the library folders from the server's own index: Jellyfin apps browse them with details, posters, backdrops, logos, cast with photos and episode stills from TMDB (with your key), TVmaze and MusicBrainz, cached in the server's data folder (never next to your media), and stream information from ffprobe when it is installed. A title on a Jellyfin server and in a library folder is one item with two versions.
 - Online details of local folders now also fetch cast, clear logos and episode stills; the gateway shows them to Jellyfin apps.
@@ -12,6 +18,12 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 - The app browses your NOCTURNE server's media: with a server in use (Settings > NOCTURNE Servers), its merged catalog becomes a source named "Media from <server>", with playback, artwork, resume and played/favourite (under the usual write settings) going through the server's gateway. The app gets its own gateway key from the server (`POST /api/v1/gateway/client-key`), kept in the keyring; the gateway password is never needed. If the app also connects directly to servers the NOCTURNE server has, it asks once: "Browse through the server (recommended)" switches those direct connections off until you change your mind, "Keep direct connections" leaves things as they were. A gateway that only accepts its own computer says how to allow other devices.
 - First-run setup offers "A NOCTURNE server" next to local folders and Jellyfin: one click uses the server on this computer (no password over its socket; a server still waiting for its first-run setup opens its setup page), servers its discovery found on the network are listed (NOCTURNE ones sign in with a user and password or an API key, Jellyfin ones open the usual sign-in), and any other address can be typed. The server becomes the active one and its media is added as “Media from <server>”; if you also connect directly to servers it has, the same “Browse through the server / Keep direct connections” choice is asked right there.
 - The Jellyfin address screen recognises a NOCTURNE server's address and offers to connect it as one, and recognises the gateway of this computer's NOCTURNE server, explains that it is for phone and TV apps and offers "Use the server on this computer" instead.
+
+### Changed
+- Server: a password change signs out only that user's other sessions and Jellyfin apps (it used to sign out everyone, you included). Session and API key lists show only your own.
+
+### Security
+- Server: every API route now checks a permission, and a user can reach only their own sessions, API keys, devices, requests and activity (the open item of the 0.7.5 security review).
 
 ### Fixed
 - Home no longer shows grey loading placeholders forever when there is nothing to load. With no source at all, Home and the library pages offer to add a NOCTURNE server, a Jellyfin server or a local folder.

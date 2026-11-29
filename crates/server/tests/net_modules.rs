@@ -144,8 +144,19 @@ async fn the_gateway_runs_in_process_and_is_managed_through_the_api() {
         .unwrap()
         .to_string();
     assert!(!devs.to_string().contains(&key), "never listed");
-    let (_, pw) = s.call("POST", "/gateway/password/reveal", None).await;
-    assert!(pw["password"].as_str().is_some_and(|p| p.len() >= 20));
+    // Jellyfin apps sign in with the server's accounts: there is no separate gateway password to show.
+    assert_eq!(
+        s.call("POST", "/gateway/password/reveal", None).await.0,
+        400
+    );
+    // The owner signs in to Jellyfin apps with their own password.
+    let r = reqwest::Client::new()
+        .post(format!("{jf}/Users/AuthenticateByName"))
+        .json(&json!({"Username": "admin", "Pw": "correct horse"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
     assert_eq!(
         s.call("POST", "/gateway/quickconnect/000000", None).await.0,
         400
@@ -278,10 +289,10 @@ async fn the_app_drives_the_servers_gateway_through_the_api() {
         panic!("no status");
     };
     assert!(st.error.is_none() && !st.listening.is_empty());
-    assert!(matches!(
-        c.gateway_request(Request::RevealPassword).await.unwrap(),
-        Response::Password(p) if p.len() >= 20
-    ));
+    assert!(
+        c.gateway_request(Request::RevealPassword).await.is_err(),
+        "apps sign in with server accounts"
+    );
     assert!(matches!(
         c.gateway_request(Request::CreateApiKey("TV".into()))
             .await
@@ -896,5 +907,134 @@ async fn the_app_browses_a_jellyfin_server_through_the_gateway() {
     }
     println!("libraries: {}, latest items: {items}", libs.len());
     assert!(items > 0, "items through the gateway");
+    s.sh.stop();
+}
+
+/// The 0.7 gateway's one account becomes a server user on the first start of the gateway module: its phones stay signed in with their old tokens, its passphrase still signs in, and from then on it is managed like any user. Every other user signs in to Jellyfin apps with their own password while their roles allow `media.play`.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_07_gateway_account_becomes_a_user_and_every_user_signs_in_to_apps() {
+    let s = start().await;
+    let gw = s.dir.path().join("gateway");
+    let users = nocturne_gateway::auth::Users::open(Some(gw.join("users.toml"))).unwrap();
+    let pass = users.take_unseen().unwrap();
+    let ci = nocturne_gateway::auth::ClientInfo {
+        device_id: "phone".into(),
+        device: "Phone".into(),
+        ..Default::default()
+    };
+    let (old_token, _) =
+        nocturne_gateway::auth::Tokens::open(Some(gw.join("tokens.json"))).mint(&ci);
+    s.set(
+        "gateway",
+        &GatewayCfg {
+            gw: GatewaySettings {
+                enabled: true,
+                port: 0,
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    )
+    .await;
+    let (_, st) = s.call("GET", "/gateway/status", None).await;
+    let jf = format!("http://{}", st["listening"][0].as_str().unwrap());
+    let me = async |tok: &str| -> (u16, Value) {
+        let r = reqwest::Client::new()
+            .get(format!("{jf}/Users/Me"))
+            .header("X-Emby-Token", tok)
+            .send()
+            .await
+            .unwrap();
+        (r.status().as_u16(), r.json().await.unwrap_or_default())
+    };
+    let sign_in = async |name: &str, pw: &str| -> u16 {
+        reqwest::Client::new()
+            .post(format!("{jf}/Users/AuthenticateByName"))
+            .json(&json!({"Username": name, "Pw": pw}))
+            .send()
+            .await
+            .unwrap()
+            .status()
+            .as_u16()
+    };
+    let (code, v) = me(&old_token).await;
+    assert_eq!(
+        (code, v["Name"].as_str()),
+        (200, Some("nocturne")),
+        "the phone stays signed in"
+    );
+    assert_eq!(
+        v["Id"].as_str(),
+        Some(users.user_id().as_str()),
+        "with the same user id"
+    );
+    assert_eq!(sign_in("nocturne", &pass).await, 200);
+    let (_, list) = s.call("GET", "/users", None).await;
+    let n = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|u| u["name"] == "nocturne")
+        .unwrap()
+        .clone();
+    let (_, roles) = s.call("GET", "/roles", None).await;
+    let role = roles
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["key"] == n["roles"][0])
+        .unwrap();
+    assert_eq!(role["name"], nocturne_server::modules::gateway::LEGACY_ROLE);
+    assert!(
+        role["permissions"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("media.shared_history"))
+    );
+
+    // Other users: their own password; no media.play, no apps.
+    let (c, _) = s
+        .call(
+            "POST",
+            "/roles",
+            Some(json!({"name": "Dashboard only", "permissions": ["requests.create"]})),
+        )
+        .await;
+    assert_eq!(c, 200);
+    let (_, roles) = s.call("GET", "/roles", None).await;
+    let dash = roles
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["name"] == "Dashboard only")
+        .unwrap()["key"]
+        .clone();
+    for (name, role) in [("kim", json!("member")), ("lou", dash)] {
+        let (c, v) = s
+            .call(
+                "POST",
+                "/users",
+                Some(json!({"name": name, "password": "apps-pass1", "roles": [role]})),
+            )
+            .await;
+        assert_eq!(c, 200, "{v}");
+    }
+    assert_eq!(sign_in("kim", "apps-pass1").await, 200);
+    assert_eq!(sign_in("lou", "apps-pass1").await, 401);
+    // The migrated account is managed like anyone: disabled, its phone is out.
+    let (c, _) = s
+        .call(
+            "PUT",
+            &format!("/users/{}", n["id"]),
+            Some(json!({"disabled": true})),
+        )
+        .await;
+    assert_eq!(c, 200);
+    assert_eq!(me(&old_token).await.0, 401);
+    let (_, act) = s.call("GET", "/activity?kind=signin", None).await;
+    assert!(
+        act.as_array().unwrap().iter().any(|a| a["actor"] == "kim"),
+        "{act}"
+    );
     s.sh.stop();
 }

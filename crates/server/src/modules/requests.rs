@@ -3,7 +3,7 @@ use crate::api::{ApiErr, ApiResult, ok, saved};
 use crate::auth::Caller;
 use crate::decide;
 use crate::library::{Engine, today};
-use crate::module::{ApiRouter, BoxFut, Module};
+use crate::module::{ApiRouter, BoxFut, Module, Perm};
 use crate::modules::library::LibSlot;
 use crate::state::{Shared, now};
 use axum::extract::{Path, State};
@@ -22,10 +22,11 @@ impl Module for Requests {
     }
 
     fn routes(&self, r: ApiRouter) -> ApiRouter {
-        r.get("", list)
-            .post("", create)
-            .delete("/{id}", cancel)
-            .post("/{id}/approve", approve)
+        // Listing and cancelling are scoped to the caller's own requests without requests.manage_all (or requests.approve for the list).
+        r.get("", Perm::RequestsCreate, list)
+            .post("", Perm::RequestsCreate, create)
+            .delete("/{id}", Perm::RequestsCreate, cancel)
+            .post("/{id}/approve", Perm::RequestsApprove, approve)
     }
 
     fn start<'a>(&'a self, _: &'a Shared) -> BoxFut<'a, Result<(), String>> {
@@ -67,8 +68,21 @@ pub fn status(sh: &Shared, r: &MediaRequest) -> RequestStatus {
     }
 }
 
-async fn list(State(sh): State<Shared>) -> ApiResult<Vec<MediaRequest>> {
+/// The caller asked for it (requests from before user ids match by name).
+fn mine(c: &Caller, r: &MediaRequest) -> bool {
+    match c.user() {
+        Some(u) if r.user != 0 => r.user == u,
+        _ => r.requested_by.eq_ignore_ascii_case(c.name()),
+    }
+}
+
+async fn list(
+    State(sh): State<Shared>,
+    Extension(c): Extension<Caller>,
+) -> ApiResult<Vec<MediaRequest>> {
+    let every = c.has(Perm::RequestsManageAll) || c.has(Perm::RequestsApprove);
     let mut all: Vec<MediaRequest> = sh.db.all()?;
+    all.retain(|r| every || mine(&c, r));
     for r in &mut all {
         r.status = status(&sh, r);
     }
@@ -161,24 +175,75 @@ async fn create(
         ids: n.ids,
         seasons: n.seasons,
         requested_by: c.name().into(),
+        user: c.user().unwrap_or(0),
         created: now(),
         status: RequestStatus::Pending,
         title: None,
     };
-    if sh.cfg().requests.auto_approve {
+    // The user's quota: requests per 7 days.
+    if let Some(u) = c.user()
+        && let Some(q) = sh
+            .db
+            .get::<crate::auth::UserRec>(u)?
+            .and_then(|u| u.request_quota)
+    {
+        let since = now().saturating_sub(7 * 86_400);
+        let used = sh
+            .db
+            .all::<MediaRequest>()?
+            .iter()
+            .filter(|x| mine(&c, x) && x.created >= since)
+            .count();
+        if used as u32 >= q {
+            return Err(ApiErr::forbidden(format!(
+                "your request limit is {q} per week; try again later"
+            )));
+        }
+    }
+    let auto = sh.cfg().requests.auto_approve || c.has(Perm::RequestsAutoApprove);
+    if auto {
         to_title(&sh, &mut r, n.library, n.profile).await?;
     }
     let id = sh.db.put(&mut r)?;
     sh.publish(Event::Request(id));
+    crate::activity::record(
+        &sh,
+        "request",
+        &c,
+        format!(
+            "asked for {}{}",
+            r.name,
+            if auto { " (approved at once)" } else { "" }
+        ),
+    );
+    if auto {
+        crate::notify::send(
+            &sh,
+            "request_approved",
+            &format!("Request approved: {}", r.name),
+        );
+    }
     saved(id)
 }
 
-async fn cancel(State(sh): State<Shared>, Path(id): Path<u64>) -> ApiResult<Value> {
-    sh.db
+async fn cancel(
+    State(sh): State<Shared>,
+    Extension(c): Extension<Caller>,
+    Path(id): Path<u64>,
+) -> ApiResult<Value> {
+    let r = sh
+        .db
         .get::<MediaRequest>(id)?
+        .filter(|r| c.has(Perm::RequestsManageAll) || mine(&c, r))
         .ok_or_else(ApiErr::not_found)?;
     sh.db.delete::<MediaRequest>(&[id])?;
     sh.publish(Event::Request(id));
+    crate::activity::record(
+        &sh,
+        "request",
+        &c,
+        format!("cancelled the request for {}", r.name),
+    );
     ok()
 }
 
@@ -187,9 +252,6 @@ async fn approve(
     Extension(c): Extension<Caller>,
     Path(id): Path<u64>,
 ) -> ApiResult<Value> {
-    if !c.admin() {
-        return Err(ApiErr::forbidden("only an admin approves requests"));
-    }
     let mut r = sh
         .db
         .get::<MediaRequest>(id)?
@@ -198,6 +260,17 @@ async fn approve(
         to_title(&sh, &mut r, None, None).await?;
         sh.db.put(&mut r)?;
         sh.publish(Event::Request(id));
+        crate::activity::record(
+            &sh,
+            "request",
+            &c,
+            format!("approved the request for {}", r.name),
+        );
+        crate::notify::send(
+            &sh,
+            "request_approved",
+            &format!("Request approved: {} (asked by {})", r.name, r.requested_by),
+        );
     }
     ok()
 }

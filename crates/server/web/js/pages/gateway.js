@@ -17,10 +17,9 @@ function gatewayView(g) {
       h("dt", "Reachable from"), h("dd", BINDING[g.binding] || g.binding),
       h("dt", "Encryption"), h("dd", g.tls ? "HTTPS" : "none (HTTP)"),
       h("dt", "Listening"), h("dd.mono", (g.listening || []).join(", ") || "–"),
-      h("dt", "User"), h("dd", g.user_name),
       h("dt", "Signed-in devices"), h("dd", g.devices),
       h("dt", "Uptime"), h("dd", duration(g.uptime_secs))),
-    g.password_unseen ? h("p.note", "The first-start password has not been revealed yet: open Settings > Gateway in the desktop app.") : null,
+    h("p.muted.small", "Jellyfin apps sign in with each person's own account on this server (Users). Approve a Quick Connect code on your Profile page."),
     (g.pending_codes || []).length ? h("div", h("h3", "Quick Connect codes waiting"),
       h("ul.plain", g.pending_codes.map((c) => h("li", h("span.mono", c.code), " · ", c.device)))) : null,
     Array.isArray(g.sources) ? h("div.stack", h("h3", "Sources"), table(["Source", "State"], g.sources.map((s) => {

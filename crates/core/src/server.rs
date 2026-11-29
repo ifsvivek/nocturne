@@ -684,6 +684,9 @@ pub struct MediaRequest {
     #[serde(default)]
     pub seasons: Vec<u32>,
     pub requested_by: String,
+    /// The server user who asked (0: the local admin or a request from before 0.7.6).
+    #[serde(default)]
+    pub user: u64,
     pub created: u64,
     pub status: RequestStatus,
     /// The monitored title it became.

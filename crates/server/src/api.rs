@@ -1,6 +1,7 @@
-//! The HTTP API (docs/api/openapi.yaml): the router of the core routes and every module, the shared auth middleware, the per-module gate (503 while off), errors as `{"error": ...}`, and the events WebSocket.
+//! The HTTP API (docs/api/openapi.yaml): the router of the core routes and every module, the shared auth middleware, the per-module gate (503 while off), errors as `{"error": ...}`, and the events WebSocket. Every route states what it needs when it is registered ([`crate::perm::Need`]); the users, roles, devices, activity, tasks, backup, notifications and server-info routes are in [`crate::admin`].
 use crate::auth::{self, Caller, TokenKind};
-use crate::module::ApiRouter;
+use crate::module::{ApiRouter, RouteInfo};
+use crate::perm::{Need, Perm};
 use crate::state::{Shared, now};
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, Request, State};
@@ -8,9 +9,10 @@ use axum::http::{HeaderMap, Method, StatusCode, header};
 use axum::middleware::{Next, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json, Router};
-use nocturne_core::server::{JobInfo, ServerConfig, Status};
+use nocturne_core::server::{Event, JobInfo, ServerConfig, Status};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::sync::Arc;
 
 /// How a request reached the server (set per connection by `http.rs`).
 #[derive(Clone, Copy, Debug)]
@@ -67,14 +69,41 @@ pub fn saved(id: u64) -> ApiResult<Value> {
     Ok(Json(json!({ "id": id })))
 }
 
-/// Routes that need no credential.
-fn public(m: &Method, path: &str) -> bool {
-    matches!(
-        (m.as_str(), path),
-        ("GET", "/api/v1/health")
-            | ("GET" | "POST", "/api/v1/setup")
-            | ("POST", "/api/v1/auth/login")
-    )
+/// The routes registered as [`Need::Public`]: `(method, path pattern)`.
+#[derive(Clone, Default)]
+struct Publics(Arc<Vec<(String, Vec<String>)>>);
+
+impl Publics {
+    fn of(routes: &[RouteInfo]) -> Self {
+        Self(Arc::new(
+            routes
+                .iter()
+                .filter(|r| r.2 == Need::Public)
+                .map(|r| {
+                    (
+                        r.0.to_ascii_uppercase(),
+                        r.1.split('/').map(String::from).collect(),
+                    )
+                })
+                .collect(),
+        ))
+    }
+
+    /// Matches like the router: same segments, `{x}` stands for one non-empty segment.
+    fn matches(&self, m: &Method, path: &str) -> bool {
+        let segs: Vec<&str> = path.split('/').collect();
+        self.0.iter().any(|(pm, pat)| {
+            pm == m.as_str()
+                && pat.len() == segs.len()
+                && pat.iter().zip(&segs).all(|(p, s)| {
+                    if p.starts_with('{') {
+                        !s.is_empty()
+                    } else {
+                        p == s
+                    }
+                })
+        })
+    }
 }
 
 fn presented(req: &Request) -> Option<String> {
@@ -98,9 +127,14 @@ fn presented(req: &Request) -> Option<String> {
     None
 }
 
-async fn auth_mw(State(sh): State<Shared>, mut req: Request, next: Next) -> Response {
+/// Every `/api/` path needs a credential except the public routes; the caller goes into the request. The permission check is per route ([`crate::module::ApiRouter`]).
+async fn auth_mw(
+    State((sh, publics)): State<(Shared, Publics)>,
+    mut req: Request,
+    next: Next,
+) -> Response {
     let path = req.uri().path();
-    if !path.starts_with("/api/") || public(req.method(), path) {
+    if !path.starts_with("/api/") || publics.matches(req.method(), path) {
         return next.run(req).await;
     }
     let caller = match req.extensions().get::<Peer>() {
@@ -136,9 +170,9 @@ async fn gate(
     }
 }
 
-/// The whole app and the list of registered `(method, path)`.
-pub fn build(sh: &Shared) -> (Router, Vec<(&'static str, String)>) {
-    let core = routes(ApiRouter::new("/api/v1"));
+/// The whole app and the list of registered `(method, path, need)`.
+pub fn build(sh: &Shared) -> (Router, Vec<RouteInfo>) {
+    let core = crate::admin::routes(routes(ApiRouter::new("/api/v1")));
     let mut router = core.router;
     let mut list = core.routes;
     for m in sh.modules().all() {
@@ -149,29 +183,33 @@ pub fn build(sh: &Shared) -> (Router, Vec<(&'static str, String)>) {
     }
     let router = router
         .fallback(crate::web::serve)
-        .layer(from_fn_with_state(sh.clone(), auth_mw))
+        .layer(from_fn_with_state(
+            (sh.clone(), Publics::of(&list)),
+            auth_mw,
+        ))
         .with_state(sh.clone());
     (router, list)
 }
 
 fn routes(r: ApiRouter) -> ApiRouter {
-    r.get("/health", health)
-        .get("/status", status)
-        .get("/config", get_config)
-        .put("/config", put_config)
-        .get("/setup", setup_needed)
-        .post("/setup", setup)
-        .post("/auth/login", login)
-        .post("/auth/logout", logout)
-        .get("/auth/me", me)
-        .put("/auth/password", password)
-        .get("/auth/sessions", sessions)
-        .delete("/auth/sessions/{id}", revoke_session)
-        .get("/apikeys", apikeys)
-        .post("/apikeys", create_apikey)
-        .delete("/apikeys/{id}", revoke_apikey)
-        .get("/events", events)
-        .get("/logs", logs)
+    use Need::{Public, SignedIn};
+    r.get("/health", Public, health)
+        .get("/status", SignedIn, status)
+        .get("/config", Perm::ServerSettings, get_config)
+        .put("/config", Perm::ServerSettings, put_config)
+        .get("/setup", Public, setup_needed)
+        .post("/setup", Public, setup)
+        .post("/auth/login", Public, login)
+        .post("/auth/logout", SignedIn, logout)
+        .get("/auth/me", SignedIn, me)
+        .put("/auth/password", SignedIn, password)
+        .get("/auth/sessions", SignedIn, sessions)
+        .delete("/auth/sessions/{id}", SignedIn, revoke_session)
+        .get("/apikeys", Perm::ApikeysOwn, apikeys)
+        .post("/apikeys", Perm::ApikeysOwn, create_apikey)
+        .delete("/apikeys/{id}", Perm::ApikeysOwn, revoke_apikey)
+        .get("/events", SignedIn, events)
+        .get("/logs", Perm::LogsView, logs)
 }
 
 async fn health() -> Json<Value> {
@@ -186,7 +224,8 @@ pub struct JobSlot(pub std::sync::Mutex<Vec<JobInfo>>);
 #[derive(Default)]
 pub struct Counters(pub std::sync::Mutex<(usize, usize, usize, u64, u64)>);
 
-async fn status(State(sh): State<Shared>) -> Json<Status> {
+/// The overview. Folders (disk) and jobs only for callers who may change settings or run tasks.
+async fn status(State(sh): State<Shared>, Extension(c): Extension<Caller>) -> Json<Status> {
     let (titles, missing, downloading, down_rate, up_rate) =
         *sh.ext::<Counters>().0.lock().unwrap();
     Json(Status {
@@ -199,8 +238,16 @@ async fn status(State(sh): State<Shared>) -> Json<Status> {
         downloading,
         down_rate,
         up_rate,
-        jobs: sh.ext::<JobSlot>().0.lock().unwrap().clone(),
-        disk: disks(&disk_paths(&sh)),
+        jobs: if c.has(Perm::TasksRun) {
+            sh.ext::<JobSlot>().0.lock().unwrap().clone()
+        } else {
+            vec![]
+        },
+        disk: if c.has(Perm::ServerSettings) {
+            disks(&disk_paths(&sh))
+        } else {
+            vec![]
+        },
     })
 }
 
@@ -209,14 +256,8 @@ struct LogsQ {
     lines: Option<usize>,
 }
 
-/// The newest server log lines (redacted when written), oldest first. Admin only.
-async fn logs(
-    Extension(c): Extension<Caller>,
-    axum::extract::Query(q): axum::extract::Query<LogsQ>,
-) -> ApiResult<Vec<Value>> {
-    if !c.admin() {
-        return Err(ApiErr::forbidden("only an admin may read the log"));
-    }
+/// The newest server log lines (redacted when written), oldest first.
+async fn logs(axum::extract::Query(q): axum::extract::Query<LogsQ>) -> ApiResult<Vec<Value>> {
     Ok(Json(
         crate::log::recent(q.lines.unwrap_or(200).min(crate::log::KEEP))
             .into_iter()
@@ -256,7 +297,7 @@ pub fn disks(paths: &[std::path::PathBuf]) -> Vec<nocturne_core::server::Disk> {
     out
 }
 
-fn disk_paths(sh: &Shared) -> Vec<std::path::PathBuf> {
+pub fn disk_paths(sh: &Shared) -> Vec<std::path::PathBuf> {
     let mut v = vec![sh.paths.data.clone()];
     if let Some(d) = sh.cfg().downloads.dir_or_default() {
         v.push(d);
@@ -276,16 +317,32 @@ async fn get_config(State(sh): State<Shared>) -> Json<ServerConfig> {
     Json(sh.cfg())
 }
 
+/// The parts of the configuration that decide how the server, the gateway and the tunnel are reached: changing them needs `server.network`.
+fn network_part(c: &ServerConfig) -> Value {
+    let sec = |s: &str| {
+        c.sections
+            .get(s)
+            .and_then(|v| serde_json::to_value(v).ok())
+            .unwrap_or(Value::Null)
+    };
+    let gw = sec("gateway");
+    let pick = |v: &Value, keys: &[&str]| -> Value {
+        keys.iter()
+            .map(|k| (k.to_string(), v[*k].clone()))
+            .collect()
+    };
+    json!({
+        "http": serde_json::to_value(&c.http).unwrap_or(Value::Null),
+        "tunnel": sec("tunnel"),
+        "gateway": pick(&gw, &["binding", "port", "cert_path", "key_path", "announce", "trusted_proxy", "enabled"]),
+    })
+}
+
 async fn put_config(
     State(sh): State<Shared>,
     Extension(c): Extension<Caller>,
     Json(new): Json<ServerConfig>,
 ) -> ApiResult<ServerConfig> {
-    if !c.admin() {
-        return Err(ApiErr::forbidden(
-            "only an admin may change the configuration",
-        ));
-    }
     // Programs the server runs: a session token (stolen through a tunnel, say) must not turn into a shell on this machine.
     let program = |c: &ServerConfig, sec: &str, key: &str| {
         c.sections.get(sec).and_then(|t| t.get(key)).cloned()
@@ -298,8 +355,14 @@ async fn put_config(
             )));
         }
     }
+    if !c.has(Perm::ServerNetwork) && network_part(&cur) != network_part(&new) {
+        return Err(ApiErr::forbidden(
+            "changing addresses, ports or the tunnel needs the permission server.network",
+        ));
+    }
     sh.save_cfg(new)?;
     sh.modules().apply(&sh).await;
+    crate::activity::record(&sh, "settings", &c, "changed the server settings");
     Ok(Json(sh.cfg()))
 }
 
@@ -316,24 +379,44 @@ struct Credentials {
     code: Option<String>,
 }
 
+/// A user as the API shows it.
 #[derive(Serialize)]
-struct UserDto {
-    id: u64,
-    name: String,
-    admin: bool,
-    created: u64,
-    local: bool,
+pub struct UserDto {
+    pub id: u64,
+    pub name: String,
+    /// Kept for 0.7 clients: may manage users.
+    pub admin: bool,
+    pub owner: bool,
+    pub created: u64,
+    pub local: bool,
+    pub roles: Vec<String>,
+    pub permissions: Vec<String>,
 }
 
-fn login_result(sh: &Shared, u: &auth::UserRec, client: &str) -> ApiResult<Value> {
+pub fn user_dto(sh: &Shared, u: &auth::UserRec) -> UserDto {
+    let (p, owner) = auth::perms_of(&auth::roles(sh), u);
+    UserDto {
+        id: u.id,
+        name: u.name.clone(),
+        admin: p.has(Perm::UsersManage),
+        owner,
+        created: u.created,
+        local: false,
+        roles: u.roles(),
+        permissions: p.ids(),
+    }
+}
+
+pub fn login_result(sh: &Shared, u: &auth::UserRec, client: &str) -> ApiResult<Value> {
     let (token, _) = auth::mint(sh, u.id, TokenKind::Session, client)?;
-    Ok(Json(json!({
-        "token": token,
-        "user": UserDto { id: u.id, name: u.name.clone(), admin: u.admin, created: u.created, local: false },
-    })))
+    if let Ok(Some(mut cur)) = sh.db.get::<auth::UserRec>(u.id) {
+        cur.last_login = now();
+        let _ = auth::save_user(sh, &mut cur);
+    }
+    Ok(Json(json!({ "token": token, "user": user_dto(sh, u) })))
 }
 
-fn client_name(h: &HeaderMap) -> String {
+pub fn client_name(h: &HeaderMap) -> String {
     h.get(header::USER_AGENT)
         .and_then(|v| v.to_str().ok())
         .unwrap_or("unknown")
@@ -341,7 +424,7 @@ fn client_name(h: &HeaderMap) -> String {
 }
 
 /// One setup at a time, so two racing first-run requests cannot both create an admin.
-static SETUP: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+pub static SETUP: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// Setup over TCP needs the code of `<data>/setup-code`: whoever reaches the port first (a LAN peer, a visitor of a tunnel address, another local user, a web page through DNS rebinding) must not become the admin. The unix-socket local admin needs none.
 async fn setup(
@@ -354,19 +437,33 @@ async fn setup(
     if !auth::setup_needed(&sh) {
         return Err(ApiErr::conflict("setup is already done"));
     }
-    let local = matches!(peer, Some(Extension(Peer::Unix)));
-    if !local && !auth::setup_code_ok(&sh.paths, c.code.as_deref()) {
-        return Err(ApiErr::forbidden(
-            "the setup code is missing or wrong: open the link `nocturne-server open` prints on the server, or run `nocturne-server user add <name>` there",
-        ));
-    }
-    let u = auth::create_user(&sh, &c.username, &c.password, true).await?;
+    setup_allowed(&sh, peer.map(|p| p.0), c.code.as_deref())?;
+    auth::migrate(&sh)?;
+    let u = auth::create_user(
+        &sh,
+        &c.username,
+        &c.password,
+        vec![crate::perm::OWNER.into()],
+    )
+    .await?;
     let _ = std::fs::remove_file(auth::setup_code_path(&sh.paths));
+    crate::activity::log(&sh, "user", &u.name, "set up the server (Owner)", "");
     login_result(&sh, &u, &client_name(&h))
 }
 
+/// First-run setup and restore on a fresh server: the unix socket, or the setup code over TCP.
+pub fn setup_allowed(sh: &Shared, peer: Option<Peer>, code: Option<&str>) -> Result<(), ApiErr> {
+    if matches!(peer, Some(Peer::Unix)) || auth::setup_code_ok(&sh.paths, code) {
+        Ok(())
+    } else {
+        Err(ApiErr::forbidden(
+            "the setup code is missing or wrong: open the link `nocturne-server open` prints on the server, or run `nocturne-server user add <name>` there",
+        ))
+    }
+}
+
 /// The client's address: the peer, or the last `X-Forwarded-For` entry when the peer is the configured `trusted_proxy` (cloudflared or a reverse proxy on loopback).
-fn client_ip(sh: &Shared, peer: Option<Peer>, h: &HeaderMap) -> std::net::IpAddr {
+pub fn client_ip(sh: &Shared, peer: Option<Peer>, h: &HeaderMap) -> std::net::IpAddr {
     use nocturne_core::gateway::normalize;
     let peer = match peer {
         Some(Peer::Tcp(a)) => normalize(a.ip()),
@@ -386,7 +483,19 @@ fn client_ip(sh: &Shared, peer: Option<Peer>, h: &HeaderMap) -> std::net::IpAddr
 
 /// Failed sign-ins: 5 per 10 minutes per (address, name), then back-off, plus a global ceiling (the gateway's limiter). Each attempt is counted before Argon2 runs, so parallel guesses cannot outrun it.
 #[derive(Default)]
-pub struct Logins(nocturne_gateway::limits::LoginLimiter);
+pub struct Logins(pub nocturne_gateway::limits::LoginLimiter);
+
+pub fn too_many(wait: std::time::Duration) -> Response {
+    let mut r = ApiErr(
+        StatusCode::TOO_MANY_REQUESTS,
+        "too many failed sign-ins; try again later".into(),
+    )
+    .into_response();
+    if let Ok(v) = wait.as_secs().max(1).to_string().parse() {
+        r.headers_mut().insert(header::RETRY_AFTER, v);
+    }
+    r
+}
 
 async fn login(
     State(sh): State<Shared>,
@@ -397,22 +506,33 @@ async fn login(
     let ip = client_ip(&sh, peer.map(|p| p.0), &h);
     let limiter = sh.ext::<Logins>();
     if let Err(wait) = limiter.0.begin(ip, &c.username, std::time::Instant::now()) {
-        let mut r = ApiErr(
-            StatusCode::TOO_MANY_REQUESTS,
-            "too many failed sign-ins; try again later".into(),
-        )
-        .into_response();
-        if let Ok(v) = wait.as_secs().max(1).to_string().parse() {
-            r.headers_mut().insert(header::RETRY_AFTER, v);
-        }
-        return r;
+        return too_many(wait);
     }
     match auth::verify(&sh, &c.username, &c.password).await {
         Some(u) => {
             limiter.0.succeeded(ip, &c.username);
+            crate::activity::log(
+                &sh,
+                "signin",
+                &u.name,
+                "signed in to the dashboard or API",
+                &ip.to_string(),
+            );
             login_result(&sh, &u, &client_name(&h)).into_response()
         }
         None => {
+            crate::activity::log(
+                &sh,
+                "signin_failed",
+                c.username
+                    .trim()
+                    .chars()
+                    .take(64)
+                    .collect::<String>()
+                    .as_str(),
+                "failed sign-in to the dashboard or API",
+                &ip.to_string(),
+            );
             tokio::time::sleep(std::time::Duration::from_secs(1)).await;
             ApiErr(
                 StatusCode::UNAUTHORIZED,
@@ -427,10 +547,11 @@ async fn logout(State(sh): State<Shared>, Extension(c): Extension<Caller>) -> Ap
     if let Caller::User {
         token,
         kind: TokenKind::Session,
+        user,
         ..
     } = c
     {
-        auth::revoke(&sh, TokenKind::Session, token)?;
+        auth::revoke(&sh, TokenKind::Session, token, Some(user))?;
     }
     ok()
 }
@@ -441,21 +562,18 @@ async fn me(State(sh): State<Shared>, Extension(c): Extension<Caller>) -> ApiRes
             id: 0,
             name: "local".into(),
             admin: true,
+            owner: true,
             created: sh.started,
             local: true,
+            roles: vec![crate::perm::OWNER.into()],
+            permissions: crate::perm::Perms::all().ids(),
         },
         Caller::User { user, .. } => {
             let u = sh
                 .db
                 .get::<auth::UserRec>(user)?
                 .ok_or_else(ApiErr::not_found)?;
-            UserDto {
-                id: u.id,
-                name: u.name,
-                admin: u.admin,
-                created: u.created,
-                local: false,
-            }
+            user_dto(&sh, &u)
         }
     }))
 }
@@ -470,31 +588,53 @@ struct PasswordChange {
     user: Option<String>,
 }
 
+/// The caller's own password (needs the current one), or any user's by name for the local admin. Signs out that user's other sessions and their Jellyfin apps.
 async fn password(
     State(sh): State<Shared>,
     Extension(c): Extension<Caller>,
     Json(p): Json<PasswordChange>,
 ) -> ApiResult<Value> {
-    let id = match (&c, &p.user) {
-        (Caller::Local, Some(name)) => {
+    let (id, keep) = match (&c, &p.user) {
+        (Caller::Local, Some(name)) => (
             sh.db
                 .all::<auth::UserRec>()?
                 .into_iter()
                 .find(|u| u.name.eq_ignore_ascii_case(name))
                 .ok_or_else(ApiErr::not_found)?
-                .id
-        }
-        (Caller::User { user, name, .. }, _) => {
+                .id,
+            0,
+        ),
+        (
+            Caller::User {
+                user, name, token, ..
+            },
+            _,
+        ) => {
             if auth::verify(&sh, name, &p.current).await.is_none() {
                 return Err(ApiErr::forbidden("the current password is wrong"));
             }
-            *user
+            (*user, *token)
         }
         (Caller::Local, None) => return Err(ApiErr::bad("name the user")),
     };
     auth::set_password(&sh, id, &p.new).await?;
-    auth::revoke_sessions(&sh)?;
+    signed_out_everywhere(&sh, id, keep)?;
+    crate::activity::record(&sh, "user", &c, "changed a password");
     ok()
+}
+
+/// End a user's sessions (but `keep`) and their gateway devices; API keys stay.
+pub fn signed_out_everywhere(sh: &Shared, user: u64, keep: u64) -> Result<(), ApiErr> {
+    let ids: Vec<u64> = auth::list(sh, TokenKind::Session, Some(user))?
+        .iter()
+        .map(|t| t.id)
+        .filter(|id| *id != keep)
+        .collect();
+    sh.db.delete::<auth::TokenRec>(&ids)?;
+    if let Ok(Some(u)) = sh.db.get::<auth::UserRec>(user) {
+        crate::modules::gateway::revoke_user_devices(sh, &u.gw_id, false);
+    }
+    Ok(())
 }
 
 #[derive(Serialize)]
@@ -506,48 +646,71 @@ struct SessionDto {
     current: bool,
 }
 
+/// The caller's own sessions.
 async fn sessions(
     State(sh): State<Shared>,
     Extension(c): Extension<Caller>,
 ) -> ApiResult<Vec<SessionDto>> {
-    let cur = match c {
-        Caller::User { token, .. } => token,
-        Caller::Local => 0,
+    let Caller::User { user, token, .. } = c else {
+        return Ok(Json(vec![]));
     };
     Ok(Json(
-        auth::list(&sh, TokenKind::Session)?
+        auth::list(&sh, TokenKind::Session, Some(user))?
             .into_iter()
             .map(|t| SessionDto {
                 id: t.id.to_string(),
                 created: t.created,
                 last_used: t.last_used,
                 client: t.name,
-                current: t.id == cur,
+                current: t.id == token,
             })
             .collect(),
     ))
 }
 
-fn revoke_kind(sh: &Shared, kind: TokenKind, id: &str) -> ApiResult<Value> {
+/// Revoke one of the caller's own tokens (the local admin: anyone's).
+fn revoke_kind(sh: &Shared, c: &Caller, kind: TokenKind, id: &str) -> ApiResult<Value> {
     let id: u64 = id.parse().map_err(|_| ApiErr::not_found())?;
-    if auth::revoke(sh, kind, id)? {
+    if auth::revoke(sh, kind, id, c.user())? {
+        crate::activity::record(
+            sh,
+            "device",
+            c,
+            if kind == TokenKind::Session {
+                "signed out a session"
+            } else {
+                "revoked an API key"
+            },
+        );
         ok()
     } else {
         Err(ApiErr::not_found())
     }
 }
 
-async fn revoke_session(State(sh): State<Shared>, Path(id): Path<String>) -> ApiResult<Value> {
-    revoke_kind(&sh, TokenKind::Session, &id)
+async fn revoke_session(
+    State(sh): State<Shared>,
+    Extension(c): Extension<Caller>,
+    Path(id): Path<String>,
+) -> ApiResult<Value> {
+    revoke_kind(&sh, &c, TokenKind::Session, &id)
 }
 
-async fn revoke_apikey(State(sh): State<Shared>, Path(id): Path<String>) -> ApiResult<Value> {
-    revoke_kind(&sh, TokenKind::ApiKey, &id)
+async fn revoke_apikey(
+    State(sh): State<Shared>,
+    Extension(c): Extension<Caller>,
+    Path(id): Path<String>,
+) -> ApiResult<Value> {
+    revoke_kind(&sh, &c, TokenKind::ApiKey, &id)
 }
 
-async fn apikeys(State(sh): State<Shared>) -> ApiResult<Vec<Value>> {
+/// The caller's own API keys (the local admin: every key).
+async fn apikeys(
+    State(sh): State<Shared>,
+    Extension(c): Extension<Caller>,
+) -> ApiResult<Vec<Value>> {
     Ok(Json(
-        auth::list(&sh, TokenKind::ApiKey)?
+        auth::list(&sh, TokenKind::ApiKey, c.user())?
             .into_iter()
             .map(|t| json!({"id": t.id.to_string(), "name": t.name, "created": t.created, "last_used": t.last_used}))
             .collect(),
@@ -567,35 +730,60 @@ async fn create_apikey(
     if k.name.trim().is_empty() {
         return Err(ApiErr::bad("give the key a name"));
     }
-    // The local admin's keys belong to the first admin user.
-    let user = match c {
-        Caller::User { user, .. } => user,
-        Caller::Local => {
+    // The local admin's keys belong to the first owner.
+    let user = match c.user() {
+        Some(u) => u,
+        None => {
             sh.db
                 .all::<auth::UserRec>()?
                 .into_iter()
-                .find(|u| u.admin)
+                .find(|u| u.owner())
                 .ok_or_else(|| ApiErr::conflict("run the first-run setup first"))?
                 .id
         }
     };
     let (key, r) = auth::mint(&sh, user, TokenKind::ApiKey, k.name.trim())?;
+    crate::activity::record(&sh, "device", &c, format!("created the API key {}", r.name));
     Ok(Json(
         json!({"id": r.id.to_string(), "name": r.name, "key": key}),
     ))
 }
 
-async fn events(State(sh): State<Shared>, ws: WebSocketUpgrade) -> Response {
-    ws.on_upgrade(move |s| pump(sh, s))
+async fn events(
+    State(sh): State<Shared>,
+    Extension(c): Extension<Caller>,
+    ws: WebSocketUpgrade,
+) -> Response {
+    ws.on_upgrade(move |s| pump(sh, c, s))
 }
 
-async fn pump(sh: Shared, mut s: WebSocket) {
+/// Whether a caller may see an event (the same permissions as the routes that show the same data).
+fn may_see(c: &Caller, e: &Event) -> bool {
+    match e {
+        Event::Queue(_) | Event::History(_) => c.has(Perm::DownloadsView),
+        Event::Title(_) => c.has(Perm::LibraryManage),
+        Event::Job(_) => c.has(Perm::TasksRun),
+        Event::Request(_) => c.has(Perm::RequestsCreate),
+        Event::Health(_) => true,
+        Event::Module(m) => match m.module.as_str() {
+            "gateway" => c.has(Perm::GatewayManage),
+            "storage" => c.has(Perm::StorageManage),
+            "sources" | "discovery" => c.has(Perm::SourcesManage),
+            "tunnel" => c.has(Perm::ServerNetwork),
+            "downloads" => c.has(Perm::DownloadsView),
+            _ => c.has(Perm::ServerSettings),
+        },
+    }
+}
+
+async fn pump(sh: Shared, c: Caller, mut s: WebSocket) {
     let mut rx = sh.subscribe();
     loop {
         tokio::select! {
             () = sh.stopped() => break,
             e = rx.recv() => match e {
                 Ok(e) => {
+                    if !may_see(&c, &e) { continue }
                     let Ok(t) = serde_json::to_string(&e) else { continue };
                     if s.send(Message::Text(t.into())).await.is_err() {
                         break;

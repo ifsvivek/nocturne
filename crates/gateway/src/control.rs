@@ -57,7 +57,7 @@ pub async fn handle(st: &State, req: Request) -> (Response, bool) {
             }
         }
         Request::ApproveQuickConnect(code) => {
-            if st.qc.approve(&code, Instant::now()) {
+            if st.qc.approve(&code, "", Instant::now()) {
                 Response::Ok
             } else {
                 Response::Err("no pending request with that code".into())

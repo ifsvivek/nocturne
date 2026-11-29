@@ -16,6 +16,16 @@ pub async fn start(
     cfg: Config,
     upstreams: Vec<Upstream>,
 ) -> Result<Embedded, String> {
+    start_with(data, cfg, upstreams, None).await
+}
+
+/// [`start`] with the host's accounts ([`crate::policy::Directory`]) in place before the first request.
+pub async fn start_with(
+    data: PathBuf,
+    cfg: Config,
+    upstreams: Vec<Upstream>,
+    dir: Option<std::sync::Arc<dyn crate::policy::Directory>>,
+) -> Result<Embedded, String> {
     cfg.gw.validate()?;
     let paths = Paths {
         data,
@@ -25,6 +35,7 @@ pub async fn start(
     };
     let st = State::open(paths, cfg).map_err(|e| e.to_string())?;
     st.set_upstreams(upstreams);
+    st.set_directory(dir);
     let mut task = tokio::spawn(crate::server::run(st.clone()));
     tokio::select! {
         r = &mut task => Err(match r {

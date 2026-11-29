@@ -5,7 +5,7 @@
 //! The process is supervised: restarted with a growing pause when it exits, stopped by its own handle (never by name).
 use crate::api::{ApiErr, ApiResult, ok};
 use crate::auth::Caller;
-use crate::module::{ApiRouter, BoxFut, Module};
+use crate::module::{ApiRouter, BoxFut, Module, Perm};
 use crate::state::Shared;
 use axum::extract::State;
 use axum::{Extension, Json};
@@ -283,10 +283,10 @@ impl Module for Tunnel {
     }
 
     fn routes(&self, r: ApiRouter) -> ApiRouter {
-        r.get("/status", status)
-            .post("/restart", restart)
-            .put("/token", set_token)
-            .delete("/token", clear_token)
+        r.get("/status", Perm::ServerNetwork, status)
+            .post("/restart", Perm::ServerNetwork, restart)
+            .put("/token", Perm::ServerNetwork, set_token)
+            .delete("/token", Perm::ServerNetwork, clear_token)
     }
 
     fn start<'a>(&'a self, sh: &'a Shared) -> BoxFut<'a, Result<(), String>> {
@@ -299,7 +299,7 @@ impl Module for Tunnel {
 }
 
 fn admin(c: &Caller) -> Result<(), ApiErr> {
-    if c.admin() {
+    if c.has(Perm::ServerNetwork) {
         Ok(())
     } else {
         Err(ApiErr::forbidden(
