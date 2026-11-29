@@ -67,9 +67,24 @@ Not yet verified (see [QA_REPORT.md](QA_REPORT.md) and [FEATURES.md](FEATURES.md
 - **Split Linux packages**: `nocturne-server` (headless, no desktop dependencies) and `nocturne` (the app, which depends on it).
 - Settings redesign (sidebar and cards), one elevation scale, empty states, and a security review of the server and the gateway ([dev/SERVER_PLAN.md](dev/SERVER_PLAN.md) section 9).
 
-Not in 0.7.5: the server on Windows and macOS, a Usenet download client (Newznab results are found, not grabbed), switching off PEX (the torrent library has no option), several users with their own rights, the Seerr and external Radarr / Sonarr connections in the server (they stay in the app), and installing updates from `nocturne-server update` (it only reports).
+Not in 0.7.5: the server on Windows and macOS, a Usenet download client (Newznab results are found, not grabbed), switching off PEX (the torrent library has no option), the Seerr and external Radarr / Sonarr connections in the server (they stay in the app), and installing updates from `nocturne-server update` (it only reports).
 
-## Next: 0.8, add-ons
+## Shipped: server 0.8.0 and app 0.7.6, released apart
+
+From here the app and the server have their own versions and releases (tags `app-vX.Y.Z` and `server-vX.Y.Z`, [PACKAGING.md](PACKAGING.md#versions)); the app checks the server's API generation.
+
+- **A media server with no Jellyfin anywhere** (server): library folders scanned read-only with details, artwork, cast, logos and episode stills; transcoding with the system ffmpeg (HDR tone mapping, subtitles, seeking, opt-in hardware encoding); the Jellyfin web client served from a local copy, so the official phone apps work without a Jellyfin server.
+- **Users and roles** (server): Owner, Administrator, Library manager, Member, Restricted / Kids, Guest and custom roles, invites, per-user library access and parental limits; each person signs in to Jellyfin apps with their own account and has their own watched state. Dashboard pages for users, roles, devices, activity, scheduled tasks, backup and restore, logs, notifications, server info and a profile page for everyone.
+- `nocturne-server update` installs per-user updates itself; any-of required terms in quality profiles.
+- **The app browses the server** ("Media from <server>"), a first-run "A NOCTURNE server" choice with address detection, Home empty states instead of endless loading, and Settings > Gateway driving the server's gateway.
+
+Not in this release: hardware decoding for transcodes (only encoding), correct colours for Dolby Vision profile 5, burned-in text subtitles, the server on Windows and macOS, a Usenet download client, display preferences per user in the gateway.
+
+## Next: the dashboard's Glass theme
+
+The server's web dashboard in the look of the app's Glass theme, so the two read as one product.
+
+## Then: add-ons
 
 Add-ons speaking a subset of the Stremio add-on protocol (maintainer, 2026-11-27): an add-on is a web address that answers a few JSON requests (manifest, catalogs, item details, streams, subtitles). No add-on code runs inside NOCTURNE; it only reads data, as it reads a Jellyfin server.
 
