@@ -254,6 +254,10 @@ fn yes() -> bool {
     true
 }
 
+fn api_v1() -> u32 {
+    1
+}
+
 impl Library {
     /// Radarr / Sonarr / Lidarr / Readarr-like defaults: `(folder, file)`.
     pub fn default_templates(kind: MediaKind) -> (&'static str, &'static str) {
@@ -613,7 +617,11 @@ pub struct ModuleStatus {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Status {
+    /// The server's own release version (`nocturne-server --version`), independent of the app's.
     pub version: String,
+    /// The REST API generation; servers before 0.8 do not send it and speak generation 1.
+    #[serde(default = "api_v1")]
+    pub api_version: u32,
     pub uptime_secs: u64,
     pub setup_needed: bool,
     pub modules: Vec<ModuleStatus>,

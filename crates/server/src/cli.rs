@@ -234,23 +234,56 @@ fn setup_link(url: &str, paths: &crate::state::Paths) -> Option<String> {
     crate::auth::setup_code(paths).map(|c| format!("{url}setup?code={c}"))
 }
 
-// ponytail: reports a newer version only; installing stays with the package manager or the app's updater until the server ships its own archives.
+/// The server's own manifest (`update/server-stable.json`; the server is released apart from the app). A per-user install (the server tarball under a prefix the user can write) downloads, verifies and swaps itself, then restarts a running service; a package install names the package manager's command. The app's NOCTURNE Servers page runs this for its Update button.
 fn update() -> Res<()> {
+    use nocturne_core::update::{self, Action, InstallKind, UpdateState};
+    use nocturne_core::update_install;
+    let kind = update::detect_here();
+    if kind == InstallKind::Dev {
+        return Err("This is a development build; update it from the source tree.".into());
+    }
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .map_err(|e| e.to_string())?;
-    let m = rt.block_on(nocturne_core::update::fetch(
-        nocturne_core::update::MANIFEST_URL,
-    ))?;
-    let cur = nocturne_core::update::CURRENT;
-    if m.version == cur {
-        println!("nocturne-server {cur} is the latest version.");
-    } else {
-        println!(
-            "Version {} is available (this is {cur}). Update NOCTURNE through your package manager or the app, then run `nocturne-server restart`.",
-            m.version
-        );
+    let m = rt.block_on(update::fetch(update::SERVER_MANIFEST_URL))?;
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let cur = crate::VERSION;
+    let (version, action) =
+        match update::decide(cur, &m, kind, update_install::can_self_update(kind, &exe)) {
+            UpdateState::UpToDate => {
+                println!("nocturne-server {cur} is the latest version.");
+                return Ok(());
+            }
+            UpdateState::Available {
+                version, action, ..
+            } => (version, action),
+        };
+    match action {
+        Action::Command(c) => {
+            println!("nocturne-server {version} is available (this is {cur}). Update it with: {c}")
+        }
+        Action::Download(url) => println!(
+            "nocturne-server {version} is available (this is {cur}). This install cannot replace itself; download it from {url}"
+        ),
+        Action::Install(art) => {
+            let dir = update_install::staging_dir()
+                .ok_or("no data directory")?
+                .join("server");
+            let file = rt.block_on(update_install::fetch_verified(
+                kind,
+                &art,
+                &update_install::KEYS,
+                &dir,
+                Default::default(),
+            ))?;
+            let done = update_install::install_server(kind, &file, &exe);
+            let _ = std::fs::remove_dir_all(&dir);
+            done?;
+            // Restarts the service only when it runs; a stopped one starts the new binary next time.
+            let _ = user_unit::systemctl(&["try-restart", SERVER.unit]);
+            println!("Updated nocturne-server from {cur} to {version}.");
+        }
     }
     Ok(())
 }
@@ -273,7 +306,7 @@ pub fn run(args: &[String]) -> Option<Res<()>> {
             Ok(())
         }
         ["--version" | "version"] => {
-            println!("nocturne-server {}", env!("CARGO_PKG_VERSION"));
+            println!("nocturne-server {} (API {})", crate::VERSION, crate::API_VERSION);
             Ok(())
         }
         ["install", rest @ ..] => install(rest.contains(&"--linger"), &paths),

@@ -4,7 +4,9 @@ import cfg from "../../site.config.json";
 // Read at build time (prerender). RELEASED env overrides the file so tests can build both variants.
 const env = typeof process !== "undefined" ? process.env.NOCTURNE_RELEASED : undefined;
 export const RELEASED = env !== undefined ? env === "true" : cfg.RELEASED === true;
+// VERSION is the desktop app's. The server is released apart from app 0.7.6 on, with its own SERVER_VERSION (the same as VERSION before that).
 export const VERSION = String(process.env.NOCTURNE_VERSION ?? cfg.VERSION ?? "0.1.0");
+export const SERVER_VERSION = String(process.env.NOCTURNE_SERVER_VERSION ?? cfg.SERVER_VERSION ?? VERSION);
 // Copy for features that ship in a later version carries a "Coming in X" mark until VERSION reaches it, so the site
 // can describe the next release without claiming it is the one you download. No extra config: bumping VERSION at
 // release retires every mark for that version.
@@ -21,14 +23,22 @@ export const DEB = `nocturne_${PKG_VER}_amd64.deb`;
 export const RPM = `nocturne-${PKG_VER}-1.fc45.x86_64.rpm`;
 // From 0.7.5 the server is its own package (the app depends on it; a headless machine installs only it).
 export const SPLIT = shipped("0.7.5");
-export const DEB_SERVER = `nocturne-server_${PKG_VER}_amd64.deb`;
-export const RPM_SERVER = `nocturne-server-${PKG_VER}-1.fc45.x86_64.rpm`;
-export const asset = (file) => `${REPO}/releases/download/v${PKG_VER}/${file}`;
+// From app 0.7.6 the app and the server have their own GitHub releases, tagged app-vX.Y.Z and server-vX.Y.Z.
+export const SEPARATE = shipped("0.7.6");
+const SRV_VER = SEPARATE ? SERVER_VERSION : PKG_VER;
+export const DEB_SERVER = `nocturne-server_${SRV_VER}_amd64.deb`;
+export const RPM_SERVER = `nocturne-server-${SRV_VER}-1.fc45.x86_64.rpm`;
+export const APP_TAG = SEPARATE ? `app-v${VERSION}` : `v${PKG_VER}`;
+export const SERVER_TAG = SEPARATE ? `server-v${SERVER_VERSION}` : `v${PKG_VER}`;
+export const asset = (file) => `${REPO}/releases/download/${APP_TAG}/${file}`;
+export const serverAsset = (file) => `${REPO}/releases/download/${SERVER_TAG}/${file}`;
 // The interface toolkit changed in 0.3 (GPUI -> Iced); credits name the one in the version you can download.
 export const UI = shipped("0.3.0") ? ["Iced", "https://iced.rs"] : ["GPUI, from Zed", "https://www.gpui.rs"];
 export const SITE = "https://nocturne.ifsvivek.in";
 export const REPO = "https://github.com/ifsvivek/nocturne";
-export const RELEASES = `${REPO}/releases/latest`;
+// "Latest" on GitHub is whichever of the app and server releases came last, so link the app's own release.
+export const RELEASES = SEPARATE ? `${REPO}/releases/tag/${APP_TAG}` : `${REPO}/releases/latest`;
+export const SERVER_RELEASE = `${REPO}/releases/tag/${SERVER_TAG}`;
 
 // Width/height from the WebP header (VP8, VP8L, VP8X) so every <img> reserves its space.
 function webpSize(b) {

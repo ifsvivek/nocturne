@@ -1315,6 +1315,10 @@ impl App {
         } else {
             buttons.push(ctl_btn("Start", "start"));
         }
+        // The server is released apart from the app: `nocturne-server update` replaces a per-user install itself, or names the package manager's command.
+        if installed {
+            buttons.push(ctl_btn("Update", "update"));
+        }
         let mut card = self.ns_card(LOCAL, "This computer".into(), sub, buttons);
         if let Some(n) = &s.ctl_note {
             card = column![card, container(note(n.clone())).padding([0.0, t::S4])]
@@ -1336,6 +1340,9 @@ impl App {
         let active = s.list.active.as_deref() == Some(key);
         let st = s.status.get(key);
         let (dot, line) = match st {
+            Some(Ok(st)) if let Some(m) = sc::api_mismatch(&st.version, st.api_version) => {
+                (t::warn(), m)
+            }
             Some(Ok(st)) if st.setup_needed => (
                 t::warn(),
                 "Online, waiting for its first-run setup".to_string(),

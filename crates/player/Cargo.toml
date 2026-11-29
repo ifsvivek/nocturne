@@ -20,7 +20,8 @@ libloading = "0.9"
 
 # In-window video is a Wayland subsurface: Linux only (macOS/Windows use the external mpv for now).
 [target.'cfg(target_os = "linux")'.dependencies]
-wayland-backend = { version = "=0.3.17", features = ["client_system"] }
+# dlopen: libwayland-client is loaded at run time, as the UI toolkit already does in the app; without it a build of nocturne-server alone (no app in the feature set) would link libwayland-client and need its headers.
+wayland-backend = { version = "=0.3.17", features = ["client_system", "dlopen"] }
 wayland-client = "=0.31.15"
 wayland-egl = "=0.32.11"
 wayland-protocols = { version = "=0.32.13", features = ["client"] }

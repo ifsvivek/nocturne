@@ -216,6 +216,25 @@ pub fn error_of(code: u16, body: &str) -> Error {
     }
 }
 
+/// The server API generations (`api_version` in `/health` and `/status`) this app speaks. The server and the app are released apart, so either can be newer; widen this range when the app learns a new generation, and raise `API_MIN` only when it drops an old one.
+pub const API_MIN: u32 = 1;
+pub const API_MAX: u32 = 1;
+
+/// Why this app cannot work with a server that speaks `api`, or `None` when it can.
+pub fn api_mismatch(server_version: &str, api: u32) -> Option<String> {
+    if api < API_MIN {
+        Some(format!(
+            "This server (version {server_version}) is too old for this app: update nocturne-server."
+        ))
+    } else if api > API_MAX {
+        Some(format!(
+            "This server (version {server_version}) is newer than this app understands: update NOCTURNE."
+        ))
+    } else {
+        None
+    }
+}
+
 /// Whether module `name` runs on the server.
 pub fn module_on(st: &Status, name: &str) -> bool {
     st.modules.iter().any(|m| m.name == name && m.running)
@@ -1145,6 +1164,7 @@ mod tests {
     fn modules_count_only_when_running() {
         let st = Status {
             version: "0.7.5".into(),
+            api_version: 1,
             uptime_secs: 1,
             setup_needed: false,
             modules: vec![
@@ -1172,6 +1192,28 @@ mod tests {
         assert!(module_on(&st, "library"));
         assert!(!module_on(&st, "downloads"));
         assert!(!module_on(&st, "storage"));
+    }
+
+    #[test]
+    fn api_generations_outside_the_range_are_explained() {
+        assert_eq!(api_mismatch("0.8.0", API_MIN), None);
+        assert_eq!(api_mismatch("0.8.0", API_MAX), None);
+        assert!(
+            api_mismatch("0.1.0", API_MIN - 1)
+                .unwrap()
+                .contains("update nocturne-server")
+        );
+        assert!(
+            api_mismatch("9.0.0", API_MAX + 1)
+                .unwrap()
+                .contains("update NOCTURNE")
+        );
+        // A server from before api_version existed speaks generation 1.
+        let st: Status = serde_json::from_str(
+            r#"{"version":"0.7.5","uptime_secs":1,"setup_needed":false,"modules":[],"titles":0,"missing":0,"downloading":0,"down_rate":0,"up_rate":0,"jobs":[]}"#,
+        )
+        .unwrap();
+        assert_eq!(st.api_version, 1);
     }
 
     #[test]

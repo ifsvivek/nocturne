@@ -1,0 +1,66 @@
+# Maintainer: ifsvivek
+# The desktop app, released apart from the server (packaging/arch/nocturne-server/PKGBUILD) under tags app-vX.Y.Z; see docs/PACKAGING.md "Releasing".
+# The one place that names the app package (crates/app, binary `nocturne`; installed name is always `nocturne`).
+_pkg=${_pkg:-nocturne-app}
+_bin=${_bin:-nocturne}
+pkgname=nocturne
+pkgver=0.7.5
+pkgrel=1
+pkgdesc='Native media center for local folders and Jellyfin servers, with libmpv playback, Wayland first'
+arch=(x86_64)
+url='https://github.com/ifsvivek/nocturne'
+license=(GPL-3.0-or-later)
+options=(!lto) # aws-lc-sys C objects built with -flto cannot be linked by rustc
+makedepends=(cargo pkgconf dbus systemd-libs libglvnd) # linked or probed at build time; libmpv is no longer linked
+# Runtime list derived from `readelf -d` of the release binary plus dlopen'd libraries (see docs/PACKAGING.md).
+# Only libdbus-1, glibc and libgcc_s are linked; libmpv.so.2, libvulkan.so.1, libEGL.so.1, libwayland-client.so.0,
+# libwayland-egl.so.1 and libxkbcommon are dlopen'd, so namcap
+# cannot infer them: they stay listed explicitly on purpose. No fontconfig/freetype (cosmic-text parses fonts.conf itself).
+depends=(
+  dbus gcc-libs glibc libglvnd libxkbcommon
+  systemd-libs # libudev.so.1, linked by the gamepad input (gilrs)
+  mpv          # provides libmpv.so.2 (loaded at run time) and the `mpv` binary used as the fallback player
+  vulkan-icd-loader vulkan-driver wayland
+)
+# The local server the app manages from Settings > NOCTURNE Servers. Any version: the app checks the server's API generation itself.
+depends+=(nocturne-server)
+optdepends=('gnome-keyring: Secret Service provider for storing the login token (or kwallet / KeePassXC)'
+            'xdg-desktop-portal: folder picker for local libraries'
+            'noto-fonts: the UI font (Noto Sans); falls back to any system sans')
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/app-v$pkgver.tar.gz")
+sha256sums=('SKIP') # set to the sha256 of the app-v$pkgver tag archive at release (scripts/publish-repo.sh app refuses SKIP)
+
+# The tag archive unpacks to one directory named after the repository and tag.
+_src() { cd "$srcdir"/nocturne-*/; }
+
+prepare() {
+  _src
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  _src
+  export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
+  export RUSTFLAGS="$RUSTFLAGS --remap-path-prefix=$HOME=/home/build --remap-path-prefix=$PWD=/src"
+  cargo build --frozen --release -p "$_pkg" -p nocturne-gateway
+}
+
+check() {
+  _src
+  export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
+  cargo test --frozen --workspace
+}
+
+package() {
+  _src
+  install -Dm755 "target/release/$_bin" "$pkgdir/usr/bin/nocturne"
+  install -Dm755 target/release/nocturne-gateway "$pkgdir/usr/bin/nocturne-gateway"
+  install -Dm644 packaging/io.github.ifsvivek.nocturne.desktop -t "$pkgdir/usr/share/applications"
+  for s in 48 128 256 512; do
+    install -Dm644 "packaging/icons/nocturne-$s.png" "$pkgdir/usr/share/icons/hicolor/${s}x${s}/apps/nocturne.png"
+  done
+  install -Dm644 packaging/nocturne.svg -t "$pkgdir/usr/share/icons/hicolor/scalable/apps"
+  install -Dm644 packaging/*.metainfo.xml -t "$pkgdir/usr/share/metainfo"
+  install -Dm644 LICENSE THIRD_PARTY_NOTICES.md -t "$pkgdir/usr/share/licenses/$pkgname"
+}

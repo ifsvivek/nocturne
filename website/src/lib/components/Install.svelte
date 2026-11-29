@@ -1,5 +1,5 @@
 <script>
-  import { RELEASED, REPO, RELEASES, VERSION, shipped, SPLIT, DEB_SERVER, RPM_SERVER, asset } from "#lib/site.js";
+  import { RELEASED, REPO, RELEASES, VERSION, SERVER_VERSION, SEPARATE, APP_TAG, SERVER_RELEASE, shipped, SPLIT, DEB_SERVER, RPM_SERVER, serverAsset } from "#lib/site.js";
   import Next from "./Next.svelte";
   // [needs, detail, status, version that ships the detail (marked until VERSION reaches it)]
   const flatpak = shipped("0.6.0") ? "Flatpak is not available yet" : "Flatpak is being evaluated";
@@ -21,7 +21,7 @@
 <section id="install" class="section rule" aria-labelledby="install-h">
   <div class="wrap">
     <header class="reveal text-center">
-      <span class="role">{RELEASED ? `Version ${VERSION}` : "Install"}</span>
+      <span class="role">{RELEASED ? (SEPARATE ? `App ${VERSION} · Server ${SERVER_VERSION}` : `Version ${VERSION}`) : "Install"}</span>
       <h2 id="install-h" class="scene-title">{RELEASED ? "Now showing on Linux" : "Coming soon to Linux"}</h2>
       {#if !RELEASED}<p class="lede mx-auto mt-6">Install commands and download links appear here with the first release.</p>{/if}
     </header>
@@ -33,10 +33,17 @@
         {#if RELEASED}
           <p class="m-0 mt-3 text-ink-2">A signed pacman repository: add it once, and NOCTURNE updates with the rest of your system. <a href="/repo">Set up the repository</a>.</p>
           <pre class="code"><code>sudo pacman -Syu nocturne</code></pre>
-          <p class="m-0 mt-6 text-sm text-ink-2">Or build the PKGBUILD from the v{VERSION} release, which pulls in mpv for playback:</p>
-          <pre class="code"><code>git clone --branch v{VERSION} --depth 1 {REPO}.git
+          {#if SEPARATE}
+            <p class="m-0 mt-6 text-sm text-ink-2">Or build the PKGBUILDs from the {APP_TAG} release, the server first (the app depends on it; its mpv dependency brings playback):</p>
+            <pre class="code"><code>git clone --branch {APP_TAG} --depth 1 {REPO}.git
+cd nocturne/packaging/arch/nocturne-server && makepkg -si
+cd ../nocturne && makepkg -si</code></pre>
+          {:else}
+            <p class="m-0 mt-6 text-sm text-ink-2">Or build the PKGBUILD from the v{VERSION} release, which pulls in mpv for playback:</p>
+            <pre class="code"><code>git clone --branch v{VERSION} --depth 1 {REPO}.git
 cd nocturne/packaging
 makepkg -si</code></pre>
+          {/if}
         {:else}
           <p class="m-0 mt-3 text-ink-2">A signed pacman repository and a PKGBUILD that builds from the release tag's source archive and pulls in mpv for playback.</p>
         {/if}
@@ -50,9 +57,10 @@ sudo dnf install nocturne</code></pre>{/if}
       {#if SPLIT}
         <div class="lg:col-span-2">
           <h3 class="role text-ink">Headless server</h3>
-          <p class="m-0 mt-3 text-ink-2">The desktop app package brings <code>nocturne-server</code> with it. On a machine without a screen, install only <code>nocturne-server</code> from the same repositories{#if RELEASED}, or the single files <a class="break-all" href={asset(DEB_SERVER)}>{DEB_SERVER}</a> and <a class="break-all" href={asset(RPM_SERVER)}>{RPM_SERVER}</a>{/if}, then start it as a user service; it prints the web dashboard's address.</p>
+          <p class="m-0 mt-3 text-ink-2">The desktop app package brings <code>nocturne-server</code> with it. On a machine without a screen, install only <code>nocturne-server</code> from the same repositories{#if RELEASED}, or the single files <a class="break-all" href={serverAsset(DEB_SERVER)}>{DEB_SERVER}</a> and <a class="break-all" href={serverAsset(RPM_SERVER)}>{RPM_SERVER}</a>{#if SEPARATE} or the tarball <a class="break-all" href={serverAsset(`nocturne-server-${SERVER_VERSION}-x86_64-linux.tar.gz`)}>nocturne-server-{SERVER_VERSION}-x86_64-linux.tar.gz</a>{/if}{/if}, then start it as a user service; it prints the web dashboard's address.</p>
           {#if RELEASED}<pre class="code"><code>sudo pacman -Syu nocturne-server   # or apt / dnf install nocturne-server
 nocturne-server install</code></pre>{/if}
+          {#if RELEASED && SEPARATE}<p class="m-0 mt-4 text-sm text-ink-2">The server is released apart from the app, with its own version and <a href={SERVER_RELEASE} rel="noopener">release notes</a>. Any app version works with any server version that speaks its API; the app says when one of them needs an update.</p>{/if}
         </div>
       {/if}
       <div>
@@ -66,7 +74,7 @@ sudo ./install.sh</code></pre>
       <div>
         <h3 class="role text-ink">From source</h3>
         <p class="m-0 mt-3 text-ink-2">Stable Rust 1.89 or newer, and mpv installed to play video. A clean build takes several minutes.</p>
-        {#if RELEASED}<pre class="code"><code>git clone --branch v{VERSION} --depth 1 {REPO}.git
+        {#if RELEASED}<pre class="code"><code>git clone --branch {APP_TAG} --depth 1 {REPO}.git
 cd nocturne
 cargo build --release --locked
 ./target/release/nocturne</code></pre>{/if}
