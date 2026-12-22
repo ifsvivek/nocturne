@@ -1355,6 +1355,7 @@ components:
         library: {type: integer}
         monitored: {type: boolean}
         added: {type: integer}
+        candidates: {type: array, items: {$ref: "#/components/schemas/LookupHit"}, description: "Other provider hits with the same name when a scan chose this one"}
     FileRecord:
       type: object
       properties:

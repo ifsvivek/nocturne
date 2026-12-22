@@ -426,3 +426,85 @@ async fn a_folder_nobody_may_enter_does_not_stop_deleted_files_from_being_pruned
         "the fingerprint is stored"
     );
 }
+
+fn tvm(name: &str, year: Option<u16>, id: u64) -> LookupHit {
+    let mut h = hit(MediaKind::Series, name, 0);
+    h.year = year;
+    h.ids.tvmaze = Some(id);
+    h
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn same_named_shows_bracketed_names_and_numbers_without_a_season() {
+    let f = fx();
+    let (lib, root) = f.library("Anime", MediaKind::Series, true);
+    write(&root.join("Horimiya/Horimiya - E01.mkv"), "a");
+    write(&root.join("Horimiya/Horimiya - E02.mkv"), "b");
+    write(&root.join("Oshi no Ko/Ep 01.mkv"), "c");
+    write(&root.join("Solo Leveling/E01.mkv"), "d");
+    {
+        let mut h = f.meta.hits.lock().unwrap();
+        h.insert(
+            "Horimiya".into(),
+            vec![
+                tvm("Horimiya", Some(2021), 1),
+                tvm("Horimiya", Some(2021), 2),
+                tvm("Horimiya: The Missing Pieces", Some(2023), 3),
+            ],
+        );
+        h.insert(
+            "Oshi no Ko".into(),
+            vec![tvm("[Oshi no Ko]", Some(2023), 4)],
+        );
+        h.insert(
+            "Solo Leveling".into(),
+            vec![
+                tvm("Solo Leveling", None, 5),
+                tvm("Solo Leveling", Some(2024), 6),
+            ],
+        );
+    }
+    let before = snapshot(&f.media);
+    let sum = f.scan(lib).await;
+    assert_eq!(sum.unmatched, 0, "{:?}", f.unmatched());
+    let by = |n: &str| f.titles().into_iter().find(|t| t.name == n).unwrap();
+    let h = by("Horimiya");
+    assert_eq!((h.ids.tvmaze, f.on_disk(h.id)), (Some(1), 2));
+    assert_eq!(h.candidates.len(), 1);
+    assert_eq!(h.candidates[0].ids.tvmaze, Some(2));
+    assert_eq!(by("[Oshi no Ko]").ids.tvmaze, Some(4));
+    assert_eq!(by("Solo Leveling").ids.tvmaze, Some(6));
+    assert_eq!(
+        snapshot(&f.media),
+        before,
+        "media folders are never written"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_manual_match_accepts_absolute_numbers_as_season_one() {
+    let f = fx();
+    let (lib, root) = f.library("Anime", MediaKind::Series, true);
+    // The file names differ from the folder's, so the scanner reads no episode from them.
+    write(&root.join("Loose Show/Other Name - 01 [1080p].mkv"), "a");
+    write(&root.join("Loose Show/Other Name - E02.mkv"), "b");
+    f.meta
+        .hits
+        .lock()
+        .unwrap()
+        .insert("Loose Show".into(), vec![]);
+    f.scan(lib).await;
+    let um = f.unmatched();
+    assert_eq!(um.len(), 1);
+    let before = snapshot(&f.media);
+    f.e.match_unmatched(&f.sh, um[0].id, tvm("Loose Show", Some(2020), 7))
+        .await
+        .unwrap();
+    let t = f
+        .titles()
+        .into_iter()
+        .find(|t| t.name == "Loose Show")
+        .unwrap();
+    assert_eq!(f.on_disk(t.id), 2, "episodes 1 and 2 of season 1");
+    assert_eq!(snapshot(&f.media), before);
+}
