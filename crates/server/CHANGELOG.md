@@ -4,6 +4,8 @@ Changes to `nocturne-server`, released under tags `server-vX.Y.Z`. The desktop a
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-22
+
 ### Added
 - Indexers: take them from Prowlarr instead of copying Torznab addresses. The Indexers page finds Prowlarr on the usual local addresses (`127.0.0.1`, `localhost`, `prowlarr` on port 9696), asks for its API key (kept only in the keyring), lists its indexers and imports the ones you tick, each as a Torznab or Newznab feed with the right media kinds. Sync disables imported indexers Prowlarr dropped. Nothing is imported on its own. API: `/api/v1/library/prowlarr`, `.../detect`, `.../indexers`, `.../import`.
 ### Fixed
