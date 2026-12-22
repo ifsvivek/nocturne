@@ -408,8 +408,16 @@ fn art(m: &mut Map<String, Value>, a: &nocturne_local::Art) {
     if let Some(p) = &a.poster {
         tags.insert("Primary".into(), tag(p).into());
     }
-    if a.logo.is_some() {
-        tags.insert("Logo".into(), "local".into());
+    for (name, p) in [
+        ("Thumb", a.wide()),
+        ("Banner", a.banner.as_ref()),
+        ("Logo", a.logo.as_ref()),
+        ("Art", a.clearart.as_ref()),
+        ("Disc", a.disc.as_ref()),
+    ] {
+        if let Some(p) = p {
+            tags.insert(name.into(), tag(p).into());
+        }
     }
     m.insert("ImageTags".into(), Value::Object(tags));
     if let Some(p) = &a.backdrop {
@@ -454,12 +462,18 @@ fn file_dto(e: &Env, v: &View, full: bool) -> Value {
     let no_nfo = Meta::default();
     let nfo = lib.nfo(v.id).unwrap_or(&no_nfo);
     let member = item_id(c.src, v.id);
-    let kind = match v.kind {
-        Kind::Movie => "Movie",
-        Kind::Episode => "Episode",
+    let kind = match (v.extra, v.kind) {
+        (Some(nocturne_local::ExtraKind::Trailer), _) => "Trailer",
+        (Some(nocturne_local::ExtraKind::ThemeSong), _) => "Audio",
+        (Some(_), _) => "Video",
+        (None, Kind::Movie) => "Movie",
+        (None, Kind::Episode) => "Episode",
         _ => "Audio",
     };
     let mut m = base(c, &member, &v.title, kind);
+    if let Some(x) = v.extra {
+        m.insert("ExtraType".into(), x.as_str().into());
+    }
     m.insert(
         "MediaType".into(),
         if v.media == nocturne_local::Media::Audio {
@@ -629,6 +643,17 @@ fn file_dto(e: &Env, v: &View, full: bool) -> Value {
         m.insert("MediaSources".into(), json!([s]));
         m.insert("Container".into(), ext.into());
         version_sources(&mut m, lib, v);
+        if v.extra.is_none() && matches!(v.kind, Kind::Movie | Kind::Episode) {
+            use nocturne_local::ExtraKind as X;
+            let ex = lib.extras(v.id);
+            let trailers = ex.iter().filter(|x| x.kind == X::Trailer).count();
+            let features = ex
+                .iter()
+                .filter(|x| !matches!(x.kind, X::Trailer | X::ThemeSong | X::ThemeVideo))
+                .count();
+            m.insert("LocalTrailerCount".into(), trailers.into());
+            m.insert("SpecialFeatureCount".into(), features.into());
+        }
         // An episode's ids may be the show's (from the folder name), so its links come from its own nfo only.
         let ids = if v.kind == Kind::Episode {
             &nfo.ids
@@ -1129,6 +1154,19 @@ pub fn query(lib: &Library, f: &Filter, c: &Ctx) -> Vec<Value> {
                 set = e.cache.set(lib, &name);
                 movies = set.is_some();
             }
+            // The children of a film or an episode are its extras.
+            Some(Target::File(..)) => {
+                let mut l = extras_with(e, p);
+                if !f.types.is_empty() {
+                    l.retain(|d| {
+                        let t = d["Type"].as_str().unwrap_or("").to_lowercase();
+                        f.types
+                            .iter()
+                            .any(|x| *x == t || (x == "video" && d["MediaType"] == "Video"))
+                    });
+                }
+                return filter_rest(l, f);
+            }
             _ => return vec![],
         },
         None => {
@@ -1353,6 +1391,47 @@ fn filter_rest(v: Vec<Value>, f: &Filter) -> Vec<Value> {
         .collect()
 }
 
+/// The extras of a film, an episode or a show (trailers, featurettes, theme songs, ...), typed by `ExtraType`, with the item as `ParentId`.
+pub fn extras_of(lib: &Library, member: &str, c: &Ctx) -> Vec<Value> {
+    extras_with(&Env::new(lib, c), member)
+}
+
+fn extras_with(e: &Env, member: &str) -> Vec<Value> {
+    let list = match parse_member(member) {
+        Some(Target::File(_, lid)) => e.lib.extras(lid),
+        Some(Target::Series(_, show)) => e.lib.series_extras(&show),
+        _ => return vec![],
+    };
+    let parent = e.c.gid(member).to_string();
+    list.iter()
+        .map(|x| {
+            let mut d = file_dto(e, &x.view, false);
+            d["ParentId"] = parent.clone().into();
+            d
+        })
+        .collect()
+}
+
+/// The files after the first of a film split over several (`Videos/{id}/AdditionalParts`): items of their own that stream their own file.
+pub fn parts_of(lib: &Library, member: &str, c: &Ctx) -> Vec<Value> {
+    let Some(Target::File(_, lid)) = parse_member(member) else {
+        return vec![];
+    };
+    let e = &Env::new(lib, c);
+    let parts = lib
+        .versions(lid)
+        .into_iter()
+        .next()
+        .map(|v| v.parts)
+        .unwrap_or_default();
+    parts
+        .iter()
+        .skip(1)
+        .filter_map(|p| lib.view(*p))
+        .map(|v| file_dto(e, &v, false))
+        .collect()
+}
+
 /// One member id as a DTO (detail pages, `Ids`). Files carry their media source.
 pub fn member_dto(lib: &Library, member: &str, c: &Ctx, full: bool) -> Option<Value> {
     dto_of(&Env::new(lib, c), member, full)
@@ -1363,7 +1442,7 @@ fn dto_of(e: &Env, member: &str, full: bool) -> Option<Value> {
     match parse_member(member)? {
         Target::File(_, lid) => lib
             .view(lid)
-            .filter(|v| !matches!(v.kind, Kind::Unmatched))
+            .filter(|v| v.extra.is_some() || !matches!(v.kind, Kind::Unmatched))
             .map(|v| file_dto(e, &v, full)),
         Target::Series(_, show) => e.show(&show).map(|s| series_dto(e, s, full)),
         Target::Season(_, show, n) => e
@@ -1404,9 +1483,13 @@ pub fn file_path(lib: &Library, member: &str) -> Option<PathBuf> {
 /// A local image (poster, backdrop, logo) for any member kind.
 pub fn image_path(lib: &Library, member: &str, kind: &str, index: usize) -> Option<PathBuf> {
     let pick = |a: &nocturne_local::Art| match kind.to_ascii_lowercase().as_str() {
-        "primary" | "thumb" => a.poster.clone(),
+        "primary" => a.poster.clone(),
+        "thumb" => a.wide().or(a.poster.as_ref()).cloned(),
         "backdrop" if index == 0 => a.backdrop.clone(),
         "logo" => a.logo.clone(),
+        "banner" => a.banner.clone(),
+        "art" => a.clearart.clone(),
+        "disc" => a.disc.clone(),
         _ => None,
     };
     match parse_member(member)? {
@@ -1419,7 +1502,7 @@ pub fn image_path(lib: &Library, member: &str, kind: &str, index: usize) -> Opti
             let a = &cache.show(lib, &show)?.art;
             // `ParentThumbItemId` names the show for a landscape picture.
             (kind.eq_ignore_ascii_case("thumb"))
-                .then(|| a.backdrop.clone())
+                .then(|| a.wide().or(a.backdrop.as_ref()).cloned())
                 .flatten()
                 .or_else(|| pick(a))
         }
