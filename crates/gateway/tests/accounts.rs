@@ -413,3 +413,107 @@ async fn parental_limit_and_unrated_items_apply_to_library_folders() {
     assert_eq!(names("teen").await, ["Plain", "Small"]);
     g.st.stop();
 }
+
+/// Continue Watching lists each local title once, however the position got there (library state, gateway report, both), also when the title got provider ids (and so a new merged id) after the client reported it.
+#[tokio::test]
+async fn resume_lists_each_local_item_once() {
+    let g = start_with(vec![account(&alice_id(), "alice", true)]).await;
+    let media = g._d.path().join("media");
+    let movie = media.join("Big Movie (2001)");
+    let season = media.join("Some Show").join("Season 1");
+    std::fs::create_dir_all(&movie).unwrap();
+    std::fs::create_dir_all(&season).unwrap();
+    std::fs::write(movie.join("Big Movie (2001).mkv"), "m").unwrap();
+    for e in [9, 10] {
+        std::fs::write(season.join(format!("Some Show - S01E{e:02}.mkv")), "e").unwrap();
+    }
+    let index = g._d.path().join("index");
+    let scan = || {
+        let mut lib = nocturne_local::Library::open(&index).unwrap();
+        lib.scan(
+            std::slice::from_ref(&media),
+            &std::sync::atomic::AtomicBool::new(false),
+            |_| {},
+        )
+        .unwrap();
+        lib
+    };
+    let lib = scan();
+    let mut ids: Vec<_> = [nocturne_local::Kind::Movie, nocturne_local::Kind::Episode]
+        .into_iter()
+        .flat_map(|k| lib.items(k))
+        .map(|v| v.id)
+        .collect();
+    ids.sort();
+    assert_eq!(ids.len(), 3);
+    drop(lib);
+    g.st.set_upstreams(vec![Upstream {
+        id: SourceId(3),
+        label: "Local".into(),
+        kind: UpKind::Local {
+            roots: vec![media.clone()],
+            index: Some(index.clone()),
+        },
+        state: UpState::Ready,
+    }]);
+    let (_, tok) = g.login("alice", "d1").await;
+    let uid = alice_id();
+    let paths = [
+        "/UserItems/Resume".to_string(),
+        "/Items/Resume".to_string(),
+        format!("/Users/{uid}/Items/Resume"),
+    ];
+    let check = async |want: usize, what: &str| {
+        for p in &paths {
+            let (code, v) = g.call("GET", &tok, p, None).await;
+            assert_eq!(code, 200, "{v}");
+            let ids: Vec<&str> = v["Items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|i| i["Id"].as_str().unwrap())
+                .collect();
+            let mut u = ids.clone();
+            u.sort();
+            u.dedup();
+            assert_eq!((ids.len(), u.len()), (want, want), "{what} {p}: {v}");
+        }
+    };
+    // Two have a position in the library's own state.
+    let mut lib = scan();
+    lib.set_progress(ids[0], 60).unwrap();
+    lib.set_progress(ids[1], 60).unwrap();
+    drop(lib);
+    check(2, "library state").await;
+    // A client reports every item (the overlay knows them too).
+    let (_, all) = g
+        .call(
+            "GET",
+            &tok,
+            "/Items?Recursive=true&IncludeItemTypes=Movie,Episode",
+            None,
+        )
+        .await;
+    assert_eq!(all["Items"].as_array().unwrap().len(), 3);
+    for it in all["Items"].as_array().unwrap() {
+        let (code, _) = g
+            .call(
+                "POST",
+                &tok,
+                "/Sessions/Playing/Stopped",
+                Some(json!({"ItemId": it["Id"], "PositionTicks": 300_000_000i64})),
+            )
+            .await;
+        assert!(code < 300);
+    }
+    check(3, "reported").await;
+    // The files get provider ids (a rescan with an .nfo): the merged ids change, the reports stay under the old ones.
+    std::fs::write(
+        movie.join("Big Movie (2001).nfo"),
+        "<movie><uniqueid type=\"tmdb\">603</uniqueid></movie>",
+    )
+    .unwrap();
+    drop(scan());
+    check(3, "ids learned").await;
+    g.st.stop();
+}

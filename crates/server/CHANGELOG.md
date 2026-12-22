@@ -4,6 +4,9 @@ Changes to `nocturne-server`, released under tags `server-vX.Y.Z`. The desktop a
 
 ## [Unreleased]
 
+### Fixed
+- Gateway: Continue Watching (and favourites) listed a title twice when a client had reported its position under an older id than the one the list now shows (the title got provider ids after a rescan); the answer is now checked by the id it returns.
+
 ## [0.8.1] - 2026-12-22
 
 ### Added
