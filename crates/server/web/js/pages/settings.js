@@ -121,6 +121,8 @@ export async function render(view) {
   const thumbs = sw("generate_thumbnails", lib.generate_thumbnails !== false, "Generate thumbnails (uses CPU)");
   const thumbJobs = h("input", { type: "number", min: "1", max: "8", name: "thumbnail_jobs", value: lib.thumbnail_jobs ?? 1 });
   const thumbMb = h("input", { type: "number", min: "0", name: "thumbnail_budget_mb", value: lib.thumbnail_budget_mb ?? 2048 });
+  const trick = sw("trickplay", !!lib.trickplay, "Generate trickplay (uses a lot of CPU and disk)");
+  const trickMb = h("input", { type: "number", min: "0", name: "trickplay_budget_mb", value: lib.trickplay_budget_mb ?? 4096 });
   const auto = sw("auto_approve", config.requests?.auto_approve !== false, "Approve requests automatically");
 
   const form = h("form#settings-form.stack", { on: { submit: (ev) => {
@@ -137,7 +139,7 @@ export async function render(view) {
       dht: on(dht), lsd: on(lsd), upnp: on(upnp),
       max_active_downloads: Number(maxDl.value) || 0, max_active_seeds: Number(maxSeed.value) || 0,
     };
-    next.library = { ...next.library, generate_thumbnails: on(thumbs), thumbnail_jobs: Math.max(1, Number(thumbJobs.value) || 1), thumbnail_budget_mb: Math.max(0, Number(thumbMb.value) || 0) };
+    next.library = { ...next.library, generate_thumbnails: on(thumbs), thumbnail_jobs: Math.max(1, Number(thumbJobs.value) || 1), thumbnail_budget_mb: Math.max(0, Number(thumbMb.value) || 0), trickplay: on(trick), trickplay_budget_mb: Math.max(0, Number(trickMb.value) || 0) };
     next.requests = { ...next.requests, auto_approve: auto.querySelector("input").checked };
     act(save, async () => {
       await put("/config", next);
@@ -162,7 +164,10 @@ export async function render(view) {
   h("section.card.stack", h("h3", "Library pictures"),
     h("ul.plain.stack", h("li", thumbs)),
     h("div.form-grid", field("At once", thumbJobs, "ffmpeg runs one file at a time by default, at the lowest priority"), field("Disk budget (MB)", thumbMb, "0 = no limit")),
-    h("p.note", "Videos with no picture of their own get a frame cut from them: episode thumbnails and, for movies and shows, a backdrop. Nothing is written next to your media. Run it now under Scheduled tasks.")),
+    h("p.note", "Videos with no picture of their own get a frame cut from them: episode thumbnails and, for movies and shows, a backdrop. Nothing is written next to your media. Chapters get a small picture each. Run it now under Scheduled tasks."),
+    h("ul.plain.stack", h("li", trick)),
+    h("div.form-grid", field("Trickplay disk budget (MB)", trickMb, "0 = no limit")),
+    h("p.note", "Trickplay cuts a small frame every 10 seconds from every video, so players show a preview while you drag the seek bar. It reads each whole file, one at a time at the lowest priority, which takes hours on a big library, and the sheets take roughly 1 to 3 MB per film hour. Off by default; sheets stay in the server's data folder, never next to your media.")),
   h("section.card.stack", h("h3", "Requests"), auto));
 
   clear(view.body, form, h("p"), await metadataSection(view), accountSection(),

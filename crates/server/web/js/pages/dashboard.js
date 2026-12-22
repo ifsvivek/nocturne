@@ -3,7 +3,7 @@ import { get, getOr, post, onEvent } from "../api.js";
 import { historyRow } from "./history.js";
 import { artBanner } from "../metabanner.js";
 
-const JOBS = { rss_sync: "RSS sync", missing_search: "Search missing", upgrade_search: "Search upgrades", refresh_metadata: "Refresh metadata", library_scan: "Scan library folders", generate_thumbnails: "Generate thumbnails" };
+const JOBS = { rss_sync: "RSS sync", missing_search: "Search missing", upgrade_search: "Search upgrades", refresh_metadata: "Refresh metadata", library_scan: "Scan library folders", generate_thumbnails: "Generate thumbnails", generate_trickplay: "Generate trickplay" };
 const MODULES = { library: "Library manager", downloads: "Downloads", requests: "Requests", gateway: "Gateway", tunnel: "Remote access", discovery: "Discovery", sources: "Sources", storage: "Storage" };
 
 export async function render(view) {

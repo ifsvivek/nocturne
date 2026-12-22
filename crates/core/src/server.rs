@@ -51,6 +51,10 @@ pub struct LibraryConfig {
     pub thumbnail_jobs: u32,
     /// Most disk the generated pictures may take in MB, across libraries; 0 = no limit.
     pub thumbnail_budget_mb: u32,
+    /// Cut trickplay sheets (scrub previews, one frame every 10 s) from every video with ffmpeg, at the lowest priority, one file at a time. Uses a lot of CPU and disk, so it is off by default.
+    pub trickplay: bool,
+    /// Most disk the trickplay sheets may take in MB, across libraries; 0 = no limit.
+    pub trickplay_budget_mb: u32,
     /// Look for changes in the library folders (never writes to them).
     pub watch: bool,
     /// Seconds between two looks at the folders (clamped to 5..=3600).
@@ -64,6 +68,8 @@ impl Default for LibraryConfig {
             generate_thumbnails: true,
             thumbnail_jobs: 1,
             thumbnail_budget_mb: 2048,
+            trickplay: false,
+            trickplay_budget_mb: 4096,
             watch: true,
             watch_poll_secs: 30,
         }
@@ -621,16 +627,19 @@ pub enum Job {
     LibraryScan,
     /// Cut frames from videos that have no picture ([`LibraryConfig::generate_thumbnails`]).
     GenerateThumbnails,
+    /// Cut trickplay sheets from videos ([`LibraryConfig::trickplay`]).
+    GenerateTrickplay,
 }
 
 impl Job {
-    pub const ALL: [Job; 6] = [
+    pub const ALL: [Job; 7] = [
         Job::RssSync,
         Job::MissingSearch,
         Job::UpgradeSearch,
         Job::RefreshMetadata,
         Job::LibraryScan,
         Job::GenerateThumbnails,
+        Job::GenerateTrickplay,
     ];
 
     /// Seconds between runs.
@@ -640,7 +649,7 @@ impl Job {
             Job::MissingSearch => 24 * 3600,
             Job::UpgradeSearch => 24 * 3600,
             Job::RefreshMetadata => 12 * 3600,
-            Job::LibraryScan | Job::GenerateThumbnails => 6 * 3600,
+            Job::LibraryScan | Job::GenerateThumbnails | Job::GenerateTrickplay => 6 * 3600,
         }
     }
 
@@ -652,7 +661,8 @@ impl Job {
                 Job::RssSync
                 | Job::RefreshMetadata
                 | Job::LibraryScan
-                | Job::GenerateThumbnails => true,
+                | Job::GenerateThumbnails
+                | Job::GenerateTrickplay => true,
                 _ => now >= started + Job::RssSync.interval(),
             },
         }

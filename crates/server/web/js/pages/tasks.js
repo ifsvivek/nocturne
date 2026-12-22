@@ -31,6 +31,6 @@ export async function render(view) {
   }
   await load();
   let wait = null; // progress events come per file: refresh at most every 2 s
-  const stop = [onEvent("job", () => load().catch(() => {})), onEvent("module", (m) => { if (m?.kind === "thumbnails" && !wait) wait = setTimeout(() => { wait = null; load().catch(() => {}); }, 2000); })];
+  const stop = [onEvent("job", () => load().catch(() => {})), onEvent("module", (m) => { if ((m?.kind === "thumbnails" || m?.kind === "trickplay") && !wait) wait = setTimeout(() => { wait = null; load().catch(() => {}); }, 2000); })];
   return () => stop.forEach((f) => f && f());
 }

@@ -952,10 +952,14 @@ impl Engine {
                         None => sh.started + Job::RssSync.interval(),
                     },
                     running: running.contains(&j),
-                    progress: if j == Job::GenerateThumbnails {
-                        *sh.ext::<crate::thumbs::Progress>().0.lock().unwrap()
-                    } else {
-                        None
+                    progress: match j {
+                        Job::GenerateThumbnails => {
+                            *sh.ext::<crate::thumbs::Progress>().0.lock().unwrap()
+                        }
+                        Job::GenerateTrickplay => {
+                            *sh.ext::<crate::trickplay::Progress>().0.lock().unwrap()
+                        }
+                        _ => None,
                     },
                 }
             })
@@ -974,7 +978,11 @@ impl Engine {
                 Job::UpgradeSearch => me.sweep(sh, true).await,
                 Job::RefreshMetadata => me.refresh_all(sh).await,
                 Job::LibraryScan => me.scan_all(sh).await,
-                Job::GenerateThumbnails => me.generate_thumbnails(sh).await,
+                Job::GenerateThumbnails => {
+                    let r = me.generate_thumbnails(sh).await;
+                    me.generate_chapter_images(sh).await.and(r)
+                }
+                Job::GenerateTrickplay => me.generate_trickplay(sh).await,
             }
         })
         .await
@@ -1156,7 +1164,10 @@ impl Engine {
                 for j in Job::ALL {
                     let last = sh2.db.meta(&job_key(j)).ok().flatten();
                     if j.due(last, sh2.started, t) {
-                        if matches!(j, Job::LibraryScan | Job::GenerateThumbnails) {
+                        if matches!(
+                            j,
+                            Job::LibraryScan | Job::GenerateThumbnails | Job::GenerateTrickplay
+                        ) {
                             // A first scan of a big folder takes long (details, ffprobe): the other jobs do not wait for it.
                             let (me, sh) = (me.clone(), sh2.clone());
                             tokio::spawn(async move {

@@ -9,6 +9,7 @@
 //! (opt-in, see [`online`]) > file name. `ffprobe`
 //! (only when the caller asks via [`Library::probe`]) fills the runtime when nothing else has it.
 
+pub mod chapters;
 pub mod naming;
 pub mod nfo;
 pub mod online;
@@ -16,6 +17,7 @@ pub mod probe;
 mod scan;
 mod store;
 pub mod thumbs;
+pub mod trickplay;
 
 pub use naming::Parsed;
 pub use online::{Candidate, OnlineMeta, Person, Target, TargetKind};
@@ -691,6 +693,54 @@ impl Library {
         self.dir.join(thumbs::DIR)
     }
 
+    /// The cache key of one file (the name of its generated pictures).
+    pub fn file_key(&self, id: LocalId) -> Option<String> {
+        self.item(id)
+            .map(|i| thumbs::key(&i.path, i.size, i.mtime_ns))
+    }
+
+    /// Present video files that have been probed, for the chapter picture and trickplay jobs.
+    pub fn media_jobs(&self) -> Vec<chapters::MediaJob> {
+        self.index
+            .items
+            .iter()
+            .filter(|i| i.media == Media::Video && i.missing_since.is_none() && !i.unavailable)
+            .filter_map(|i| {
+                let p = i.probe.as_ref()?;
+                Some(chapters::MediaJob {
+                    key: thumbs::key(&i.path, i.size, i.mtime_ns),
+                    path: i.path.clone(),
+                    runtime_secs: p.runtime_secs?,
+                    video: p
+                        .streams
+                        .iter()
+                        .find(|s| s.kind == "video")
+                        .and_then(|s| Some((s.width?, s.height?))),
+                    chapters: p.chapters.clone().unwrap_or_default(),
+                })
+            })
+            .collect()
+    }
+
+    /// The picture of chapter `n` of a file, if the server's job cut it.
+    pub fn chapter_image(&self, id: LocalId, n: usize) -> Option<PathBuf> {
+        let p = chapters::image_path(&self.dir, &self.file_key(id)?, n);
+        p.is_file().then_some(p)
+    }
+
+    /// The finished trickplay sets of a file, by tile width.
+    pub fn trickplay_sets(&self, id: LocalId) -> Vec<(u32, trickplay::Info)> {
+        self.file_key(id)
+            .map(|k| trickplay::sets(&self.dir, &k))
+            .unwrap_or_default()
+    }
+
+    /// The sheet `n` of the set `width` of a file.
+    pub fn trickplay_sheet(&self, id: LocalId, width: u32, n: u32) -> Option<PathBuf> {
+        let p = trickplay::sheet_path(&self.dir, &self.file_key(id)?, width, n);
+        p.is_file().then_some(p)
+    }
+
     fn make_view_raw(&self, it: &Item) -> View {
         let mut v = View {
             id: it.id,
@@ -1219,7 +1269,11 @@ impl Library {
             .index
             .items
             .iter()
-            .filter(|i| i.probe.is_none() && i.missing_since.is_none() && !i.unavailable)
+            .filter(|i| {
+                i.probe.as_ref().is_none_or(|p| p.chapters.is_none())
+                    && i.missing_since.is_none()
+                    && !i.unavailable
+            })
             .filter(|i| i.media == Media::Video)
             .map(|i| i.id)
             .collect();
