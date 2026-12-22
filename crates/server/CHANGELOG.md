@@ -4,6 +4,8 @@ Changes to `nocturne-server`, released under tags `server-vX.Y.Z`. The desktop a
 
 ## [Unreleased]
 
+## [0.8.2] - 2026-12-22
+
 ### Fixed
 - Gateway: Continue Watching (and favourites) listed a title twice when a client had reported its position under an older id than the one the list now shows (the title got provider ids after a rescan); the answer is now checked by the id it returns.
 - Posters and details that never came: a title matched by hand now keeps the picked hit in the library's online index and has its details and artwork fetched right away and on every later refresh. A lookup that found nothing is asked again after 1 hour, then 6 hours, a day and weekly (it was cached for 30 days, and entries cached before are retried now). Every library gets its online index, the entries of shows and albums that left the library are dropped on the next scan, and saving a TMDB key asks again for everything that failed while there was none.
