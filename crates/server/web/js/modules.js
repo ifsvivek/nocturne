@@ -38,7 +38,7 @@ export function moduleBadge(m) {
   if (!m) return h("span.badge", "Not in this server");
   if (!m.enabled) return h("span.badge", "Off");
   if (m.error) return h("span.badge.danger", "Error");
-  return m.running ? h("span.badge.accent", "Running") : h("span.badge.warn", "Starting");
+  return m.running ? h("span.badge.ok", "Running") : h("span.badge.warn", "Starting");
 }
 
 const SECRET = /token|secret|password|passphrase|api_?key|^key$/i;

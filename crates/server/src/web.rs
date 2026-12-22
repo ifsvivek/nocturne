@@ -65,3 +65,31 @@ pub async fn serve(req: Request) -> Response {
             .into_response(),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The dashboard ships the generated design files (`python3 brand/gen_tokens.py` and `gen_marks.py` write both sides) and names no colour of its own.
+    #[test]
+    fn the_design_files_are_embedded_and_current() {
+        let text = |p: &str| std::str::from_utf8(file(p).expect(p).1).unwrap();
+        assert_eq!(
+            text("tokens.css"),
+            include_str!("../../../brand/tokens.css")
+        );
+        assert_eq!(text("js/look.js"), include_str!("../../../brand/look.js"));
+        assert_eq!(
+            text("favicon.svg"),
+            include_str!("../../../brand/svg/server-icon-small.svg")
+        );
+        for f in ["mark-disc.svg", "mark-beam.svg"] {
+            assert_eq!(file(f).unwrap().0, "image/svg+xml");
+        }
+        let css = text("app.css");
+        assert!(
+            !css.contains('#') && !css.contains("rgb(") && !css.contains("rgba("),
+            "raw colour in app.css"
+        );
+    }
+}

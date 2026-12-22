@@ -15,7 +15,7 @@ function stateOf(s) {
   if (!x.checked) return ["Not checked yet", ""];
   if (!x.reachable) return ["Unreachable", "danger"];
   if (!x.signed_in) return ["Sign-in expired", "warn"];
-  return ["Ready", "accent"];
+  return ["Ready", "ok"];
 }
 
 /** Add a server (`preset`: a server discovery found), or sign `src` in again. Resolves truthy once saved. */

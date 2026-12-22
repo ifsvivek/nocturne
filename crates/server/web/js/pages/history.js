@@ -3,8 +3,8 @@ import { get, getOr, del, onEvent } from "../api.js";
 
 const EVENTS = {
   grabbed: ["Grabbed", "accent"],
-  imported: ["Imported", "accent"],
-  upgraded: ["Upgraded", "accent"],
+  imported: ["Imported", "ok"],
+  upgraded: ["Upgraded", "ok"],
   import_failed: ["Import failed", "danger"],
   download_failed: ["Download failed", "danger"],
   removed: ["Removed", ""],

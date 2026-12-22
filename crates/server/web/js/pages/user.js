@@ -67,7 +67,7 @@ export async function render(view, id) {
     }, "Saved");
   } } },
   h("section.card.stack", h("h3", "Account"),
-    h("div.form-grid", field("Name", name), h("div.field", h("span", "Status"), h("div", u.disabled ? h("span.badge.danger", "Disabled") : h("span.badge.accent", "Active")))),
+    h("div.form-grid", field("Name", name), h("div.field", h("span", "Status"), h("div", u.disabled ? h("span.badge.danger", "Disabled") : h("span.badge.ok", "Active")))),
     h("dl.kv", h("dt", "Created"), h("dd", dateTime(u.created)), h("dt", "Last sign-in"), h("dd", u.last_login ? when(u.last_login) : "never"),
       h("dt", "Jellyfin user id"), h("dd.mono", u.jellyfin_id))),
   h("section.card.stack", h("h3", "Roles"),

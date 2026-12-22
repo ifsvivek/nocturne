@@ -148,7 +148,7 @@ export async function render(view) {
         h("td", h("span.badge", d.protocol === "usenet" ? "Newznab" : "Torznab")),
         h("td.hide-narrow", d.kinds.map(kindLabel).join(", ")),
         h("td.num.hide-narrow", d.priority),
-        h("td", d.enabled ? h("span.badge.accent", "On") : h("span.badge", "Off")),
+        h("td", d.enabled ? h("span.badge.ok", "On") : h("span.badge", "Off")),
         h("td.actions", test, " ", edit, " ", rm));
     });
     clear(view.body, h("div.stack",
