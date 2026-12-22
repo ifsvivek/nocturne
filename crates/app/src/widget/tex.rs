@@ -27,7 +27,7 @@ pub fn dots() -> Handle {
     Handle::from_rgba(W, H, buf)
 }
 
-/// Barely-there radial blue glow (smooth, so a low resolution scales cleanly).
+/// Barely-there radial accent glow (smooth, so a low resolution scales cleanly).
 pub fn glow() -> Handle {
     const W: u32 = 512;
     const H: u32 = 256;

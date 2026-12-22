@@ -1398,6 +1398,7 @@ impl App {
                 "Show one source or all",
             ),
             Slot::Avatar => self.avatar(),
+            Slot::Mark => crate::widget::text::mark(22.0),
             Slot::Icon { name, side, lit } => icon(
                 name,
                 f32::from(side),

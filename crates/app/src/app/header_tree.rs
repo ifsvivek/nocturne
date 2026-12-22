@@ -4,7 +4,6 @@ use super::home::HRow;
 use super::message::Message;
 use super::{App, GLOBALS};
 use crate::theme as t;
-use crate::widget::text::tracked;
 use nocturne_core::customize::HeaderAlign;
 use nocturne_core::unified::Link;
 use nocturne_style::{Doc, Id};
@@ -15,6 +14,8 @@ use std::collections::HashMap;
 pub enum Slot {
     Back,
     Forward,
+    /// The mark in front of the name.
+    Mark,
     Libraries {
         active: bool,
         focused: bool,
@@ -251,9 +252,12 @@ impl App {
             d.text(n, &self.brand_text(b));
             d.inline(n, &ty.css());
         } else {
+            let m = d.add(brand, "div.slot");
+            d.inline(m, "width: 22px; height: 22px");
+            slots.push((m, Slot::Mark));
             let n = d.add(brand, "div.header-wordmark");
-            d.text(n, &tracked("Nocturne"));
-            d.inline(n, &format!("font-size: {}", px(t::CAPTION + 1.0)));
+            d.text(n, "NOCTURNE");
+            d.inline(n, &format!("font-size: {}", px(t::BODY)));
         }
         let nav = d.add(
             left,

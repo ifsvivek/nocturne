@@ -2592,7 +2592,7 @@ impl App {
 
     fn splash(&self, title: &str, body: &str, retry: bool) -> Element<'_, Message> {
         let mut v: Vec<Element<Message>> = vec![
-            wordmark(t::DISPLAY).into(),
+            wordmark(t::DISPLAY),
             label("Your media. Your night.").into(),
             space().height(t::S6).into(),
             text(title.to_string())
@@ -2626,7 +2626,7 @@ impl App {
 
     fn connecting(&self) -> Element<'_, Message> {
         self.centered(vec![
-            wordmark(t::DISPLAY).into(),
+            wordmark(t::DISPLAY),
             label("Connecting")
                 .color(iced::Color {
                     a: pulse(self.now, 1600),

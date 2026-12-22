@@ -9,7 +9,7 @@ page { display: flex; flex-direction: column; background: var(--nocturne-bg, tra
 .header-left { display: flex; flex-direction: row; align-items: center; flex: 1; gap: 32px; min-width: 0; }
 .header-brand { display: flex; flex-direction: row; align-items: center; gap: 4px; flex: none; }
 .header-name { font-weight: 700; font-size: 16px; }
-.header-wordmark { font-weight: 700; font-size: 13px; }
+.header-wordmark { font-weight: 800; font-size: 15px; }
 .header-nav { display: flex; flex-direction: row; align-items: center; gap: 4px; flex: 1; min-width: 0; overflow-x: scroll; }
 .header-nav-center { justify-content: center; }
 .header-link { position: relative; display: flex; flex-direction: row; align-items: center; flex: none; padding: 0 12px; gap: 8px; color: var(--nocturne-text-secondary); font-weight: 500; }

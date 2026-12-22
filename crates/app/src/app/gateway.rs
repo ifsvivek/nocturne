@@ -887,7 +887,7 @@ impl App {
         let (dot, line) = match (&self.gw.status, &self.gw.note, g.enabled) {
             (Some(st), _, _) => match &st.error {
                 Some(e) => (t::danger(), format!("Not listening: {e}")),
-                None => (t::accent(), format!("Online at {}", st.address)),
+                None => (t::OK, format!("Online at {}", st.address)),
             },
             (None, Some(n), _) => (t::danger(), n.clone()),
             (None, None, true) => (t::text_secondary(), "Starting".to_string()),
