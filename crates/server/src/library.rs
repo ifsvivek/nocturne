@@ -111,8 +111,9 @@ pub struct Engine {
     pub wake: tokio::sync::Notify,
     /// One library scan at a time.
     pub(crate) scan: tokio::sync::Mutex<()>,
-    /// A background probe of file streams runs (one at a time).
-    pub(crate) probing: std::sync::atomic::AtomicBool,
+    /// Libraries whose files are being probed in the background, and the gate that lets one library probe at a time.
+    pub(crate) probing: Mutex<HashSet<u64>>,
+    pub(crate) probe_gate: tokio::sync::Mutex<()>,
 }
 
 impl Engine {
@@ -125,7 +126,8 @@ impl Engine {
             running: Mutex::default(),
             wake: tokio::sync::Notify::new(),
             scan: tokio::sync::Mutex::new(()),
-            probing: Default::default(),
+            probing: Mutex::default(),
+            probe_gate: tokio::sync::Mutex::new(()),
         })
     }
 
@@ -1372,6 +1374,28 @@ fn block(sh: &Shared, g: &Grab, reason: &str) -> Res<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `units_of`, `unit_counts` and `count` read a stored unit's bytes without parsing it: the `title` field near the start, a `file` that is last. A change to `Unit` that moves either must fail here.
+    #[test]
+    fn a_stored_unit_keeps_its_title_first_and_its_file_last() {
+        let mut u = crate::fake::unit("Chapter 1", Some(1), Some(1), "2020-01-01");
+        (u.id, u.title) = (7, 4242);
+        let none = serde_json::to_vec(&u).unwrap();
+        assert_eq!(crate::db::field_u64(&none, "title"), Some(4242));
+        assert!(none.ends_with(b"\"file\":null}"));
+        u.file = Some(nocturne_core::server::FileRecord {
+            paths: vec!["/m/a.mkv".into()],
+            quality: Default::default(),
+            revision: 0,
+            size: 1,
+            release: "a.mkv".into(),
+            imported: 1,
+            found: true,
+        });
+        let some = serde_json::to_vec(&u).unwrap();
+        assert_eq!(crate::db::field_u64(&some, "title"), Some(4242));
+        assert!(!some.ends_with(b"\"file\":null}"));
+    }
 
     #[test]
     fn only_a_verified_copy_is_deleted_never_a_hardlink() {

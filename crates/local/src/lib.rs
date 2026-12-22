@@ -593,9 +593,12 @@ impl Library {
     /// Forget every missing file now, with its overrides and state. Returns how many.
     pub fn purge_missing(&mut self) -> Result<usize, Error> {
         let n = self.purge(|_| true)?;
-        self.derive();
-        self.save_index()?;
-        self.online_reconcile()?;
+        // Nothing missing: nothing to write (a server scan calls this after every scan).
+        if n > 0 {
+            self.derive();
+            self.save_index()?;
+            self.online_reconcile()?;
+        }
         Ok(n)
     }
 
@@ -630,6 +633,12 @@ impl Library {
                 .roots
                 .iter()
                 .any(|r| r.path == it.root && !r.available)
+    }
+
+    /// Write the index now (the cost of a save at this library's size, for the scale benchmark).
+    #[doc(hidden)]
+    pub fn write_index(&self) -> Result<(), Error> {
+        self.save_index()
     }
 
     fn save_index(&self) -> Result<(), Error> {
@@ -1139,11 +1148,41 @@ impl Library {
         out
     }
 
-    fn episode_views<'a>(&'a self, show: &'a str) -> impl Iterator<Item = View> + 'a {
-        let key = fold(show);
-        self.views().filter(move |v| {
-            v.kind == Kind::Episode && v.show.as_deref().is_some_and(|s| fold(s) == key)
-        })
+    /// The files of each show by its folded name, found on the first per-show question after a change (`derive` forgets it): `seasons`, `episodes`, `season_poster` and the nfo lookups then read one show's files instead of every file of the library (0.2 s at 150,000 files).
+    fn show_files(&self, show: &str) -> &[usize] {
+        self.groups
+            .by_show
+            .get_or_init(|| {
+                let mut m: HashMap<String, Vec<usize>> = HashMap::new();
+                for (n, it) in self.index.items.iter().enumerate() {
+                    let maybe = matches!(it.parsed, Parsed::Episode { .. })
+                        || self.overrides.items.contains_key(&it.id);
+                    if !maybe {
+                        continue;
+                    }
+                    let v = self.make_view_raw(it);
+                    if let (Kind::Episode, Some(s)) = (v.kind, &v.show) {
+                        m.entry(fold(s)).or_default().push(n);
+                    }
+                }
+                m
+            })
+            .get(&fold(show))
+            .map_or(&[], Vec::as_slice)
+    }
+
+    /// Browsable files of one show, the way [`Library::live`] lists them.
+    fn show_items<'a>(&'a self, show: &str) -> impl Iterator<Item = &'a Item> + 'a {
+        self.show_files(show)
+            .iter()
+            .map(|&n| &self.index.items[n])
+            .filter(|i| i.missing_since.is_none() && self.in_roots(i) && self.is_title(i))
+    }
+
+    fn episode_views<'a>(&'a self, show: &str) -> impl Iterator<Item = View> + 'a {
+        self.show_items(show)
+            .map(|i| self.make_view(i))
+            .filter(|v| v.kind == Kind::Episode)
     }
 
     pub fn seasons(&self, show: &str) -> Vec<u32> {
@@ -1164,12 +1203,9 @@ impl Library {
 
     /// Poster for one season of a series, if a `seasonNN-poster.jpg` sidecar exists.
     pub fn season_poster(&self, show: &str, season: u32) -> Option<PathBuf> {
-        let key = fold(show);
-        self.index
-            .items
+        self.show_files(show)
             .iter()
-            .filter(|i| self.make_view(i).show.is_some_and(|s| fold(&s) == key))
-            .filter_map(|i| naming::show_dir(&i.path))
+            .filter_map(|&n| naming::show_dir(&self.index.items[n].path))
             .find_map(|d| self.show_at(d)?.season_posters.get(&season).cloned())
     }
 
@@ -1270,13 +1306,8 @@ impl Library {
     }
 
     fn show_info(&self, show: &str) -> Option<&ShowInfo> {
-        let key = fold(show);
-        self.live().into_iter().find_map(|(v, it)| {
-            (v.kind == Kind::Episode && v.show.as_deref().is_some_and(|s| fold(s) == key))
-                .then(|| naming::show_dir(&it.path))
-                .flatten()
-                .and_then(|d| self.show_at(d))
-        })
+        self.show_items(show)
+            .find_map(|it| self.show_at(naming::show_dir(&it.path)?))
     }
 
     /// `tvshow.nfo` of a series (`Series::show`).

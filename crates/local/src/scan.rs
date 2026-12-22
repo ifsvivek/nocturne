@@ -791,7 +791,9 @@ pub(crate) fn scan(
         .map(|(i, it)| (it.path.clone(), i))
         .collect();
     // A readable root can still be an unplugged drive's empty mountpoint: judge it before trusting the walk.
-    let mut dirty = false;
+    // An index of an older format is written again in the current one.
+    let mut dirty = std::mem::replace(&mut index.version, crate::store::INDEX_VERSION)
+        != crate::store::INDEX_VERSION;
     let old_roots = std::mem::take(&mut index.roots);
     for (ri, p) in roots.iter().enumerate() {
         let indexed = index.items.iter().filter(|i| i.root == *p).count();

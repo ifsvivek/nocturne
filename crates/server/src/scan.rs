@@ -495,6 +495,29 @@ fn assign(e: &Engine, kind: MediaKind, units: &mut [Unit], files: &[ScannedFile]
     changed
 }
 
+/// `ffprobe` of one file at the lowest priority; `None` when it cannot read it.
+async fn probe_low(path: &Path) -> Option<nocturne_local::Probe> {
+    let out = crate::thumbs::tool("ffprobe")
+        .args([
+            "-v",
+            "quiet",
+            "-print_format",
+            "json",
+            "-show_format",
+            "-show_streams",
+            "-show_chapters",
+            "--",
+        ])
+        .arg(path)
+        .output()
+        .await
+        .ok()?;
+    out.status
+        .success()
+        .then(|| nocturne_local::probe::parse(&String::from_utf8_lossy(&out.stdout)))
+        .flatten()
+}
+
 /// The folder fingerprint plus the naming rules: either changing means a scan.
 fn signature(root: &Path) -> Option<u64> {
     nocturne_local::tree_signature(root)
@@ -791,14 +814,14 @@ impl Engine {
         Ok(sum)
     }
 
-    /// Probe the streams of the files that have no probe yet, in the background and one file at a time (ffprobe is a child process; nothing waits for it and no lock is held while it runs). What was probed is written into the index under the scan lock, when a minute has passed and at the end. When something was probed, the library's change signature is forgotten, so the next change check scans again and the files get the quality their picture height says.
+    /// Probe the streams of the files that have no probe yet, in the background: one library at a time, one file at a time, at the lowest CPU and disk priority (the same ffprobe the thumbnails use), with no lock held while it runs. What was probed is written into the index under the scan lock, when a minute has passed and at the end. When something was probed, the library's change signature is forgotten, so the next change check scans again and the files get the quality their picture height says. (Thumbnails and trickplay probe a file themselves when they need its length, so they do not wait for this.)
     fn probe_later(self: &Arc<Self>, sh: &Shared, id: u64, b: LocalBackend) {
-        use std::sync::atomic::Ordering::SeqCst;
-        if self.probing.swap(true, SeqCst) {
+        if !self.probing.lock().unwrap().insert(id) {
             return;
         }
         let (me, sh) = (self.clone(), sh.clone());
         tokio::spawn(async move {
+            let _gate = me.probe_gate.lock().await;
             let todo = if nocturne_local::probe::available() {
                 b.with(|l| l.probe_todo())
             } else {
@@ -808,11 +831,7 @@ impl Engine {
             let (mut n, mut done) = (0, vec![]);
             let mut saved = std::time::Instant::now();
             for (fid, path) in todo {
-                let p = tokio::task::spawn_blocking(move || nocturne_local::probe::probe(&path))
-                    .await
-                    .ok()
-                    .flatten();
-                if let Some(p) = p {
+                if let Some(p) = probe_low(&path).await {
                     done.push((fid, p));
                 }
                 if saved.elapsed().as_secs() >= 60 {
@@ -821,7 +840,7 @@ impl Engine {
                 }
             }
             n += me.store_probes(&sh, id, done).await;
-            me.probing.store(false, SeqCst);
+            me.probing.lock().unwrap().remove(&id);
             if n > 0 {
                 let _ = sh.db.set_meta(&sig_key(id), 0);
             }

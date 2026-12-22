@@ -117,7 +117,21 @@ fn list_all(f: &Fx) -> usize {
     f.sh.db.all::<Title>().unwrap().len()
 }
 
-async fn run(s: Shape, bound: Option<f64>) {
+/// Milliseconds of the steps that must stay linear in the size of the library.
+#[derive(Debug)]
+struct Steps {
+    movies: f64,
+    shows: f64,
+    rescan: f64,
+    list: f64,
+    page: f64,
+}
+
+fn ms(d: std::time::Duration) -> f64 {
+    d.as_secs_f64() * 1000.0
+}
+
+async fn run(s: Shape, print: bool) -> Steps {
     let f = fx();
     provider(&f, &s);
     let (_, _) = timed(&format!("generate {} files", s.files()), || {
@@ -127,36 +141,41 @@ async fn run(s: Shape, bound: Option<f64>) {
     let shows = library(&f, "Shows", MediaKind::Series, f.media.join("Shows"));
     let t = std::time::Instant::now();
     let sum = f.e.scan_library(&f.sh, movies).await.unwrap();
-    println!(
-        "SCALE {:<34} {:>9.1} ms ({} titles added)",
-        "cold scan, movies",
-        t.elapsed().as_secs_f64() * 1e3,
-        sum.titles_added
-    );
-    assert_eq!(sum.unmatched, 0);
+    let cold_movies = t.elapsed();
+    if print {
+        println!(
+            "SCALE {:<34} {:>9.1} ms ({} titles added)",
+            "cold scan, movies",
+            ms(cold_movies),
+            sum.titles_added
+        );
+    }
+    assert_eq!((sum.unmatched, sum.titles_added), (0, s.movies));
     let t = std::time::Instant::now();
     let sum = f.e.scan_library(&f.sh, shows).await.unwrap();
-    let cold = t.elapsed();
-    println!(
-        "SCALE {:<34} {:>9.1} ms ({} titles added)",
-        "cold scan, shows",
-        cold.as_secs_f64() * 1e3,
-        sum.titles_added
-    );
+    let cold_shows = t.elapsed();
+    if print {
+        println!(
+            "SCALE {:<34} {:>9.1} ms ({} titles added)",
+            "cold scan, shows",
+            ms(cold_shows),
+            sum.titles_added
+        );
+    }
     assert_eq!(sum.titles_added, s.shows);
     let t = std::time::Instant::now();
     let same = !f.e.needs_scan(&f.sh, movies, false).await.unwrap();
-    let check = t.elapsed();
-    println!(
-        "SCALE {:<34} {:>9.1} ms",
-        "change check (needs_scan)",
-        check.as_secs_f64() * 1e3
-    );
+    if print {
+        println!(
+            "SCALE {:<34} {:>9.1} ms",
+            "change check (needs_scan)",
+            ms(t.elapsed())
+        );
+    }
     assert!(same, "nothing changed");
     for i in 0..50 {
         extra_movie(&f.media, i, "x");
     }
-    // The new films live in the same folder tree the generator used.
     {
         let mut h = f.meta.hits.lock().unwrap();
         for i in 0..50 {
@@ -167,12 +186,14 @@ async fn run(s: Shape, bound: Option<f64>) {
     assert!(f.e.needs_scan(&f.sh, movies, false).await.unwrap());
     let t = std::time::Instant::now();
     let sum = f.e.scan_library(&f.sh, movies).await.unwrap();
-    let plus = t.elapsed();
-    println!(
-        "SCALE {:<34} {:>9.1} ms",
-        "rescan, 50 films added",
-        plus.as_secs_f64() * 1e3
-    );
+    let rescan = t.elapsed();
+    if print {
+        println!(
+            "SCALE {:<34} {:>9.1} ms",
+            "rescan, 50 films added",
+            ms(rescan)
+        );
+    }
     assert_eq!(sum.titles_added, 50);
     let (n, _) = timed("titles list (old way: all units)", || list_all(&f));
     assert_eq!(n, s.movies + 50 + s.shows);
@@ -181,19 +202,21 @@ async fn run(s: Shape, bound: Option<f64>) {
         Engine::title_rows(&f.sh, &q).unwrap()
     });
     assert_eq!((total, rows.len()), (n, n));
-    let kib = |v: &serde_json::Value| v.to_string().len() / 1024;
-    println!(
-        "SCALE titles json: all {n} titles {} KiB, a page of 96 {} KiB",
-        kib(&serde_json::to_value(&rows).unwrap()),
-        kib(&serde_json::to_value(&rows[..96.min(n)]).unwrap())
-    );
+    if print {
+        let kib = |v: &serde_json::Value| v.to_string().len() / 1024;
+        println!(
+            "SCALE titles json: all {n} titles {} KiB, a page of 96 {} KiB",
+            kib(&serde_json::to_value(&rows).unwrap()),
+            kib(&serde_json::to_value(&rows[..96.min(n)]).unwrap())
+        );
+    }
     let q = TitleQuery {
         sort: Some("name".into()),
         limit: Some(60),
-        offset: Some(120),
+        offset: Some(120.min(n - 60)),
         ..Default::default()
     };
-    let ((total, rows), _) = timed("titles page (60, by name)", || {
+    let ((total, rows), page) = timed("titles page (60, by name)", || {
         Engine::title_rows(&f.sh, &q).unwrap()
     });
     assert_eq!((total, rows.len()), (n, 60));
@@ -213,27 +236,46 @@ async fn run(s: Shape, bound: Option<f64>) {
             .into_iter()
             .find(|t| t.kind == MediaKind::Series)
             .unwrap();
-    let (_, page) = timed("one show's page (detail)", || {
+    timed("one show's page (detail)", || {
         Engine::detail(&f.sh, first.id).unwrap().unwrap()
     });
-    println!("SCALE peak RSS {} MiB", peak_rss_mib());
-    if let Some(k) = bound {
-        let ms = |d: std::time::Duration| d.as_secs_f64() * 1000.0;
-        assert!(ms(cold) < 120_000.0 * k, "cold scan {cold:?}");
-        assert!(ms(check) < 5_000.0 * k, "change check {check:?}");
-        assert!(ms(plus) < 60_000.0 * k, "rescan with new files {plus:?}");
-        assert!(ms(list) < 10_000.0 * k, "list {list:?}");
-        assert!(ms(page) < 10_000.0 * k, "title page {page:?}");
+    if print {
+        println!("SCALE peak RSS {} MiB", peak_rss_mib());
+    }
+    Steps {
+        movies: ms(cold_movies),
+        shows: ms(cold_shows),
+        rescan: ms(rescan),
+        list: ms(list),
+        page: ms(page),
     }
 }
 
+/// Eight times the titles must cost about eight times, not sixty-four: the library manager's steps are compared at two sizes, so a slow machine does not fail it and a step that reads every title for every folder does.
 #[tokio::test(flavor = "multi_thread")]
-async fn small_server_library_stays_fast() {
-    run(Shape::SMALL, Some(1.0)).await;
+async fn a_library_eight_times_the_size_costs_about_eight_times() {
+    let shape = |n: usize| Shape {
+        movies: n * 8,
+        shows: n,
+        seasons: 3,
+        episodes: 4,
+    };
+    let (a, b) = (run(shape(12), false).await, run(shape(96), false).await);
+    let check = |name: &str, a: f64, b: f64| {
+        assert!(
+            b < 25.0 * a + 100.0,
+            "{name}: {a:.1} ms at 96 films and 12 shows but {b:.1} ms at 768 and 96 (more than the size explains)"
+        );
+    };
+    check("cold scan of films", a.movies, b.movies);
+    check("cold scan of shows", a.shows, b.shows);
+    check("rescan with new films", a.rescan, b.rescan);
+    check("titles list", a.list, b.list);
+    check("titles page", a.page, b.page);
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "benchmark: NOCTURNE_SCALE=full cargo test -p nocturne-server --release --test scale -- --ignored --nocapture"]
+#[ignore = "benchmark: NOCTURNE_SCALE=full cargo test -p nocturne-server --release --test scale big_server -- --ignored --nocapture"]
 async fn big_server_library_timings() {
-    run(Shape::from_env(), None).await;
+    run(Shape::from_env(), true).await;
 }

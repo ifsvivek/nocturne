@@ -18,6 +18,8 @@ pub(crate) struct Groups {
     files: HashMap<LocalId, Arc<Vec<Vec<LocalId>>>>,
     /// Position of each show folder in `Index::shows`.
     pub(crate) show_idx: HashMap<PathBuf, usize>,
+    /// Indices of the files of each show by folded name; built on first use (see `Library::show_files`).
+    pub(crate) by_show: std::sync::OnceLock<HashMap<String, Vec<usize>>>,
 }
 
 /// One version of a film or episode ([`Library::versions`]).

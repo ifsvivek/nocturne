@@ -6,7 +6,8 @@ use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::{fs, io::Write, path::Path};
 
-pub const INDEX_VERSION: u32 = 1;
+/// 2: the index leaves out empty fields (`null`, `false`, empty art) and is written as compact JSON. A version 1 file loads as it is; a build that only knows 1 refuses a 2 instead of failing on a missing field.
+pub const INDEX_VERSION: u32 = 2;
 
 /// Write `bytes` to `path` via a temp file in the same directory, then rename over the target.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), Error> {
@@ -102,6 +103,8 @@ pub fn migrate(mut v: Value) -> Result<Value, Error> {
         o.insert("next_id".into(), json!(next));
         o.insert("version".into(), json!(1));
     }
+    // 1 to 2 changed only how the file is written: every field a version 1 file has is still read.
+    v["version"] = json!(INDEX_VERSION);
     Ok(v)
 }
 
@@ -110,10 +113,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn migrates_v0_to_v1() {
+    fn migrates_v0_to_the_current_version() {
         let old = json!({"items": [{"id": 4}, {"id": 9}]});
         let new = migrate(old).unwrap();
-        assert_eq!(new["version"], 1);
+        assert_eq!(new["version"], INDEX_VERSION);
         assert_eq!(new["next_id"], 10);
         assert_eq!(new["roots"], json!([]));
         assert_eq!(new["items"].as_array().unwrap().len(), 2);
@@ -132,7 +135,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let p = d.path().join("index.json");
         assert_eq!(load_index::<Doc>(&p).unwrap(), None);
-        let doc = json!({"version": 1, "items": [{"id": 1}, {"id": 2}]});
+        let doc = json!({"version": INDEX_VERSION, "items": [{"id": 1}, {"id": 2}]});
         save(&p, &doc).unwrap();
         assert_eq!(load_index::<Doc>(&p).unwrap().unwrap().items.len(), 2);
         save_compact(&p, &doc).unwrap();
@@ -140,7 +143,15 @@ mod tests {
         assert_eq!(load_index::<Doc>(&p).unwrap().unwrap().items.len(), 2);
         // A file from before versions existed is migrated on the way in.
         fs::write(&p, r#"{"items": [{"id": 4}]}"#).unwrap();
-        assert_eq!(load_index::<Doc>(&p).unwrap().unwrap().version, 1);
+        assert_eq!(
+            load_index::<Doc>(&p).unwrap().unwrap().version,
+            INDEX_VERSION
+        );
+        fs::write(&p, r#"{"version": 1, "items": [{"id": 4}]}"#).unwrap();
+        assert_eq!(
+            load_index::<Doc>(&p).unwrap().unwrap().version,
+            INDEX_VERSION
+        );
         fs::write(&p, r#"{"version": 99}"#).unwrap();
         assert!(matches!(load_index::<Doc>(&p), Err(Error::NewerSchema(99))));
     }
