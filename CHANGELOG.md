@@ -5,6 +5,7 @@ All notable changes to the desktop app (`nocturne`, tags `app-vX.Y.Z`) are docum
 ## [Unreleased]
 
 ### Added
+- Player: "Skip Intro" and "Skip Credits" also appear for files with no server segments (local folders), read from chapter names such as Intro, Opening, Recap, Credits and Ending. Scrub previews and server segments of a NOCTURNE server (chapters, trickplay) work through the existing player code.
 - Local folders: the `.nfo` reader keeps the full Kodi / Jellyfin-style record: cast with roles, order and photos (`.actors/<Name>.jpg` is linked, never copied), directors, writers, studios, networks, taglines, tags, premiered / aired / end dates, status, collection (`<set>`), original and sort titles, all ratings with votes and the critic score, more ids (`tvmaze`, ...), episode and display numbering; `tvshow.nfo` carries the same series-level data and a `season.nfo` in a season folder is read too. HTML in plots is dropped and paragraphs kept; a malformed, non-UTF-8 or over 2 MB `.nfo` is skipped with a warning and never fails the scan. An index is parsed again by the next scan.
 
 ### Fixed
