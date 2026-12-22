@@ -62,6 +62,33 @@ fn fill_css(f: &cz::Fill) -> String {
     }
 }
 
+/// The stand-in fill of art a title does not have: a dark gradient tinted by a hue from its name.
+fn tint_fill(title: &str) -> String {
+    let hue = nocturne_core::source::title_hue(title) as f32;
+    let rgb = |l: f32| {
+        // HSL to RGB at saturation 0.45.
+        let (s, h) = (0.45_f32, hue / 60.0);
+        let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
+        let x = c * (1.0 - (h % 2.0 - 1.0).abs());
+        let (r, g, b) = match h as u32 {
+            0 => (c, x, 0.0),
+            1 => (x, c, 0.0),
+            2 => (0.0, c, x),
+            3 => (0.0, x, c),
+            4 => (x, 0.0, c),
+            _ => (c, 0.0, x),
+        };
+        let m = l - c / 2.0;
+        t::css_color(iced::Color {
+            r: r + m,
+            g: g + m,
+            b: b + m,
+            a: 1.0,
+        })
+    };
+    format!("linear-gradient(162deg, {}, {})", rgb(0.3), rgb(0.1))
+}
+
 fn rgba(c: cz::Color) -> String {
     let [r, g, b, a] = c.to_f32();
     t::css_color(iced::Color { r, g, b, a })
@@ -231,12 +258,17 @@ impl App {
         tree.doc.attr(hero, "data-kind", kind_attr(m.kind));
         tree.doc.attr(hero, "data-region", "ready");
         let a = tree.doc.add(hero, "div.hero-art");
-        tree.doc.add(a, "div.hero-fill");
+        let fill = tree.doc.add(a, "div.hero-fill");
+        let pic = self.pic(m, art, w as u32);
+        if matches!(pic, Pic::Missing) {
+            tree.doc
+                .inline(fill, &format!("background: {}", tint_fill(&m.title)));
+        }
         Self::pic_node(
             tree,
             a,
             "img.hero-img",
-            &self.pic(m, art, w as u32),
+            &pic,
             self.pic_keys(m, art, w as u32),
         );
         // The slide that is leaving, over the new picture: built opaque, faded out by an in-place edit (`hero_settle`).
@@ -586,6 +618,8 @@ impl App {
                         super::cells::episode_line(m, g.look.episode_format)
                     },
                 )
+            } else if matches!(k, HRow::Latest(_)) {
+                (m.title.clone(), super::cells::latest_caption(m))
             } else {
                 (m.title.clone(), super::cells::caption(m))
             };
@@ -768,8 +802,9 @@ pub(super) fn card_doc(d: &mut Doc, parent: Id, g: &Geo, c: &CardIn) -> CardNode
             }
             Pic::Missing => {
                 let i = crate::widget::text::initial(&c.title);
+                let n = d.add(img, "div.card-initial");
+                d.inline(n, &format!("background: {}", tint_fill(&c.title)));
                 if !i.is_empty() {
-                    let n = d.add(img, "div.card-initial");
                     let g = d.add(n, "span.card-initial-glyph");
                     d.text(g, &i);
                 }

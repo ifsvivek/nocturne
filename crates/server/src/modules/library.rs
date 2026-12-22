@@ -155,7 +155,11 @@ fn count_missing_art(sh: &Shared) -> u64 {
                 .iter()
                 .filter(|v| v.art.poster.is_none())
                 .count();
-            let shows = lib.series().iter().filter(|s| s.art.poster.is_none()).count();
+            let shows = lib
+                .series()
+                .iter()
+                .filter(|s| s.art.poster.is_none())
+                .count();
             (movies + shows) as u64
         })
         .sum()
@@ -168,7 +172,11 @@ async fn metadata(State(sh): State<Shared>) -> ApiResult<MetaState> {
         let configured = e.meta.tmdb_key().is_some();
         MetaState {
             tmdb_configured: configured,
-            missing_art: if configured { 0 } else { count_missing_art(&sh2) },
+            missing_art: if configured {
+                0
+            } else {
+                count_missing_art(&sh2)
+            },
         }
     })
     .await
@@ -203,12 +211,11 @@ struct MetaTest {
     tmdb_key: Option<String>,
 }
 
-async fn test_metadata(
-    State(sh): State<Shared>,
-    b: Option<Json<MetaTest>>,
-) -> ApiResult<Value> {
+async fn test_metadata(State(sh): State<Shared>, b: Option<Json<MetaTest>>) -> ApiResult<Value> {
     let e = eng(&sh)?;
-    let given = b.and_then(|b| b.0.tmdb_key).filter(|k| !k.trim().is_empty());
+    let given = b
+        .and_then(|b| b.0.tmdb_key)
+        .filter(|k| !k.trim().is_empty());
     let e2 = e.clone();
     let key = match given {
         Some(k) => Some(k.trim().to_string()),

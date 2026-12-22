@@ -142,11 +142,7 @@ async fn from_server(
 
 /// A 2:3 poster for a title with no artwork: a colour from a hash of the name, the title's initial and its name. SVG, so clients that cannot draw it keep showing nothing, as before.
 pub fn placeholder_svg(title: &str) -> String {
-    let mut h = 0xcbf29ce484222325u64;
-    for b in nocturne_local::fold(title).bytes() {
-        h = (h ^ u64::from(b)).wrapping_mul(0x100000001b3);
-    }
-    let hue = h % 360;
+    let hue = nocturne_core::source::title_hue(title);
     let initial = title
         .chars()
         .find(|c| c.is_alphanumeric())
