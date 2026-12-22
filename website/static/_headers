@@ -84,3 +84,9 @@
 /repo/rpm/repodata/repomd.xml*
   ! Cache-Control
   Cache-Control: no-cache, no-transform
+
+# The installer script (a copy of scripts/get-nocturne.sh; the tests keep them equal). Plain text, never cached stale.
+/install.sh
+  ! Cache-Control
+  Cache-Control: no-cache, no-transform
+  Content-Type: text/plain; charset=utf-8
