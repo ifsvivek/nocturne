@@ -4,7 +4,8 @@
 #   scripts/remote-ci.sh cargo test -p nocturne-local --locked
 #   scripts/remote-ci.sh --pull <path-in-tree> <local-dir>     fetch files (screenshots, build output) back
 # The working tree is copied to ~/nocturne-ci/<dir name>/ on the server (rsync; target/, dist/, keys/ and node_modules are never sent) and the
-# command runs there with one shared cargo target. NOCTURNE_REMOTE overrides the host (default user@server2, key login).
+# command runs there with its own cargo target (~/nocturne-ci/target-<dir name>: a target shared between differing trees mixed up old and new
+# builds of the same crate, which broke doc tests). NOCTURNE_REMOTE overrides the host (default user@server2, key login).
 set -euo pipefail
 REMOTE=${NOCTURNE_REMOTE:-user@server2}
 here=$(cd "$(dirname "$0")/.." && pwd)
@@ -31,7 +32,7 @@ cmd=${*:-scripts/ci-checks.sh}
 ssh "${ssh_opts[@]}" "$REMOTE" 'bash -s' <<EOF
 set -euo pipefail
 cd "\$HOME/$dest"
-export CARGO_TARGET_DIR="\$HOME/nocturne-ci/target" CARGO_TERM_COLOR=never NOCTURNE_SKIP_LIVE_PLAYERS=1
+export CARGO_TARGET_DIR="\$HOME/nocturne-ci/target-$name" CARGO_TERM_COLOR=never NOCTURNE_SKIP_LIVE_PLAYERS=1
 export PATH="\$HOME/.cargo/bin:\$(ls -d \$HOME/.local/share/fnm/node-versions/*/installation/bin 2>/dev/null | tail -1):\$PATH"
 mirror="\$HOME/nocturne-ci/mirror.git"
 if [ -d "\$mirror" ]; then git -C "\$mirror" fetch -q --prune --tags origin '+refs/heads/*:refs/heads/*' || true
