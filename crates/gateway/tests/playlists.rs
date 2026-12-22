@@ -410,3 +410,39 @@ async fn playlists_and_collections() {
         );
     }
 }
+
+/// E2E finding: a playlist's page in jellyfin-web asks these and an error (404) broke it.
+#[tokio::test]
+async fn list_pages_get_empty_answers() {
+    let tmp = tempfile::tempdir().unwrap();
+    make_library(tmp.path());
+    let gw = start(tmp.path()).await;
+    let alice = gw.login("alice").await;
+    let (_, v) = gw
+        .call("POST", &alice, "/Playlists", Some(json!({"Name": "Mix"})))
+        .await;
+    let pid = v["Id"].as_str().unwrap().to_string();
+    for tail in ["Ancestors", "Similar", "Collections", "ThemeMedia"] {
+        let (s, _) = gw
+            .call("GET", &alice, &format!("/Items/{pid}/{tail}"), None)
+            .await;
+        assert_eq!(s, 200, "{tail}");
+    }
+    let (s, v) = gw
+        .call("GET", &alice, &format!("/Playlists/{pid}/Users"), None)
+        .await;
+    assert_eq!((s, v), (200, json!([])));
+    let (s, v) = gw
+        .call("GET", &alice, &format!("/Playlists/{pid}/Users/abc"), None)
+        .await;
+    assert_eq!((s, v["CanEdit"].as_bool()), (200, Some(true)));
+    let (s, _) = gw
+        .call(
+            "GET",
+            &alice,
+            &format!("/Items/{}/Similar", "0".repeat(32)),
+            None,
+        )
+        .await;
+    assert_eq!(s, 404, "an unknown id stays unknown");
+}
