@@ -1,4 +1,4 @@
-import { h, clear, table, KINDS, kindLabel, act, confirm, dialog, field, select, sw, toast } from "../ui.js";
+import { h, clear, table, empty, KINDS, kindLabel, act, confirm, dialog, field, select, sw, toast } from "../ui.js";
 import { get, post, put, del } from "../api.js";
 
 async function editDialog(def) {
@@ -155,7 +155,7 @@ export async function render(view) {
       prowlarr,
       list.some((d) => d.protocol === "usenet") ? h("p.note", "Usenet results are shown but can only be grabbed through a Usenet download client.") : null,
       table(["Name", "Type", ["Kinds", "hide-narrow"], ["Priority", "num hide-narrow"], "Enabled", ""], rows,
-        "No indexers yet. Add the Torznab or Newznab feed of Prowlarr, Jackett or a site you use.")));
+        empty("NOCTURNE searches only the indexers you add. Connect Prowlarr above, or add one Torznab or Newznab feed.", h("button.btn.primary", { type: "button", on: { click: () => add.click() } }, "Add indexer"), "No indexers yet"))));
   }
   await load();
 }

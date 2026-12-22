@@ -8,7 +8,7 @@ export async function render(view) {
   if (can("roles.manage")) view.actions.append(h("a.btn.primary", { href: "/roles/new", "data-link": true }, "New role"));
 
   const list = () => h("div.stack",
-    h("p.muted", "A role is a set of permissions; a user can have several, and may do what any of them allows. Library access and the parental limit are set per user."),
+    h("p.lead", "A role is a set of permissions; a user can have several, and may do what any of them allows. Library access and the parental limit are set per user."),
     table(["Role", ["What it is for", "hide-narrow"], "Permissions", "Members", ""], roles.map((r) => h("tr",
       h("td", h("a", { href: `/roles/${r.key}`, "data-link": true }, h("strong", r.name)), " ", r.builtin ? h("span.badge", "Built-in") : h("span.badge.accent", "Custom")),
       h("td.muted.small.hide-narrow", r.description || "–"),

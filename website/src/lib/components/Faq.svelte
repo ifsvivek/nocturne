@@ -1,6 +1,6 @@
 <script>
   import Next from "./Next.svelte";
-  import { shipped, serverShipped } from "#lib/site.js";
+  import { DIRECT, shipped, serverShipped } from "#lib/site.js";
   // 0.5.2 answers replace the 0.5 ones only once VERSION reaches 0.5.2 (no mark ahead of time).
   const v052 = shipped("0.5.2");
   const v060 = shipped("0.6.0");
@@ -12,7 +12,7 @@
   const flatpak = shipped("0.6.0") ? "Flatpak is not available yet" : "Flatpak is being evaluated";
   const items = [
     s080
-      ? ["Do I need a Jellyfin server?", "No. The app works with local folders alone, and the NOCTURNE server is a media server of its own: it scans your folders, fetches artwork, converts what a device cannot play and serves the Jellyfin phone and TV apps. If you already run Jellyfin, NOCTURNE works with it, with one server or several."]
+      ? ["Do I need a Jellyfin server?", `No. The app works with local folders alone, and the NOCTURNE server is a media server of its own: it scans your folders, fetches artwork${DIRECT ? "" : ", converts what a device cannot play"} and serves the Jellyfin phone and TV apps. If you already run Jellyfin, NOCTURNE works with it, with one server or several.`]
       : ["Do I need a Jellyfin server?", "No. NOCTURNE works with local folders alone, with one or several Jellyfin servers, or with both. The first run asks which, and Settings, Sources changes it later.", "0.3.0"],
     ["Can I use several servers?", "Yes, each with its own account. Their libraries join one catalog, a source filter shows one at a time, and when one server is offline the others keep working.", "0.3.0"],
     ["What if the same film is on two sources?", "It shows once. Copies are merged only when they share an IMDb, TMDB or TVDB id, and the others are listed as alternate sources on the detail page. Titles that merely look alike stay separate.", "0.3.0"],
@@ -45,7 +45,7 @@
     ...(s080 ? [
       ["Can my kids have their own accounts?", "Yes. Add them on the server's Users page or send an invite, give them the Restricted / Kids role, choose the libraries they see and the highest age rating, and they sign in with their own name. Their watched list is their own, and titles above their limit do not show in any app."],
       ["Will my phone app work without Jellyfin?", "Yes. The official Jellyfin apps load the Jellyfin web client from the server they are given, and the NOCTURNE server serves it from your distribution's jellyfin-web package or a copy it downloads when you press the button on its Gateway page. Then add the server's address in the app and sign in with your own account."],
-      ["Does it convert files my TV can't play?", "Yes, when ffmpeg is installed. The server asks each device what it plays and converts only what it must: another video codec, HDR to SDR, a different audio track or picture subtitles burned in. Hardware encoding is off until you switch it on."],
+      ["Does it convert files my TV can't play?", DIRECT ? "No. NOCTURNE plays directly only: every device gets the file as it is, and one that cannot decode it cannot play it. The app plays what mpv plays, which is nearly everything." : "Yes, when ffmpeg is installed. The server asks each device what it plays and converts only what it must: another video codec, HDR to SDR, a different audio track or picture subtitles burned in. Hardware encoding is off until you switch it on."],
     ] : []),
     ...(v076 && !s080 ? [
       ["Do the Jellyfin phone apps work without a Jellyfin server?", "Yes, once the server has the Jellyfin web client, which the phone apps load from the address they are given. Install your distribution's jellyfin-web package (it is an optional dependency of nocturne-server), or press Download jellyfin-web on the dashboard's Gateway page. With a Jellyfin server among your sources, its web client is used when there is no local copy."],
@@ -54,17 +54,14 @@
   ];
 </script>
 
-<!-- Every answer is open: short answers read faster in a grid than behind a click each. -->
+<!-- Native disclosure: the questions read as a list, find-in-page still opens an answer, no script. -->
 <section id="faq" class="section rule" aria-labelledby="faq-h">
-  <div class="wrap grid gap-12 lg:grid-cols-[minmax(0,4fr)_minmax(0,8fr)] lg:gap-16">
-    <h2 id="faq-h" class="h2 reveal lg:sticky lg:top-16 lg:self-start">Questions</h2>
-    <dl class="stagger m-0 grid gap-x-12 gap-y-12 md:grid-cols-2">
+  <div class="wrap faq">
+    <h2 id="faq-h" class="display-2 reveal">Questions, answered.</h2>
+    <div class="reveal">
       {#each items as [q, a, v]}
-        <div>
-          <dt class="text-[1.04rem] font-semibold leading-snug text-ink">{q}</dt>
-          <dd class="m-0 mt-3 text-pretty text-ink-2">{a}{#if v} <Next {v} />{/if}</dd>
-        </div>
+        <details><summary>{q}</summary><p>{a}{#if v} <Next {v} />{/if}</p></details>
       {/each}
-    </dl>
+    </div>
   </div>
 </section>

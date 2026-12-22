@@ -80,7 +80,7 @@ In `tokens.css`, for the dashboard and the site:
 
 - **Inter** (SIL OFL 1.1) for everything. Film titles and heroes: weight 800, uppercase, tracking -0.03em, line height 0.95, one per screen. Section titles: 24 px semibold with the rail. Text: 15 px. Sentence case everywhere else, no tracked capitals except the tagline.
 - **JetBrains Mono** (SIL OFL 1.1) for data you could copy: codecs, addresses, logs. Never for sentences.
-- The site serves a Latin subset of Inter (`website/src/lib/fonts/`, licence beside it). The app and the dashboard name Inter and fall back to Noto Sans, which the app bundles. The wordmark is outlined, so it needs no font.
+- The site serves a Latin subset of Inter (`website/src/lib/fonts/`, licence beside it). The dashboard serves the same file (`crates/server/web/inter.woff2`). The app names Inter and falls back to Noto Sans, which it bundles. The wordmark is outlined, so it needs no font.
 
 ## Pictures
 

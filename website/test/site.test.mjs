@@ -21,7 +21,9 @@ function build(released, version, server) {
   return out;
 }
 const files = (d) => readdirSync(d).flatMap((f) => (statSync(join(d, f)).isDirectory() ? files(join(d, f)) : [join(d, f)]));
-const read = (dir, f) => readFileSync(join(dir, f), "utf8");
+// "index.html" is the whole product copy: the short home page and the features page it leads to. "home.html" is the home page alone.
+const read = (dir, f) => f === "index.html" ? raw(dir, f) + raw(dir, "features.html") : raw(dir, f === "home.html" ? "index.html" : f);
+const raw = (dir, f) => readFileSync(join(dir, f), "utf8");
 // Site files only: repo/ holds the generated, signed package repositories (checksums, upstream XML namespaces), not site copy.
 const own = (d) => files(d).filter((f) => !f.startsWith(join(d, "repo/")));
 let off, on, prev, v03, v04, v051, v052, v060, v070, v075, v076;
@@ -30,7 +32,7 @@ let off, on, prev, v03, v04, v051, v052, v060, v070, v075, v076;
 before(() => { off = build(false); on = build(true); prev = build(true, "0.2.0"); v03 = build(true, "0.3.0"); v04 = build(true, "0.4.0"); v051 = build(true, "0.5.1"); v052 = build(true, "0.5.2"); v060 = build(true, "0.6.0"); v070 = build(true, "0.7.0"); v075 = build(true, "0.7.5"); v076 = build(true, "0.7.6", "0.8.0"); });
 
 test("RELEASED=false: no repo or release links, coming soon", () => {
-  for (const f of ["index.html", "privacy.html", "404.html", "repo.html"]) {
+  for (const f of ["index.html", "features.html", "privacy.html", "404.html", "repo.html"]) {
     const h = read(off, f);
     assert.doesNotMatch(h, /github\.com\/ifsvivek/i, f);
     assert.doesNotMatch(h, /releases/i, f);
@@ -236,19 +238,19 @@ test("content hygiene: no em dashes, no GPU model or compositor advice, every im
     assert.doesNotMatch(h, /nvidia|nvdec|hyprland|geforce|radeon|\bRTX\b/i, f);
     for (const m of h.matchAll(/<img\b[^>]*>/g)) { assert.match(m[0], /\balt=/); assert.match(m[0], /width=/); assert.match(m[0], /height=/); }
   }
-  const h = read(off, "index.html");
+  const h = read(off, "home.html");
   assert.equal((h.match(/<h1\b/g) || []).length, 1);
   assert.ok(h.includes('href="#main"'));
   for (const f of ["manifest.webmanifest", "sitemap.xml", "robots.txt", "og.jpg"]) assert.ok(statSync(join(off, f)).size > 0, f);
 });
 
-test("required copy, only the look script, no inline style", () => {
+test("required copy, only the look and copy scripts, no inline style", () => {
   const h = read(off, "index.html");
   for (const s of ["YOUR MEDIA. YOUR NIGHT.", "not affiliated with or endorsed by Jellyfin", "GPL-3.0-or-later", "Copyright (C) 2026 ifsvivek", 'rel="canonical" href="https://nocturne.ifsvivek.in/"', "og:image", "og.jpg", "twitter:card"])
     assert.ok(h.includes(s), s);
   for (const d of [off, on, prev, v04, v052, v060, v070, v075, v076]) for (const f of files(d).filter((f) => f.endsWith(".html"))) {
     const t = readFileSync(f, "utf8");
-    assert.deepEqual(t.match(/<script\b[^>]*>[^<]*/gi), ['<script src="/look.js">'], f);
+    assert.deepEqual(t.match(/<script\b[^>]*>[^<]*/gi), ['<script src="/look.js">', '<script src="/copy.js" defer>'], f);
     assert.doesNotMatch(t, /<style\b|\sstyle=/i, f);
   }
   // Other platforms may only be named as previews or planned, never as finished (0.4 ships unsigned Windows and macOS previews on the GitHub release).
@@ -290,12 +292,14 @@ test("_headers carries the strict CSP and no-transform", () => {
 test("size budget", () => {
   const css = files(off).filter((f) => f.endsWith(".css") && !f.startsWith(join(off, "themes/")));
   assert.equal(css.length, 1, "one stylesheet");
-  const total = [join(off, "index.html"), ...css].reduce((n, f) => n + gzipSync(readFileSync(f)).length, 0);
-  assert.ok(total <= 60 * 1024, `home html+css gzip ${total}`);
+  const total = [join(off, "features.html"), ...css].reduce((n, f) => n + gzipSync(readFileSync(f)).length, 0);
+  assert.ok(total <= 60 * 1024, `features html+css gzip ${total}`);
   assert.ok(statSync(join(off, "og.jpg")).size <= 250 * 1024, "og.jpg stays under the 300 kB some scrapers allow");
   // Hero requests: eager images only; everything else lazy.
-  const imgs = [...read(off, "index.html").matchAll(/<img\b[^>]*>/g)].map((m) => m[0]);
-  assert.equal(imgs.filter((i) => /loading="eager"/.test(i)).length, 1, "only the opening still loads eagerly");
+  for (const f of ["home.html", "features.html"]) {
+    const imgs = [...read(off, f).matchAll(/<img\b[^>]*>/g)].map((m) => m[0]);
+    assert.equal(imgs.filter((i) => /loading="eager"/.test(i)).length, 1, `${f}: only the opening picture loads eagerly`);
+  }
 });
 
 test("images: every srcset file exists, 16:9 stills at high resolution, no upscaling, sizes everywhere", () => {
@@ -346,6 +350,26 @@ test("themes gallery of app 0.7.8 and older: the index is valid and every file i
     assert.equal(prev.subarray(0, 4).toString(), "RIFF"); assert.equal(prev.subarray(8, 12).toString(), "WEBP");
   }
   assert.ok(idx.themes.filter((t) => t.kind === "official").length >= 7);
+});
+
+test("the home page: its sections, drawn art only, and the version gates of the parts", () => {
+  const h = read(on, "home.html");
+  for (const id of ["app", "server", "gateway", "direct", "requests", "privacy", "install", "faq"]) assert.ok(h.includes(`<section id="${id}"`), id);
+  assert.ok(h.includes("The room goes dark. Your library lights up."));
+  assert.doesNotMatch(h, /\.webp/, "no screenshots on the home page");
+  for (const m of h.matchAll(/<img\b[^>]*src="([^"]+)"/g)) { assert.match(m[1], /^\/art\/[a-z-]+\.svg$/); assert.ok(existsSync(join(on, m[1])), m[1]); }
+  assert.ok(!read(v060, "home.html").includes('id="gateway"') && read(v070, "home.html").includes('id="gateway"'));
+  assert.ok(!read(v070, "home.html").includes('id="server"') && read(v075, "home.html").includes('id="server"') && !read(v075, "home.html").includes('id="direct"'));
+  assert.match(h, /<button[^>]*data-copy="one-line"[^>]*hidden/, "the copy button waits for its script");
+  assert.doesNotMatch(read(off, "home.html"), /data-copy/);
+});
+
+test("direct play only is a promise of the server after 0.8.2, and marked until then", () => {
+  assert.ok(read(v076, "home.html").includes("Next server release") && read(v076, "home.html").includes("still converts with ffmpeg"));
+  const next = build(true, "0.7.9", "0.8.3");
+  const t = read(next, "index.html");
+  assert.doesNotMatch(t, /Next server release|still converts|converts only what it must|converted on the fly|transcode fallback/);
+  for (const s of ["As good as the file is.", "NOCTURNE plays directly only", "Plays the original", "the server sends every file as it is"]) assert.ok(t.includes(s), s);
 });
 
 test("install.sh is the installer script, byte for byte, and the released Install section offers it", () => {

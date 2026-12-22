@@ -1,4 +1,4 @@
-import { h, clear, table, when, dateTime, qualityName, tabs, select, act, confirm } from "../ui.js";
+import { h, clear, table, art, empty, chips, when, dateTime, qualityName, tabs, act, confirm } from "../ui.js";
 import { get, getOr, del, onEvent } from "../api.js";
 
 const EVENTS = {
@@ -10,17 +10,15 @@ const EVENTS = {
   removed: ["Removed", ""],
 };
 
-export function historyRow(e, names, compact = false) {
+/** One entry as a table row, for Home. */
+export function historyRow(e, names) {
   const [label, cls] = EVENTS[e.event] || [e.event, ""];
   const name = names.get(e.title) || `#${e.title}`;
   return h("tr",
     h("td.nowrap", h("time", { datetime: new Date(e.at * 1000).toISOString(), title: dateTime(e.at) }, when(e.at))),
     h("td", h("a", { href: `/library/${e.title}`, "data-link": true }, name)),
     h("td", h("span.badge", { class: cls }, label)),
-    h("td.hide-narrow", qualityName(e.quality)),
-    compact ? null : h("td.release-title.hide-narrow", e.release),
-    compact ? null : h("td.muted.hide-narrow", e.indexer),
-    compact ? null : h("td.muted", e.message || ""));
+    h("td.hide-narrow", qualityName(e.quality)));
 }
 
 export async function render(view) {
@@ -36,12 +34,27 @@ export async function render(view) {
     const bar = tabs([["history", "History"], ["blocklist", "Blocklist"]], tab, (k) => { tab = k; load(); });
     if (tab === "history") {
       const list = await get("/library/history?limit=500");
-      const pick = select("event", [["", "All events"], ...Object.entries(EVENTS).map(([k, v]) => [k, v[0]])], filter);
-      pick.setAttribute("aria-label", "Filter by event");
-      pick.addEventListener("change", () => { filter = pick.value; load(); });
-      const rows = list.filter((e) => !filter || e.event === filter).map((e) => historyRow(e, names));
-      clear(box, bar, h("div.toolbar", pick),
-        table(["When", "Title", "Event", ["Quality", "hide-narrow"], ["Release", "hide-narrow"], ["Indexer", "hide-narrow"], "Message"], rows, "No history yet."));
+      const out = h("div");
+      const draw = () => {
+        const days = new Map();
+        for (const e of list.filter((x) => !filter || x.event === filter)) {
+          const d = new Date(e.at * 1000).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" });
+          if (!days.has(d)) days.set(d, []);
+          days.get(d).push(e);
+        }
+        clear(out, days.size ? [...days].map(([d, es]) => [h("h2.day-head", d), h("ul.media-list", es.map((e) => {
+          const [label, cls] = EVENTS[e.event] || [e.event, ""];
+          const name = names.get(e.title) || `#${e.title}`;
+          return h("li.media", art(e.title, name),
+            h("div.what", h("div.row", h("a.title", { href: `/library/${e.title}`, "data-link": true }, name), h("span.badge", { class: cls }, label)),
+              h("div.release-title.faint", e.release),
+              h("div.muted.small", [qualityName(e.quality), e.indexer].filter(Boolean).join(" · ")),
+              e.message ? h("div.small", { class: /fail/.test(e.event) ? "danger-text" : "muted" }, e.message) : null),
+            h("time.muted.small.do", { datetime: new Date(e.at * 1000).toISOString(), title: dateTime(e.at) }, when(e.at)));
+        }))]) : empty(filter ? "Nothing like that has happened yet." : "Every grab, import and upgrade is written down here.", null, filter ? null : "No history yet"));
+      };
+      clear(box, bar, list.length ? h("div.toolbar", chips("Event", [["", "All events"], ...Object.entries(EVENTS).filter(([k]) => list.some((e) => e.event === k)).map(([k, v]) => [k, v[0]])], filter, (v) => { filter = v; draw(); })) : null, out);
+      draw();
     } else {
       const list = await get("/library/blocklist");
       const rows = list.map((b) => {

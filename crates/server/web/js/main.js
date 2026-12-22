@@ -1,45 +1,49 @@
 // Boot, sign-in/setup gate, shell and client-side router. The server answers index.html for unknown paths outside /api.
-import { h, clear, toast } from "./ui.js";
+import { h, clear, toast, empty, menu, mustMatch } from "./ui.js";
+import { icon } from "./icons.js";
+import { palette } from "./palette.js";
 import { get, post, api, token, setUnauthorizedHandler, connectEvents, disconnectEvents, onSocketState, onEvent, refreshModules, session, can, canAny, loadMe } from "./api.js";
 
-// [href, label, what it needs]: a permission id, a list (any of them), or null (everyone signed in). Pages a user may not use are not listed.
+// [href, label, what it needs, icon]: a permission id, a list (any of them), or null (everyone signed in). Pages a user may not use are not listed.
 const OVERVIEW = ["server.settings", "library.manage", "downloads.view", "tasks.run"];
+// The first group is the bar at the top (the tab bar on a phone); the others are the rail of the management pages.
 const NAV = [
   [null, [
-    ["/", "Dashboard", OVERVIEW],
-    ["/library", "Library", "library.manage"],
-    ["/calendar", "Calendar", "library.manage"],
-    ["/queue", "Queue", "downloads.view"],
-    ["/requests", "Requests", "requests.create"],
-    ["/history", "History", "downloads.view"],
+    ["/", "Home", OVERVIEW, "home"],
+    ["/library", "Library", "library.manage", "library"],
+    ["/calendar", "Calendar", "library.manage", "calendar"],
+    ["/queue", "Queue", "downloads.view", "queue"],
+    ["/requests", "Requests", "requests.create", "requests"],
+    ["/history", "History", "downloads.view", "history"],
   ]],
   ["Setup", [
-    ["/indexers", "Indexers", "indexers.manage"],
-    ["/profiles", "Profiles", "profiles.manage"],
-    ["/storage", "Storage", "storage.manage"],
-    ["/gateway", "Gateway & remote", "gateway.manage"],
-    ["/servers", "Servers", "sources.manage"],
+    ["/indexers", "Indexers", "indexers.manage", "indexers"],
+    ["/profiles", "Profiles", "profiles.manage", "profiles"],
+    ["/storage", "Storage", "storage.manage", "storage"],
+    ["/gateway", "Gateway & remote", "gateway.manage", "gateway"],
+    ["/servers", "Servers", "sources.manage", "servers"],
   ]],
   ["Users & access", [
-    ["/users", "Users", "users.manage"],
-    ["/roles", "Roles", "users.manage"],
-    ["/devices", "Devices", "devices.manage_all"],
-    ["/activity", "Activity", "activity.view"],
+    ["/users", "Users", "users.manage", "users"],
+    ["/roles", "Roles", "users.manage", "roles"],
+    ["/devices", "Devices", "devices.manage_all", "devices"],
+    ["/activity", "Activity", "activity.view", "activity"],
   ]],
   ["System", [
-    ["/settings", "Settings", "server.settings"],
-    ["/tasks", "Scheduled tasks", "tasks.run"],
-    ["/backup", "Backup & restore", "server.backup"],
-    ["/logs", "Logs", "logs.view"],
-    ["/notifications", "Notifications", "notifications.manage"],
-    ["/info", "Server info", "server.settings"],
+    ["/settings", "Settings", "server.settings", "settings"],
+    ["/tasks", "Scheduled tasks", "tasks.run", "tasks"],
+    ["/backup", "Backup & restore", "server.backup", "backup"],
+    ["/logs", "Logs", "logs.view", "logs"],
+    ["/notifications", "Notifications", "notifications.manage", "notifications"],
+    ["/info", "Server info", "server.settings", "info"],
   ]],
   ["You", [
-    ["/profile", "Profile", null],
-    ["/apikeys", "API keys", "apikeys.own"],
+    ["/profile", "Profile", null, "profile"],
+    ["/apikeys", "API keys", "apikeys.own", "apikeys"],
   ]],
 ];
 
+const mine = () => NAV.map(([group, items]) => [group, items.filter(([, , need]) => allowed(need))]).filter(([, items]) => items.length);
 const allowed = (need) => need === null || (Array.isArray(need) ? canAny(need) : can(need));
 
 const ROUTES = [
@@ -64,17 +68,17 @@ export function navigate(path, replace = false) {
 }
 
 function brand() {
-  return h("div.brand", h("span.mark", { "aria-hidden": "true" }), h("span", "NOCTURNE ", h("span.role", "SERVER")));
+  return h("div.brand", h("span.mark", { "aria-hidden": "true" }), h("span.word", "NOCTURNE ", h("span.role", "SERVER")));
 }
 
 // Mode, accent and glass of this browser. js/look.js (loaded in the page head) stores the choice and keeps the pressed states.
 const ACCENTS = ["Red", "Blue", "Violet", "Teal", "Green", "Amber", "Rose", "Graphite"];
 function lookControls() {
   const b = (kind, label, value, opts = {}) => h("button", { type: "button", "data-look": kind, value, ...opts }, label);
-  return h("details", h("summary", "Appearance"), h("div.look",
+  return h("div.look", { role: "group", "aria-label": "Appearance" },
     h("div.look-modes", { role: "group", "aria-label": "Mode" }, ["System", "Light", "Dark"].map((m) => b("theme", m, m.toLowerCase()))),
     h("div.look-accents", { role: "group", "aria-label": "Accent colour" }, ACCENTS.map((a) => b("accent", "", a.toLowerCase(), { "data-accent": a.toLowerCase(), "aria-label": a, title: a }))),
-    b("glass", "Glass", "toggle", { class: "look-glass" })));
+    b("glass", "Glass", "toggle", { class: "look-glass" }));
 }
 
 async function boot() {
@@ -89,7 +93,7 @@ async function boot() {
   try {
     needed = (await get("/setup")).needed;
   } catch (e) {
-    clear(app, h("div.auth", h("div.card", brand(), h("p.error-box", e.message), h("button.btn", { on: { click: boot } }, "Try again"))));
+    clear(app, h("main.auth#main", h("div.card.stack", brand(), h("p.error-box", e.message), h("button.btn", { on: { click: boot } }, "Try again"))));
     return;
   }
   if (needed) return authScreen(true);
@@ -104,17 +108,13 @@ function authScreen(setup) {
   const fill = `${setup ? "new" : "current"}-password`;
   const pass = h("input", { type: "password", name: "password", autocomplete: fill, required: true, minlength: setup ? 8 : undefined });
   const pass2 = setup ? h("input", { type: "password", name: "password2", autocomplete: "new-password", required: true, minlength: 8 }) : null;
+  if (setup) mustMatch(pass, pass2);
   // The one-time setup code: `nocturne-server open` puts it in the link.
   const code = setup ? h("input", { type: "text", name: "code", autocomplete: "off", required: true, spellcheck: "false", value: new URLSearchParams(location.search).get("code") || "" }) : null;
   const btn = h("button.btn.primary", { type: "submit" }, setup ? "Create admin account" : "Sign in");
   const form = h("form", { on: { submit: async (ev) => {
     ev.preventDefault();
     err.classList.add("hidden");
-    if (setup && pass.value !== pass2.value) {
-      err.textContent = "The passwords do not match.";
-      err.classList.remove("hidden");
-      return;
-    }
     btn.disabled = true;
     try {
       const body = { username: user.value.trim(), password: pass.value };
@@ -184,15 +184,11 @@ async function inviteScreen(tok) {
   const user = h("input", { type: "text", name: "username", autocomplete: "username", required: true, maxlength: 64 });
   const pass = h("input", { type: "password", name: "password", autocomplete: "new-password", required: true, minlength: 8 });
   const pass2 = h("input", { type: "password", name: "password2", autocomplete: "new-password", required: true, minlength: 8 });
+  mustMatch(pass, pass2);
   const btn = h("button.btn.primary", { type: "submit" }, "Create my account");
   const form = h("form", { on: { submit: async (ev) => {
     ev.preventDefault();
     err.classList.add("hidden");
-    if (pass.value !== pass2.value) {
-      err.textContent = "The passwords do not match.";
-      err.classList.remove("hidden");
-      return;
-    }
     btn.disabled = true;
     try {
       const r = await post(`/invite/${encodeURIComponent(tok)}`, { username: user.value.trim(), password: pass.value });
@@ -234,33 +230,67 @@ async function start() {
 function buildShell() {
   const live = h("span.dot", { "aria-hidden": "true" });
   const liveText = h("span", "Connecting");
+  const offline = h("span.offline", { role: "status", hidden: true }, h("span.dot.bad", { "aria-hidden": "true" }), "Offline");
   onSocketState((up) => {
     live.className = up ? "dot on" : "dot bad";
-    liveText.textContent = up ? "Live" : "Offline";
+    liveText.textContent = up ? "Live" : "Offline, trying again";
+    offline.hidden = up;
   });
-  const nav = h("nav.nav", { "aria-label": "Main" },
-    brand(),
-    NAV.map(([group, items]) => {
-      const mine = items.filter(([, , need]) => allowed(need));
-      if (!mine.length) return null;
-      return [
-        group ? h("div.group", group) : null,
-        h("ul", mine.map(([href, label]) => h("li", h("a", { href, "data-link": true }, label)))),
-      ];
-    }),
-    h("div.foot", lookControls(), live, liveText, h("span.spacer"),
-      h("a.small.wrap-any", { href: "/profile", "data-link": true, title: "Your profile" }, session.me.name),
-      h("button.btn.small", { type: "button", on: { click: signOut } }, "Sign out")));
+  const groups = mine();
+  const link = ([href, label, , ic], bare) => h("a", { href, "data-link": true, title: bare ? label : undefined }, icon(ic), h("span.label", label));
+  const media = groups.find(([g]) => g === null)?.[1] || [];
+  const admin = groups.filter(([g]) => g !== null);
+  const manage = admin[0][1][0][0];
+  const list = (gs, bare) => gs.map(([g, items]) => h("div.rail-group", g ? h("div.group", g) : null, h("ul", items.map((i) => h("li", link(i, bare))))));
+  const find = () => palette(groups.flatMap(([, items]) => items.map(([href, label, , ic]) => [href, label, ic])), navigate);
+  const mac = /Mac|iP/.test(navigator.platform);
+
+  const home = brand();
+  const bar = h("header.bar.glass",
+    h("a.brand", { href: "/", "data-link": true, "data-home": true, "aria-label": "NOCTURNE server, home" }, ...home.childNodes),
+    h("nav.tabs-main", { "aria-label": "Main" }, media.map(([href, label]) => h("a", { href, "data-link": true }, label)),
+      h("a", { href: manage, "data-link": true, "data-manage": true }, admin.length > 1 ? "Manage" : "You")),
+    offline,
+    h("button.find", { type: "button", "aria-label": "Search", "aria-keyshortcuts": "Control+K Meta+K", on: { click: find } }, icon("search"), h("span.label", "Search"), h("kbd", { "aria-hidden": "true" }, mac ? "⌘ K" : "Ctrl K")),
+    menu(h("span.avatar", (session.me.name[0] || "?").toUpperCase()), [
+      h("div.who", h("strong", session.me.name), h("div.row.small.muted", live, liveText)),
+      h("a", { href: "/profile", "data-link": true }, icon("profile"), "Profile"),
+      can("apikeys.own") ? h("a", { href: "/apikeys", "data-link": true }, icon("apikeys"), "API keys") : null,
+      h("button", { type: "button", on: { click: signOut } }, icon("signout"), "Sign out"),
+      h("hr"), h("div.label-look", "Appearance"), lookControls(),
+    ], { cls: "user", button: "plain", name: `${session.me.name}: account and appearance` }));
+  const rail = h("nav.rail", { "aria-label": "Management" }, list(admin, true));
   const main = h("main#main", { tabindex: "-1" });
-  shell = { el: h("div.shell", nav, main), nav, main };
-  shell.el.addEventListener("click", (ev) => {
-    if (ev.target === shell.el && shell.el.classList.contains("nav-open")) shell.el.classList.remove("nav-open");
-  });
+
+  const more = () => {
+    const d = h("dialog.sheet.glass-strong", { "aria-label": "All pages" }, h("div.body.more-list", list(groups, false)));
+    d.addEventListener("click", (ev) => { if (ev.target === d || ev.target.closest("a")) d.close(); });
+    d.addEventListener("close", () => d.remove());
+    document.body.append(d);
+    current(d);
+    d.showModal();
+  };
+  const tabbar = h("nav.tabbar.glass", { "aria-label": "Main" }, media.filter(([href]) => href !== "/history").slice(0, 4).map((i) => link(i)),
+    h("button", { type: "button", "data-more": true, "aria-haspopup": "dialog", on: { click: more } }, icon("more"), h("span", "More")));
+
+  shell = { el: h("div.shell", bar, h("div.body", rail, main), tabbar), main, find };
   clear(app, shell.el);
   document.dispatchEvent(new Event("look"));
   onEvent("health", (m) => {
     if (m && m.error) toast(`${m.name}: ${m.error}`, true);
   });
+}
+
+/** Mark the links to the page that is open, everywhere below `el`; true if it is a page of the bar. */
+function current(el) {
+  const path = location.pathname.replace(/\/+$/, "") || "/";
+  const on = (href) => (href === "/" ? path === "/" : path === href || path.startsWith(`${href}/`));
+  const top = NAV[0][1].some(([href]) => on(href));
+  for (const a of el.querySelectorAll(".tabs-main a, .rail a, .tabbar a, .tabbar button, .more-list a")) {
+    const here = a.hasAttribute("data-manage") ? !top : a.hasAttribute("data-more") ? !el.querySelector(".tabbar a[aria-current]") : on(a.getAttribute("href"));
+    if (here) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+  }
+  return top;
 }
 
 async function signOut() {
@@ -272,17 +302,13 @@ async function signOut() {
   authScreen(false);
 }
 
-function menuButton() {
-  return h("button.btn.icon.menu-btn", {
-    type: "button", "aria-label": "Menu",
-    on: { click: () => shell.el.classList.toggle("nav-open") },
-  }, "☰");
-}
+// Two quick clicks: only the page asked for last may put its clean-up in place.
+let turn = 0;
 
 async function route() {
   if (!shell) return;
+  const mineTurn = ++turn;
   if (cleanup) { try { cleanup(); } catch { /* ignore */ } cleanup = null; }
-  shell.el.classList.remove("nav-open");
   let path = location.pathname.replace(/\/+$/, "") || "/";
   // Someone with nothing to oversee starts on their profile.
   if (path === "/" && !allowed(OVERVIEW)) {
@@ -295,47 +321,58 @@ async function route() {
     const m = re.exec(path);
     if (m) { page = name || m[1]; params = m.slice(1); break; }
   }
-  for (const a of shell.nav.querySelectorAll("a[data-link]")) {
-    const href = a.getAttribute("href");
-    const on = href === "/" ? path === "/" : path === href || path.startsWith(`${href}/`);
-    if (on) a.setAttribute("aria-current", "page");
-    else a.removeAttribute("aria-current");
-  }
+  shell.el.classList.toggle("with-rail", !current(shell.el));
+  shell.el.classList.remove("has-hero");
   const title = h("h1");
   const actions = h("div.row");
-  const head = h("header.page-head", menuButton(), title, h("span.spacer"), actions);
+  const head = h("header.page-head", title, actions);
   const body = h("div.page-body");
-  clear(shell.main, head, body);
+  const top = h("div");
+  clear(shell.main, top, head, body);
+  if (routed) window.scrollTo(0, 0);
   const view = {
     body, actions,
-    title(t) { title.textContent = t; document.title = `${t} · NOCTURNE`; },
+    title(t) { if (mineTurn !== turn) return; title.textContent = t; document.title = `${t} · NOCTURNE`; },
+    /** A full-bleed picture in place of the page's heading; without an h1 of its own the page title stays for screen readers. */
+    hero(el) {
+      clear(top, el.querySelector("h1") ? null : h("h1.sr-only", title.textContent), el);
+      if (mineTurn === turn) shell.el.classList.add("has-hero");
+    },
+    /** A floating bar at the end of a long form that keeps its Save button in reach. */
+    savebar(...buttons) { return h("div.savebar.glass", buttons); },
     navigate,
   };
   if (!page) {
     view.title("Not found");
-    body.append(h("div.empty", "There is no page here. ", h("a", { href: "/", "data-link": true }, "Go to the dashboard")));
+    body.append(empty("There is no page at this address.", h("a.btn.primary", { href: "/", "data-link": true }, "Go to Home")));
     return;
   }
   view.title("");
-  body.append(h("p.muted", "Loading…"));
+  body.append(h("div.loading", { role: "status" }, h("span.spinner", { "aria-hidden": "true" }), h("span.sr-only", "Loading")));
   try {
     const mod = await import(`./pages/${page}.js`);
     clear(body);
     const r = await mod.render(view, ...params);
-    if (typeof r === "function") cleanup = r;
+    if (typeof r === "function") { if (mineTurn === turn) cleanup = r; else r(); }
   } catch (e) {
-    if (e.status === 401) return;
-    const settings = h("a", { href: "/settings", "data-link": true }, "Settings");
-    if (e.status === 403) clear(body, h("div.empty", "Your role does not include this page. Ask an administrator if you need it. ", h("a", { href: "/profile", "data-link": true }, "Go to your profile")));
-    else if (e.status === 503) clear(body, h("div.empty", "This module is switched off. Turn it on in ", settings, "."));
-    else if (e.status === 404) clear(body, h("div.empty", "Not available: this server does not include this module yet, or the item is gone. Modules are listed in ", settings, "."));
-    else clear(body, h("div.error-box", { role: "alert" }, e.message || String(e)));
+    if (e.status === 401 || mineTurn !== turn) return;
+    if (!title.textContent) view.title(e.status === 403 ? "Not allowed" : e.status === 503 || e.status === 404 ? "Not available" : "Something went wrong");
+    const settings = can("server.settings") ? h("a.btn.primary", { href: "/settings", "data-link": true }, "Open Settings") : null;
+    if (e.status === 403) clear(body, empty("Your role does not include this page. Ask an administrator if you need it.", h("a.btn.primary", { href: "/profile", "data-link": true }, "Go to your profile")));
+    else if (e.status === 503) clear(body, empty("This module is switched off. Turn it on in Settings.", settings));
+    else if (e.status === 404) clear(body, empty("This server does not include this module yet, or the item is gone. Modules are listed in Settings.", settings));
+    else clear(body, h("div.error-box", { role: "alert" }, e.message || String(e)), h("p"), h("button.btn", { type: "button", on: { click: route } }, "Try again"));
   }
+  if (mineTurn !== turn) return;
   if (routed) shell.main.focus({ preventScroll: true });
   routed = true;
 }
 
 document.addEventListener("click", (ev) => {
+  // Menus close on a click elsewhere and on a choice; the look controls keep theirs open.
+  for (const m of document.querySelectorAll("details.menu[open]")) {
+    if (!m.contains(ev.target) || ev.target.closest(".menu-list > a, .menu-list > button")) m.open = false;
+  }
   const a = ev.target.closest && ev.target.closest("a[data-link]");
   if (!a || ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.button !== 0) return;
   ev.preventDefault();
@@ -343,7 +380,12 @@ document.addEventListener("click", (ev) => {
 });
 window.addEventListener("popstate", route);
 document.addEventListener("keydown", (ev) => {
-  if (ev.key === "Escape" && shell && shell.el.classList.contains("nav-open")) shell.el.classList.remove("nav-open");
+  if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && !ev.shiftKey && ev.key.toLowerCase() === "k" && shell) {
+    ev.preventDefault();
+    shell.find();
+  }
+  const m = ev.key === "Escape" && document.querySelector("details.menu[open]");
+  if (m) { m.open = false; m.querySelector("summary").focus(); }
 });
 
 boot();

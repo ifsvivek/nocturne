@@ -19,6 +19,11 @@ const atLeast = (have, v) => {
 export const shipped = (v) => atLeast(VERSION, v);
 // The same gate for server features, against SERVER_VERSION (server 0.8.0 is the first released apart from the app).
 export const serverShipped = (v) => atLeast(SERVER_VERSION, v);
+// Direct play only starts with the first release of each after these: until then the copy says what the version you can install does.
+export const DIRECT = !atLeast("0.8.2", SERVER_VERSION);
+export const APP_DIRECT = !atLeast("0.7.8", VERSION);
+// The invented films of the site's drawings: static/art/<slug>.svg, written by scripts/make-art.py.
+export const FILMS = ["Night Ferry", "Red Meridian", "Salt Road", "Deep Orbit", "Lumen Gate", "Echo Valley", "Quiet Storm", "Iron Tide", "Vesper", "Opal Sky", "Cinder Hill", "Tin Harbor"].map((n) => [n.toLowerCase().replace(" ", "-"), n]);
 // .deb and .rpm assets on the GitHub release (names from scripts/package.sh: confirm them at each release; fc45 is the
 // Fedora release the .rpm is built on). Before 0.4.0 ships they name 0.4.0 and the copy around them is marked.
 const PKG_VER = shipped("0.4.0") ? VERSION : "0.4.0";

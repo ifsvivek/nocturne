@@ -1,4 +1,4 @@
-import { h, clear, table, when, act, confirm, dialog, field, toast } from "../ui.js";
+import { h, clear, table, empty, when, act, confirm, dialog, field, toast } from "../ui.js";
 import { get, post, del } from "../api.js";
 
 export async function render(view) {
@@ -26,7 +26,7 @@ export async function render(view) {
   async function load() {
     const list = await get("/apikeys");
     clear(view.body,
-      h("p.muted", "Keys let apps and scripts use the API without your password. Revoke a key you no longer use."),
+      h("p.lead", "Keys let apps and scripts use the API without your password. Revoke a key you no longer use."),
       table(["Name", ["Created", "hide-narrow"], "Last used", ""], list.map((k) => {
         const rm = h("button.btn.small.danger", { type: "button" }, "Revoke");
         rm.addEventListener("click", async () => {
@@ -35,7 +35,7 @@ export async function render(view) {
           load();
         });
         return h("tr", h("td", k.name), h("td.muted.hide-narrow", when(k.created)), h("td.muted", when(k.last_used)), h("td.actions", rm));
-      }), "No API keys yet."));
+      }), empty("Make one for each app or script, so you can revoke it alone.", h("button.btn.primary", { type: "button", on: { click: () => add.click() } }, "New key"), "No API keys yet")));
   }
   await load();
 }

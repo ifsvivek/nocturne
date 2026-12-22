@@ -11,8 +11,8 @@
 
   <h2 class="role mb-5 mt-14">This website</h2>
   <ul class="tick">
-    <li>It sets no cookies and runs no analytics. If you change the mode, accent or glass setting at the foot of a page, one small script keeps that choice in this browser&apos;s local storage; it is never sent anywhere.</li>
-    <li>It loads no third-party resources: no scripts, embeds or tracking pixels. The one font and the one script are served from this domain, like every other file.</li>
+    <li>It sets no cookies and runs no analytics. If you change the mode, accent or glass setting at the foot of a page, one small script keeps that choice in this browser&apos;s local storage; it is never sent anywhere. A second one fills your clipboard when you press Copy beside the install command.</li>
+    <li>It loads no third-party resources: no scripts, embeds or tracking pixels. The one font and the two scripts are served from this domain, like every other file.</li>
     <li>Like any web host, the infrastructure serving it (Cloudflare) may process request metadata such as IP address to deliver pages and defend against abuse. We do not read or store that for any other purpose.</li>
   </ul>
 

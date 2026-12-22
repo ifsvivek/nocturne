@@ -1,5 +1,5 @@
-import { h, clear, table, art, KINDS, kindLabel, when, act, confirm, dialog, field, select } from "../ui.js";
-import { getOr, post, del, onEvent } from "../api.js";
+import { h, clear, art, empty, chips, KINDS, kindLabel, when, act, confirm, dialog, field, select } from "../ui.js";
+import { getOr, post, del, onEvent, can } from "../api.js";
 
 const STATUS = { pending: ["Pending", "warn"], approved: ["Approved", "ok"], downloading: ["Downloading", "accent"], available: ["Available", "ok"], declined: ["Declined", "danger"] };
 
@@ -33,35 +33,37 @@ export async function render(view) {
   view.actions.append(add);
   add.addEventListener("click", async () => { if (await newRequest()) load(); });
 
+  let show = "";
+  const box = h("div");
   async function load() {
     const list = await getOr("/requests", null);
     if (list === null) {
-      clear(view.body, h("div.empty", "The requests module is switched off. Turn it on in Settings."));
+      clear(view.body, empty("The requests module is switched off.", can("server.settings") ? h("a.btn.primary", { href: "/settings", "data-link": true }, "Open Settings") : null));
       add.disabled = true;
       return;
     }
     list.sort((a, b) => b.created - a.created);
     const rows = list.map((r) => {
       const [label, cls] = STATUS[r.status] || [r.status, ""];
-      const approve = r.status === "pending" ? h("button.btn.small.primary", { type: "button" }, "Approve") : null;
+      const approve = r.status === "pending" && can("requests.approve") ? h("button.btn.small.primary", { type: "button" }, "Approve") : null;
       if (approve) approve.addEventListener("click", () => act(approve, () => post(`/requests/${r.id}/approve`), "Approved").then(load));
-      const cancel = h("button.btn.small.danger", { type: "button" }, "Cancel");
+      const cancel = h("button.btn.small", { type: "button" }, "Cancel");
       cancel.addEventListener("click", async () => {
         if (!(await confirm("Cancel request", `Cancel the request for “${r.name}”? A title it created stays monitored.`, "Cancel request"))) return;
         await act(cancel, () => del(`/requests/${r.id}`), "Request cancelled");
         load();
       });
-      return h("tr",
-        h("td", h("div.row.nowrap", r.title ? art(r.title, r.name, "thumb") : h("div.art.thumb", { "aria-hidden": "true" }, "?"),
-          h("div", r.title ? h("a", { href: `/library/${r.title}`, "data-link": true }, r.name) : r.name, r.year ? h("span.muted", ` (${r.year})`) : null,
-            r.seasons && r.seasons.length ? h("div.faint", `Seasons ${r.seasons.join(", ")}`) : null))),
-        h("td", kindLabel(r.kind)),
-        h("td", h("span.badge", { class: cls }, label)),
-        h("td.muted.hide-narrow", r.requested_by),
-        h("td.muted.hide-narrow.nowrap", when(r.created)),
-        h("td.actions", approve, " ", cancel));
+      return h("li.media", r.title ? art(r.title, r.name) : h("div.art", { "aria-hidden": "true" }, h("span", r.name[0] || "?")),
+        h("div.what",
+          h("div.row", r.title ? h("a.title", { href: `/library/${r.title}`, "data-link": true }, r.name) : h("span.title", r.name), h("span.badge", { class: cls }, label)),
+          h("div.muted.small", [kindLabel(r.kind), r.year, r.seasons && r.seasons.length ? `Seasons ${r.seasons.join(", ")}` : null].filter(Boolean).join(" · ")),
+          h("div.muted.small", `Asked by ${r.requested_by}, ${when(r.created)}`)),
+        h("div.do", approve, cancel));
     });
-    clear(view.body, table(["Title", "Kind", "Status", ["By", "hide-narrow"], ["When", "hide-narrow"], ""], rows, "No requests yet."));
+    const pick = () => { const part = rows.filter((_, i) => !show || list[i].status === show); clear(box, part.length ? h("ul.media-list", part) : empty("No request has this status.")); };
+    if (!list.length) { clear(view.body, empty("Ask for a film, a show, an album or a book. It lands here, and in the library once it is approved.", h("button.btn.primary", { type: "button", on: { click: () => add.click() } }, "New request"), "No requests yet")); return; }
+    clear(view.body, h("div.toolbar", chips("Status", [["", "All"], ...Object.entries(STATUS).filter(([k]) => list.some((r) => r.status === k)).map(([k, v]) => [k, v[0]])], show, (v) => { show = v; pick(); })), box);
+    pick();
   }
   await load();
   return onEvent("request", () => load().catch(() => {}));

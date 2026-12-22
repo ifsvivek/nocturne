@@ -1,4 +1,4 @@
-import { h, clear, table, KINDS, kindLabel, act, confirm, dialog, field, select, sw, qualityName, qualitiesFor, lines } from "../ui.js";
+import { h, clear, table, empty, KINDS, kindLabel, act, confirm, dialog, field, select, sw, qualityName, qualitiesFor, lines } from "../ui.js";
 import { get, post, put, del } from "../api.js";
 
 async function editDialog(p) {
@@ -88,8 +88,8 @@ export async function render(view) {
         h("td.hide-narrow", p.upgrades ? "Yes" : "No"),
         h("td.actions", edit, " ", rm));
     });
-    clear(view.body, table(["Name", "Kind", ["Allowed", "hide-narrow"], "Cutoff", ["Upgrades", "hide-narrow"], ""], rows,
-      "No profiles yet. A profile says which qualities to grab and when to stop upgrading."));
+    clear(view.body, h("p.lead", "What to grab for each kind of media, best first, and when a file is good enough."), table(["Name", "Kind", ["Allowed", "hide-narrow"], "Cutoff", ["Upgrades", "hide-narrow"], ""], rows,
+      empty("A profile says which qualities to grab and when to stop upgrading.", h("button.btn.primary", { type: "button", on: { click: () => add.click() } }, "Add profile"), "No profiles yet")));
   }
   await load();
 }

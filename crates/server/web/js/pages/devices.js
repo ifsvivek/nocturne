@@ -16,7 +16,7 @@ export async function render(view) {
   who.addEventListener("change", load);
   kind.addEventListener("change", load);
   clear(view.body,
-    h("p.muted", "Everything signed in to this server. Signing out a Jellyfin app ends it at once; it can sign in again with its user's password or Quick Connect."),
+    h("p.lead", "Everything signed in to this server. Signing out a Jellyfin app ends it at once; it can sign in again with its user's password or Quick Connect."),
     h("div.toolbar", who, kind), box);
   await load();
 }

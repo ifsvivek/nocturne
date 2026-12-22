@@ -1,5 +1,5 @@
 // Notifications: webhook, ntfy or Discord targets for approved requests, finished downloads and failures. Addresses go to the keyring and never come back.
-import { h, clear, table, when, act, confirm, dialog, field, select, toast, sw } from "../ui.js";
+import { h, clear, table, empty, when, act, confirm, dialog, field, select, toast, sw } from "../ui.js";
 import { get, post, put, del } from "../api.js";
 
 const KINDS = [["ntfy", "ntfy topic"], ["discord", "Discord webhook"], ["webhook", "Webhook (JSON POST)"]];
@@ -47,7 +47,7 @@ export async function render(view) {
     const r = await get("/notifications");
     events = r.events;
     clear(view.body,
-      h("p.muted", "Get a message on your phone or in a chat when a request is approved, a download finishes or something fails. Addresses are kept in the system keyring and never shown again."),
+      h("p.lead", "Get a message on your phone or in a chat when a request is approved, a download finishes or something fails. Addresses are kept in the system keyring and never shown again."),
       table(["Name", "Kind", ["Events", "hide-narrow"], "Last sent", ""], r.targets.map((t) => {
         const test = h("button.btn.small", { type: "button" }, "Send test");
         test.addEventListener("click", async () => { await act(test, () => post(`/notifications/${t.id}/test`), "Test sent"); load(); });
@@ -65,7 +65,7 @@ export async function render(view) {
           h("td.muted.small.hide-narrow", t.events.map((e) => (events.find((x) => x.id === e) || { description: e }).description).join("; ") || "–"),
           h("td", t.last_sent ? when(t.last_sent) : h("span.faint", "never"), t.last_error ? [h("br"), h("span.danger-text.small", t.last_error)] : null),
           h("td.actions", h("div.row.end", test, ed, rm)));
-      }), "No targets yet. Add an ntfy topic, a Discord webhook or any webhook."));
+      }), empty("Add an ntfy topic, a Discord webhook or any webhook.", h("button.btn.primary", { type: "button", on: { click: () => add.click() } }, "Add target"), "No targets yet")));
   }
   await load();
 }

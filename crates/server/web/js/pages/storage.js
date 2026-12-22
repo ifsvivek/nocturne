@@ -1,4 +1,4 @@
-import { h, clear, table, KINDS, kindLabel, act, confirm, dialog, field, select, bytes, sw } from "../ui.js";
+import { h, clear, table, empty, KINDS, kindLabel, act, confirm, dialog, field, select, bytes, sw } from "../ui.js";
 import { getOr, post, put, del } from "../api.js";
 import { ROUTES, modules, moduleCard } from "../modules.js";
 
@@ -68,11 +68,10 @@ export async function render(view) {
     const disks = Array.isArray(status?.disk) ? status.disk : [];
     const mounts = await moduleCard(await modules(), "storage", "Network mounts and remote agents", ROUTES.storage.list);
     clear(view.body,
-      h("section.stack",
-        h("h3", "Library folders"),
+      h("section",
         libs === null
-          ? h("div.empty", "The library module is switched off. Turn it on in Settings.")
-          : table(["Name", "Kind", "Folder", ["Mode", "hide-narrow"], ""], rows, "No library folders yet. Add one per kind of media.")),
+          ? empty("The library module is switched off.", h("a.btn.primary", { href: "/settings", "data-link": true }, "Open Settings"))
+          : table(["Name", "Kind", "Folder", ["Mode", "hide-narrow"], ""], rows, empty("Show NOCTURNE where your media is: one folder for each kind. Files that are already there are never changed.", h("button.btn.primary", { type: "button", on: { click: () => add.click() } }, "Add library folder"), "No library folders yet"))),
       h("p"),
       h("div.cards",
         h("div.card", h("h3", "Downloads"),
@@ -81,7 +80,7 @@ export async function render(view) {
             h("dt", "Seed until"), h("dd", `ratio ${dl.seed_ratio} or ${dl.seed_hours} h`),
             h("dt", "Module"), h("dd", dl.enabled ? "On" : "Off")) : h("p.muted", "Not available.")),
         h("div.card", h("h3", "Disks"),
-          disks.length ? h("dl.kv", disks.map((d) => [h("dt.mono", d.path), h("dd", `${bytes(d.free)} free of ${bytes(d.total)}`)]))
+          disks.length ? h("ul.plain", disks.map((d) => h("li", h("div.url", d.path), h("p.muted.small", `${bytes(d.free)} free of ${bytes(d.total)}`), h("progress", { max: String(d.total || 1), value: String((d.total || 0) - (d.free || 0)), "aria-label": `${d.path} used` }))))
             : h("p.muted", "This server does not report disk space yet.")),
         mounts));
   }
