@@ -241,13 +241,23 @@ impl App {
 
     /// There is a Requests page: a Seerr server is signed in, or requests without Seerr are on.
     pub fn requests_available(&self) -> bool {
-        self.rq.signed_in() || self.settings.native_requests
+        self.rq.signed_in() || self.settings.native_requests || self.srv_module()
     }
 
     /// Requests are kept in NOCTURNE's own list (and Radarr / Sonarr): the setting is on and no Seerr
     /// server is signed in (Seerr wins).
     pub fn native_on(&self) -> bool {
-        self.settings.native_requests && !self.rq.signed_in()
+        (self.settings.native_requests || self.srv_module()) && !self.rq.signed_in()
+    }
+
+    /// The active NOCTURNE server runs the requests module and no Seerr server is signed in: requests go to it (`srv_on`), or to the list on this computer when the server refuses them.
+    pub fn srv_module(&self) -> bool {
+        !self.rq.signed_in() && self.ns.active().is_some() && self.ns.module_on("requests")
+    }
+
+    /// New requests are sent to the active NOCTURNE server and its list is shown.
+    pub fn srv_on(&self) -> bool {
+        self.srv_module() && self.rq.disc.srv_denied.is_none()
     }
 
     /// The Settings chip.

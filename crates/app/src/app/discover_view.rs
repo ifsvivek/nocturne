@@ -14,6 +14,9 @@ use iced::{Alignment, Element, Length};
 use nocturne_arr::Service;
 use nocturne_core::discover::{self as dc, Card, List, Scope};
 use nocturne_core::requests::Badge;
+use nocturne_core::server::types::MediaKind;
+use nocturne_core::server::{MediaRequest, RequestStatus};
+use nocturne_core::server_requests as sr;
 use nocturne_core::wishlist::{self, Entry};
 use nocturne_seerr::Kind;
 
@@ -313,7 +316,13 @@ impl App {
     // ---- the list on this computer ----
 
     pub(super) fn native_list<'a>(&'a self, mut page: Column<'a, Message>) -> Column<'a, Message> {
+        if self.srv_on() {
+            return self.srv_list(page);
+        }
         let w = &self.rq.disc.wish;
+        if let Some(n) = self.srv_note() {
+            page = page.push(container(dim(n)).padding([t::S2, t::page_pad()]));
+        }
         if w.entries.is_empty() {
             return page.push(crate::widget::empty_state(
                 "inbox",
@@ -326,6 +335,154 @@ impl App {
                 .push(container(column![self.native_row(e), rule()]).padding([0.0, t::page_pad()]));
         }
         page
+    }
+
+    /// The requests of the active NOCTURNE server, and the offer to send the ones on this computer.
+    fn srv_list<'a>(&'a self, mut page: Column<'a, Message>) -> Column<'a, Message> {
+        let n = self.srv_migratable();
+        if n > 0 {
+            page = page.push(
+                container(
+                    row![
+                        text(format!(
+                            "{n} request{} on this computer {} not on your server yet.",
+                            if n == 1 { "" } else { "s" },
+                            if n == 1 { "is" } else { "are" }
+                        ))
+                        .size(t::BODY)
+                        .width(Length::Fill),
+                        action_button(
+                            "Send to the server",
+                            true,
+                            false,
+                            true,
+                            false,
+                            msg(Msg::MigAsk)
+                        ),
+                        action_button("Not now", false, false, false, false, msg(Msg::MigLater)),
+                    ]
+                    .spacing(t::S3)
+                    .align_y(Alignment::Center),
+                )
+                .padding([t::S3, t::page_pad()]),
+            );
+        }
+        let list = &self.rq.disc.srv;
+        if list.is_empty() {
+            return page.push(crate::widget::empty_state(
+                "inbox",
+                "No requests yet",
+                "Open Discover to find a title, or use Request on a Calendar entry.",
+            ));
+        }
+        let me = self.ns.me_name();
+        for r in list {
+            page = page.push(
+                container(column![self.srv_row(r, me.as_deref()), rule()])
+                    .padding([0.0, t::page_pad()]),
+            );
+        }
+        page
+    }
+
+    fn srv_row<'a>(&'a self, r: &'a MediaRequest, me: Option<&str>) -> El<'a> {
+        let kind = if r.kind == MediaKind::Movie {
+            Kind::Movie
+        } else {
+            Kind::Tv
+        };
+        let sub: Vec<String> = [
+            Some(kind_word(kind).to_string()),
+            r.year.map(|y| y.to_string()),
+            Some(sr::seasons_text(r)).filter(|s| !s.is_empty()),
+            Some(format!("by {}", r.requested_by)),
+            Some(format!("requested {}", wishlist::date_text(r.created))),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        let mut actions = row![pill(sr::badge(r.status))]
+            .spacing(t::S2)
+            .align_y(Alignment::Center);
+        if r.status == RequestStatus::Available
+            && let Some(tmdb) = r.ids.tmdb
+        {
+            actions = actions.push(action_button(
+                "Open",
+                false,
+                false,
+                false,
+                false,
+                Message::Requests(super::requests::Msg::OpenCatalog(
+                    kind,
+                    tmdb,
+                    r.name.clone(),
+                    r.year.map(u32::from),
+                )),
+            ));
+        }
+        // The server decides who may cancel; the button is offered for the asker's own open requests.
+        if sr::open(r) && me.is_none_or(|n| sr::mine(r, n)) {
+            actions = actions.push(action_button(
+                "Cancel request",
+                false,
+                true,
+                false,
+                false,
+                msg(Msg::SrvCancel(r.id)),
+            ));
+        }
+        container(
+            row![
+                column![
+                    text(r.name.clone()).size(t::BODY).font(t::semibold()),
+                    mono(sub.join(" \u{b7} ")),
+                ]
+                .spacing(2)
+                .width(Length::Fill),
+                actions,
+            ]
+            .spacing(t::S4)
+            .align_y(Alignment::Center),
+        )
+        .padding([t::S3, t::S6])
+        .into()
+    }
+
+    /// The confirmation before the local entries are sent to the server.
+    fn mig_dialog(&self) -> El<'_> {
+        let away = msg(Msg::MigClose);
+        let n = self.srv_migratable();
+        let busy = matches!(self.rq.disc.mig, Some(super::discover_srv::Mig::Sending));
+        let mut body: Vec<El> = vec![dim(format!(
+            "This sends {n} request{} from this computer to {}. The server will look for them like any other request, and they are removed from the list on this computer once it has them. Nothing is changed on your media servers.",
+            if n == 1 { "" } else { "s" },
+            self.ns.active_name()
+        ))];
+        if let Some(super::discover_srv::Mig::Failed(m)) = &self.rq.disc.mig {
+            body.push(
+                text(m.clone())
+                    .size(t::CONTROL_TEXT)
+                    .color(t::danger())
+                    .into(),
+            );
+        }
+        body.push(
+            row![
+                action_button(
+                    if busy { "Sending" } else { "Send" },
+                    true,
+                    false,
+                    !busy,
+                    busy,
+                    if busy { Message::Noop } else { msg(Msg::MigGo) }
+                ),
+                action_button("Cancel", false, false, false, false, away.clone()),
+            ]
+            .spacing(t::S3)
+            .into(),
+        );
+        overlay::panel("Send requests to the server", 520.0, self.win, body, away)
     }
 
     fn native_row<'a>(&'a self, e: &'a Entry) -> El<'a> {
@@ -394,6 +551,9 @@ impl App {
     pub(super) fn disc_layers<'a>(&'a self, layers: &mut Vec<El<'a>>) {
         if self.rq.disc.ask.is_some() {
             layers.push(self.nat_dialog());
+        }
+        if self.rq.disc.mig.is_some() {
+            layers.push(self.mig_dialog());
         }
         if self.rq.disc.dlg.is_some() {
             layers.push(self.arr_dialog());
@@ -503,7 +663,12 @@ impl App {
                     .into(),
             );
         }
-        if a.done().is_none() {
+        if a.done().is_none() && self.srv_on() {
+            body.push(dim(format!(
+                "This sends the request to your NOCTURNE server ({}), which looks for it. Nothing is changed on your media servers.",
+                self.ns.active_name()
+            )));
+        } else if a.done().is_none() {
             body.push(dim(match a.via {
             Some(s) => format!(
                 "This adds the request to your list on this computer and to your {}, which will look for it. Nothing is changed on your media servers.",

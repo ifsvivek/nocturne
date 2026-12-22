@@ -17,6 +17,9 @@ use nocturne_arr::{
 use nocturne_core::discover::{self as dc, Card, Filter, List, Scope, Src};
 use nocturne_core::discover_fetch::{self as df, Fail, Sources, TvInfo};
 use nocturne_core::requests::{Badge, Picker, SeasonRow};
+use nocturne_core::server::{MediaRequest, RequestStatus};
+use nocturne_core::server_client as sc;
+use nocturne_core::server_requests as sr;
 use nocturne_core::settings::ArrCfg;
 use nocturne_core::source::Media;
 use nocturne_core::trakt::Trakt;
@@ -75,6 +78,16 @@ pub enum Msg {
     Close,
     Done(u64, Result<Box<Entry>, String>),
     Remove(bool, u64),
+    // requests kept on the active NOCTURNE server (`discover_srv.rs`)
+    SrvList(Result<Vec<MediaRequest>, sc::Error>),
+    SrvDone(u64, Result<u64, sc::Error>),
+    SrvCancel(u64),
+    SrvCancelled(Result<(), sc::Error>),
+    MigAsk,
+    MigClose,
+    MigLater,
+    MigGo,
+    MigDone(Vec<(bool, u64)>, Option<sc::Error>),
     // the list on this computer
     Booted(Box<Wishlist>, Vec<(Service, Arc<ArrClient>)>),
     Poll(u64),
@@ -150,6 +163,11 @@ pub(super) struct ArrDlg {
 #[derive(Default)]
 pub struct State {
     pub(super) wish: Wishlist,
+    /// The active NOCTURNE server's requests, why it is not used (module off, no permission), and the migration dialog.
+    pub(super) srv: Vec<MediaRequest>,
+    pub(super) srv_denied: Option<String>,
+    pub(super) mig: Option<super::discover_srv::Mig>,
+    pub(super) mig_later: bool,
     pub(super) view: View,
     pub(super) filter: Filter,
     pub(super) query: String,
@@ -222,6 +240,9 @@ impl App {
         if !self.native_on() {
             return None;
         }
+        if self.srv_on() {
+            return self.srv_badge(kind == Kind::Tv, tmdb);
+        }
         self.rq
             .disc
             .wish
@@ -232,7 +253,8 @@ impl App {
     /// The service a native request of `kind` is also added to: allowed, connected, and with a
     /// quality profile and root folder chosen.
     fn arr_via(&self, kind: Kind) -> Option<(Arc<ArrClient>, ArrCfg)> {
-        if !self.settings.arr_requests {
+        // The server's library manager does the grabbing: never also add it to Radarr / Sonarr.
+        if !self.settings.arr_requests || self.srv_on() {
             return None;
         }
         let s = match kind {
@@ -317,7 +339,7 @@ impl App {
         )
     }
 
-    fn wish_save(&self) {
+    pub(super) fn wish_save(&self) {
         let list = self.rq.disc.wish.clone();
         nocturne_core::bridge::spawn(async move {
             let _ = tokio::task::spawn_blocking(move || {
@@ -331,9 +353,11 @@ impl App {
 
     /// Start (or restart) the chain of looks at the open requests.
     fn wish_kick(&mut self, delay: std::time::Duration) -> Task<Message> {
+        let srv = self.srv_module();
         let d = &mut self.rq.disc;
         d.poll_gen += 1;
-        if d.wish.open().next().is_none() {
+        // With a server the chain runs on: its requests change without us.
+        if !srv && d.wish.open().next().is_none() {
             return Task::none();
         }
         let g = d.poll_gen;
@@ -344,6 +368,9 @@ impl App {
     fn wish_refresh(&mut self) -> Task<Message> {
         if !self.native_on() {
             return Task::none();
+        }
+        if self.srv_on() {
+            return self.srv_fetch();
         }
         let open: Vec<Entry> = self.rq.disc.wish.open().cloned().collect();
         let backends: Vec<_> = self
@@ -423,6 +450,7 @@ impl App {
                 tasks.push(self.disc_poster(p));
             }
             tasks.push(self.wish_refresh());
+            tasks.push(self.srv_fetch());
             tasks.push(self.wish_kick(wishlist::poll_every(true)));
         }
         if self.rq.disc.view == View::Discover {
@@ -539,6 +567,15 @@ impl App {
                 Task::none()
             }
             Msg::Done(e, r) => self.nat_done(e, r),
+            m @ (Msg::SrvList(_)
+            | Msg::SrvCancel(_)
+            | Msg::SrvCancelled(_)
+            | Msg::MigAsk
+            | Msg::MigClose
+            | Msg::MigLater
+            | Msg::MigGo
+            | Msg::MigDone(..)) => self.srv_msg(m),
+            Msg::SrvDone(e, r) => self.srv_done(e, r),
             Msg::Remove(tv, id) => {
                 let d = &mut self.rq.disc;
                 let via = d.wish.get(tv, id).and_then(|e| e.via.clone());
@@ -562,7 +599,11 @@ impl App {
                     return Task::none();
                 }
                 let page_open = self.rq.page_open();
-                let t = self.wish_refresh();
+                let t = if self.srv_module() && !self.srv_on() {
+                    self.srv_fetch()
+                } else {
+                    self.wish_refresh()
+                };
                 Task::batch([t, self.wish_kick(wishlist::poll_every(page_open))])
             }
             Msg::Found(tv, id, f) => {
@@ -831,12 +872,13 @@ impl App {
         let native = c
             .tmdb
             .and_then(|id| self.rq.disc.wish.get(c.tv, id))
-            .filter(|_| self.native_on())
+            .filter(|_| self.native_on() && !self.srv_on())
             .map(|e| e.status);
+        let srv = c.tmdb.and_then(|id| self.srv_badge(c.tv, id));
         let sent = c
             .tmdb
             .and_then(|id| self.rq.sent.get(&(c.kind(), id)).copied());
-        dc::standing(on, native, c.info.as_ref()).or(sent)
+        dc::standing(on, native, c.info.as_ref()).or(srv).or(sent)
     }
 
     pub(super) fn card_can_ask(&self, c: &Card) -> bool {
@@ -918,6 +960,7 @@ impl App {
 
     fn nat_seasons(&mut self, e: u64, info: Option<TvInfo>) -> Task<Message> {
         let wish = self.rq.disc.wish.clone();
+        let (srv, srv_list) = (self.srv_on(), self.rq.disc.srv.clone());
         let Some(a) = self.rq.disc.ask.as_mut().filter(|a| a.epoch == e) else {
             return Task::none();
         };
@@ -927,6 +970,20 @@ impl App {
         };
         a.tvdb = a.tvdb.or(info.tvdb);
         let asked = wish.get(true, a.target.tmdb);
+        let tmdb = a.target.tmdb;
+        let taken = |n: &u32| -> Option<Badge> {
+            if srv {
+                return sr::find(&srv_list, true, tmdb)
+                    .filter(|x| {
+                        x.status != RequestStatus::Declined
+                            && (x.seasons.is_empty() || x.seasons.contains(n))
+                    })
+                    .map(|x| sr::badge(x.status));
+            }
+            asked
+                .filter(|x| x.seasons.is_empty() || x.seasons.contains(n))
+                .map(|x| dc::native_badge(x.status))
+        };
         let rows: Vec<SeasonRow> = info
             .seasons
             .iter()
@@ -934,9 +991,7 @@ impl App {
             .map(|(n, eps)| SeasonRow {
                 number: *n,
                 episodes: *eps,
-                taken: asked
-                    .filter(|x| x.seasons.is_empty() || x.seasons.contains(n))
-                    .map(|x| dc::native_badge(x.status)),
+                taken: taken(n),
             })
             .collect();
         if !rows.is_empty() {
@@ -952,6 +1007,8 @@ impl App {
             return Task::none();
         };
         let plan = self.arr_via(kind);
+        let srv = self.srv_on();
+        let client = if srv { self.ns_client() } else { None };
         let Some(a) = self.rq.disc.ask.as_mut() else {
             return Task::none();
         };
@@ -988,6 +1045,17 @@ impl App {
         };
         a.stage = Stage::Sending;
         let e = a.epoch;
+        if srv {
+            // The Request click of the dialog is the user's explicit act; the request goes only to the active server.
+            let Some(c) = client else {
+                a.stage = Stage::Failed("The server cannot be reached.".into());
+                return Task::none();
+            };
+            let n = sr::new_request(&entry);
+            return run(async move { c.request(&n).await }, move |r| {
+                Message::Discover(Msg::SrvDone(e, r))
+            });
+        }
         let sources = self.sources();
         // Minted here, after the dialog's confirmation, and nowhere else.
         let ok = ArrConfirmed::i_have_asked_the_user();
@@ -995,6 +1063,40 @@ impl App {
             async move { add_it(entry, plan, sources, ok).await.map(Box::new) },
             move |r| Message::Discover(Msg::Done(e, r)),
         )
+    }
+
+    pub(super) fn srv_done(&mut self, e: u64, r: Result<u64, sc::Error>) -> Task<Message> {
+        let name = self.ns.active_name();
+        let why = match &r {
+            Err(err) if super::discover_srv::denied(err) => {
+                let w = match err {
+                    sc::Error::Off => format!("The requests module of {name} is switched off."),
+                    _ => format!("Your account on {name} may not make requests."),
+                };
+                self.rq.disc.srv_denied = Some(w.clone());
+                Some(format!(
+                    "{w} Press Request to keep it on this computer instead."
+                ))
+            }
+            Err(err) => Some(err.to_string()),
+            Ok(_) => None,
+        };
+        let Some(a) = self.rq.disc.ask.as_mut().filter(|a| a.epoch == e) else {
+            return Task::none();
+        };
+        match why {
+            None => {
+                a.stage = Stage::Done(format!(
+                    "Requested. {name} has it; its status shows on the Requests page."
+                ));
+                self.toast("Sent to your server.");
+                self.srv_fetch()
+            }
+            Some(m) => {
+                a.stage = Stage::Failed(m);
+                Task::none()
+            }
+        }
     }
 
     fn nat_done(&mut self, e: u64, r: Result<Box<Entry>, String>) -> Task<Message> {

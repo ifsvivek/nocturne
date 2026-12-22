@@ -260,6 +260,11 @@ impl State {
         self.active_status().is_some_and(|s| sc::module_on(s, m))
     }
 
+    /// The active server answered and its module `m` is not running.
+    pub fn module_off(&self, m: &str) -> bool {
+        self.active_status().is_some_and(|s| !sc::module_on(s, m))
+    }
+
     /// The module pages the active server offers.
     pub fn tabs(&self) -> Vec<Tab> {
         Tab::ALL
@@ -271,6 +276,12 @@ impl State {
     /// The NOCTURNE servers among the found ones (Settings lists only these).
     fn found_nocturne(&self) -> impl Iterator<Item = &Found> {
         self.found.iter().flatten().filter(|f| f.kind == "nocturne")
+    }
+
+    /// Who is signed in to the active server (none: this computer's, whose caller is its administrator, or an API key).
+    pub fn me_name(&self) -> Option<String> {
+        let a = self.list.active.as_deref()?;
+        self.list.servers.iter().find(|s| s.url == a)?.user.clone()
     }
 
     /// The display name of the active server.
@@ -383,6 +394,11 @@ impl App {
         }
     }
 
+    /// A client of the active server (Requests page and request dialog).
+    pub(super) fn ns_client(&self) -> Option<Client> {
+        client(&self.ns.active()?, QUICK).ok()
+    }
+
     fn ns_probe(&self, key: String) -> Task<Message> {
         let Some(t) = self.ns.target(&key) else {
             return Task::none();
@@ -446,6 +462,11 @@ impl App {
                 } else {
                     Task::none()
                 };
+                let fetch = if active {
+                    self.srv_fetch()
+                } else {
+                    Task::none()
+                };
                 let s = &mut self.ns;
                 // A page whose module went away closes.
                 if let Some(p) = s.page
@@ -454,7 +475,7 @@ impl App {
                 {
                     s.page = None;
                 }
-                let mut tasks = vec![media];
+                let mut tasks = vec![media, fetch];
                 if scan {
                     s.scanning = true;
                     tasks.push(call(
@@ -1188,8 +1209,12 @@ impl App {
                 Event::Title(_) if s.page == Some(Tab::Library) => {
                     return self.ns_load(Tab::Library);
                 }
-                Event::Request(_) if s.page == Some(Tab::Requests) => {
-                    return self.ns_load(Tab::Requests);
+                Event::Request(_) => {
+                    let mine = self.srv_fetch();
+                    if self.ns.page == Some(Tab::Requests) {
+                        return Task::batch([mine, self.ns_load(Tab::Requests)]);
+                    }
+                    return mine;
                 }
                 Event::Module(m) => {
                     let tab = Tab::ALL.into_iter().find(|t| t.module() == m.module);
