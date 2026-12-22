@@ -6,6 +6,7 @@
 #   server -> nocturne-server (packaging/arch/nocturne-server/PKGBUILD, source = the server-v<VERSION> tag archive)
 # VERSION (default: scripts/version.sh <component>) must match the PKGBUILD's pkgver, and its sha256sums must be the tag archive's (not SKIP).
 # Needs docker, gpg, repo-add. Then builds the apt and dnf repositories for the same component (scripts/publish-repo-deb-rpm.sh; SKIP_DEB_RPM=1 skips).
+# PREBUILT=<file>: sign and publish a package already built elsewhere (a DRY_RUN=1 build of the same tag on another machine; the secret key never leaves this one).
 # DRY_RUN=1: build the package from the working tree (no tag, no checksum) into dist/arch/ and stop; nothing is signed or published.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -30,6 +31,7 @@ else
   gpg --list-secret-keys "$FPR" >/dev/null 2>&1 || { echo "signing key $FPR not in this keyring" >&2; exit 1; }
   mkflags=
 fi
+if [ -z "${PREBUILT:-}" ]; then
 chmod 777 "$work"
 # The image's default mirror is often slow: use this machine's ranked Arch mirror list when it has one (MIRRORLIST overrides).
 ml=${MIRRORLIST:-/etc/pacman.d/mirrorlist}
@@ -46,7 +48,8 @@ docker run --rm "${mirror[@]}" -v "$pkgcache:/var/cache/pacman/pkg" -v "$work:/b
   useradd -m builder
   su builder -c "cd /build && makepkg --noconfirm --nocheck --nodeps $MKFLAGS"
 '
-pkg=$(ls "$work/$name-$ver"-*-x86_64.pkg.tar.zst)
+fi
+pkg=${PREBUILT:-$(ls "$work/$name-$ver"-*-x86_64.pkg.tar.zst)}
 if [ -n "${DRY_RUN:-}" ]; then
   mkdir -p dist/arch && cp "$pkg" dist/arch/
   echo "DRY_RUN: dist/arch/$(basename "$pkg") ($(du -h "$pkg" | cut -f1)); nothing signed or published"
