@@ -52,6 +52,8 @@ pub struct GatewaySettings {
     pub announce: bool,
     /// Image cache cap in MiB, 0 = none.
     pub cache_mb: u32,
+    /// Cap in MiB of the resized local pictures kept in `image-cache/` of the gateway's data directory, 0 = resize on every request.
+    pub image_cache_mb: u32,
     /// Keep the gateway running when the app closes (systemd user unit, Linux).
     pub keep_running: bool,
     /// `X-Forwarded-For` is believed only from this peer (a reverse proxy in front of Remote mode).
@@ -70,6 +72,7 @@ impl Default for GatewaySettings {
             per_server_views: false,
             announce: true,
             cache_mb: 0,
+            image_cache_mb: 512,
             keep_running: false,
             trusted_proxy: None,
         }

@@ -53,6 +53,11 @@ impl DiskCache {
         Some(b)
     }
 
+    /// Delete the least recently used files until the total is within the cap (for a cache that may have grown while no one wrote to it).
+    pub fn trim(&self) {
+        *self.total.lock().unwrap() = evict(&self.dir, self.max);
+    }
+
     pub fn put(&self, key: &str, bytes: &[u8]) {
         let p = self.dir.join(name_for(key));
         let old = fs::metadata(&p).map_or(0, |m| m.len());

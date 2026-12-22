@@ -143,6 +143,24 @@ fn lookup(st: &State, id: &str) -> Option<(Kind, List)> {
         .find_map(|k| Some((k, lists_of(st, k).into_iter().find(|l| l.id == id)?)))
 }
 
+/// The gateway id of the first entry of the list `id` (any account's, for the public image route: list ids are unguessable); its picture is the list's cover.
+pub(crate) fn first_item(st: &State, id: &str) -> Option<String> {
+    let id = Gid::parse(id)?.to_string();
+    [Kind::Playlist, Kind::Collection]
+        .into_iter()
+        .find_map(|k| {
+            run(st, k, |f| {
+                let r = f
+                    .owners
+                    .values()
+                    .flatten()
+                    .find(|l| l.id == id)
+                    .and_then(|l| l.items.first().map(|e| e.item.clone()));
+                (r, false)
+            })
+        })
+}
+
 /// Add a list; returns its id.
 pub(crate) fn create(st: &State, kind: Kind, name: &str, media: &str, ids: &[String]) -> String {
     let who = owner(st, kind);

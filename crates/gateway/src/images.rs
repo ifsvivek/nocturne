@@ -187,6 +187,14 @@ async fn image(St(st): St<State>, headers: HeaderMap, uri: Uri) -> Response {
     let rest = segs.get(4..).unwrap_or(&[]).join("/");
     let all = servers(&st);
     if first.eq_ignore_ascii_case("Items") {
+        // A playlist or collection has no picture of its own: it shows its first item's.
+        let cover = st
+            .ids
+            .resolve_str(name)
+            .is_none()
+            .then(|| crate::playlists::first_item(&st, name))
+            .flatten();
+        let name = cover.as_deref().unwrap_or(name);
         let Some((_, members)) = st.ids.resolve_str(name) else {
             return StatusCode::NOT_FOUND.into_response();
         };
@@ -228,7 +236,16 @@ async fn image(St(st): St<State>, headers: HeaderMap, uri: Uri) -> Response {
                     && let Some(p) = crate::stream::under_roots(&st, src, &p)
                         .or_else(|| online_art(&st, src, &p))
                 {
-                    return crate::stream::serve_file(&p, &headers, false).await;
+                    let tag = crate::local_dto::tag(&p);
+                    return crate::imgscale::serve(
+                        &st,
+                        &headers,
+                        &p,
+                        &q,
+                        segs.get(6..).unwrap_or(&[]),
+                        &tag,
+                    )
+                    .await;
                 }
                 if kind.eq_ignore_ascii_case("Primary") && placeholder.is_none() {
                     let (st2, id) = (st.clone(), m.id.clone());

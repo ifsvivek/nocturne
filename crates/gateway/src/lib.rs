@@ -28,6 +28,7 @@ pub mod discovery;
 pub mod embed;
 pub mod idmap;
 pub mod images;
+pub mod imgscale;
 pub mod items;
 pub mod jsonbody;
 pub mod limits;
