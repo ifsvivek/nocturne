@@ -139,6 +139,10 @@ page { display: flex; flex-direction: column; color: var(--nocturne-text); font-
 .search-head { display: flex; flex-direction: row; align-items: center; flex: none; gap: 12px; height: 56px; padding: 0 16px; }
 .search-tag { flex: none; color: var(--nocturne-text-tertiary); font-family: monospace; font-size: 11px; }
 .search-input { flex: 1; height: 22px; }
+.search-chips { display: flex; flex-direction: row; flex: none; gap: 6px; padding: 10px 16px 4px 16px; }
+.search-chip { display: flex; flex-direction: row; align-items: center; flex: none; height: 24px; padding: 0 10px; border: 1px solid var(--nocturne-edge); border-radius: 12px; color: var(--nocturne-text-secondary); font-size: 12px; }
+.search-chip:hover, .search-chip:focus { border-color: var(--nocturne-ring); }
+.search-chip.active { border-color: var(--nocturne-ring); background: var(--nocturne-accent-tint); color: var(--nocturne-text); }
 .search-list { display: flex; flex-direction: column; flex: 0 1 auto; min-height: 0; overflow-y: scroll; }
 .search-note { padding: 16px; color: var(--nocturne-text-secondary); font-size: 15px; }
 .hit-group { flex: none; height: 36px; padding: 12px 0 0 16px; color: var(--nocturne-text-tertiary); font-size: 12px; font-weight: 500; }

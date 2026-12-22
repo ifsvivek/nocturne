@@ -27,6 +27,28 @@ impl App {
         let state = d.add(head, "span.search-tag");
         d.text(state, if s.loading { "searching" } else { "esc" });
         d.add(panel, "div.rule");
+        // Type chips: only when the answer has more than one type.
+        let kinds = s.kinds();
+        let mut chips: Vec<(Id, Message)> = vec![];
+        if kinds.len() > 1 {
+            let bar = d.add(panel, "div.search-chips");
+            for (label, g) in
+                std::iter::once(("All", None)).chain(kinds.iter().map(|g| (g.label(), Some(*g))))
+            {
+                let c = d.add(
+                    bar,
+                    if s.only == g {
+                        "a.search-chip.active"
+                    } else {
+                        "a.search-chip"
+                    },
+                );
+                d.focusable(c);
+                let l = d.add(c, "span.search-chip-label");
+                d.text(l, label);
+                chips.push((c, Message::Search(SMsg::Only(g))));
+            }
+        }
         let list = d.add(panel, "div.search-list");
         d.attr(list, "data-scrollbar", "vertical");
         let mut sel: Option<Id> = None;
@@ -166,7 +188,7 @@ impl App {
         // A click on the scrim closes; the panel absorbs its own clicks.
         tree.act(layer, Message::Search(SMsg::Close));
         tree.act(panel, Message::Noop);
-        for (row, m) in hits {
+        for (row, m) in hits.into_iter().chain(chips) {
             tree.act(row, m);
         }
         tree.sel = sel;
