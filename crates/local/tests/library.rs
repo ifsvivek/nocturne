@@ -735,3 +735,78 @@ fn stale_online_entries_never_attach_to_new_files() {
         "new files get a real lookup"
     );
 }
+
+#[test]
+fn fansub_names_become_one_series_and_an_old_index_is_parsed_again() {
+    let f = fx();
+    put(
+        &f.media,
+        "[Breeze] Mushoku Tensei/[FrixySubs] Mushoku Tensei - S01E03 [1080p].mkv",
+    );
+    put(&f.media, "Mushoku Tensei/Mushoku Tensei - S01E04.mkv");
+    let mut lib = Library::open(&f.data).unwrap();
+    scan(&mut lib, &[&f.media]);
+    let series = lib.series();
+    assert_eq!(
+        series.len(),
+        1,
+        "{:?}",
+        series.iter().map(|s| &s.name).collect::<Vec<_>>()
+    );
+    assert_eq!(series[0].name, "Mushoku Tensei");
+    assert_eq!(series[0].episodes, 2);
+    assert_eq!(lib.episodes("Mushoku Tensei", 1)[0].title, "Episode 3");
+    drop(lib);
+
+    // An index written by the older rules (`[` as the title, no rules revision) is parsed again by the next scan.
+    let path = f.data.join("index.json");
+    let mut v: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    v.as_object_mut().unwrap().remove("parse_rev");
+    for it in v["items"].as_array_mut().unwrap() {
+        it["parsed"] = serde_json::json!({"kind": "unmatched", "title": "["});
+    }
+    fs::write(&path, serde_json::to_vec(&v).unwrap()).unwrap();
+    let mut lib = Library::open(&f.data).unwrap();
+    assert_eq!(lib.series().len(), 0);
+    let rep = scan(&mut lib, &[&f.media]);
+    assert_eq!(rep.added, 0);
+    assert_eq!(lib.series().len(), 1);
+    assert_eq!(lib.series()[0].episodes, 2);
+}
+
+#[test]
+fn an_unreadable_folder_marks_nothing_missing() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = fx();
+    put(&f.media, "Shows/A/Season 01/A - S01E01.mkv");
+    put(&f.media, "Shows/B/Season 01/B - S01E01.mkv");
+    let mut lib = Library::open(&f.data).unwrap();
+    scan(&mut lib, &[&f.media.join("Shows")]);
+    let b = f.media.join("Shows/B");
+    fs::set_permissions(&b, fs::Permissions::from_mode(0o000)).unwrap();
+    if fs::read_dir(&b).is_ok() {
+        // running as root: the folder stays readable, nothing to test
+        fs::set_permissions(&b, fs::Permissions::from_mode(0o755)).unwrap();
+        return;
+    }
+    let rep = scan(&mut lib, &[&f.media.join("Shows")]);
+    fs::set_permissions(&b, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(rep.partial);
+    assert_eq!(rep.missing, 0);
+    assert_eq!(lib.series().len(), 2);
+}
+
+#[test]
+fn the_tree_signature_follows_added_and_removed_folders() {
+    let f = fx();
+    put(&f.media, "Movies/Heat (1995)/Heat (1995).mkv");
+    let sig = || nocturne_local::tree_signature(&f.media).unwrap();
+    let first = sig();
+    assert_eq!(first, sig(), "nothing changed");
+    put(&f.media, "Movies/Alien (1979)/Alien (1979).mkv");
+    let second = sig();
+    assert_ne!(first, second);
+    fs::remove_dir_all(f.media.join("Movies/Alien (1979)")).unwrap();
+    assert_ne!(second, sig());
+    assert!(nocturne_local::tree_signature(&f.media.join("nope")).is_none());
+}
