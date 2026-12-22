@@ -572,10 +572,20 @@ async fn add_title(State(sh): State<Shared>, Json(n): Json<NewTitle>) -> ApiResu
     saved(id)
 }
 
-async fn title(State(sh): State<Shared>, Path(id): Path<u64>) -> ApiResult<TitleDetail> {
-    Engine::detail(&sh, id)?
-        .map(Json)
-        .ok_or_else(ApiErr::not_found)
+/// A title with its units, and what the library's index says about it.
+#[derive(serde::Serialize)]
+struct TitlePage {
+    #[serde(flatten)]
+    detail: TitleDetail,
+    about: crate::art::About,
+}
+
+async fn title(State(sh): State<Shared>, Path(id): Path<u64>) -> ApiResult<TitlePage> {
+    let detail = Engine::detail(&sh, id)?.ok_or_else(ApiErr::not_found)?;
+    let about = tokio::task::spawn_blocking(move || crate::art::about(&sh, id))
+        .await
+        .map_err(|e| ApiErr::bad(e.to_string()))?;
+    Ok(Json(TitlePage { detail, about }))
 }
 
 async fn remove_title(State(sh): State<Shared>, Path(id): Path<u64>) -> ApiResult<Value> {

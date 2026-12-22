@@ -1456,7 +1456,7 @@ components:
         file: {oneOf: [{$ref: "#/components/schemas/FileRecord"}, {type: "null"}]}
     TitleDetail:
       type: object
-      properties: {title: {$ref: "#/components/schemas/Title"}, units: {type: array, items: {$ref: "#/components/schemas/Unit"}}}
+      properties: {title: {$ref: "#/components/schemas/Title"}, units: {type: array, items: {$ref: "#/components/schemas/Unit"}}, about: {type: object, description: "from the library's index (`.nfo` or online details); fields are null or empty when it has none", properties: {plot: {type: [string, "null"]}, genres: {type: array, items: {type: string}}, rating: {type: [number, "null"]}, runtime_min: {type: [integer, "null"]}}}}
     Monitor:
       description: '"all", "future", "none", or {"seasons": [1, 2]}'
       oneOf:

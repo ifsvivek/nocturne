@@ -19,6 +19,16 @@ const MAX_BYTES: u64 = 16 << 20;
 struct Art {
     poster: Option<PathBuf>,
     backdrop: Option<PathBuf>,
+    about: About,
+}
+
+/// What the library's index knows about a title beyond its name (`.nfo` or online details), for its page on the dashboard.
+#[derive(Clone, Debug, Default, serde::Serialize)]
+pub struct About {
+    pub plot: Option<String>,
+    pub genres: Vec<String>,
+    pub rating: Option<f32>,
+    pub runtime_min: Option<u32>,
 }
 
 /// The artwork of one library's index by title folder and by provider id, rebuilt when the index files change.
@@ -50,25 +60,33 @@ fn build(sh: &Shared, lib: &Library) -> Map {
         return m;
     };
     let mut files = HashMap::new();
-    let mut put = |dir: PathBuf, ids: &nocturne_local::ProviderIds, a: &nocturne_local::Art| {
-        let art = Art {
-            poster: a.poster.clone(),
-            backdrop: a.backdrop.clone(),
+    let mut put =
+        |dir: PathBuf, ids: &nocturne_local::ProviderIds, a: &nocturne_local::Art, about: About| {
+            let art = Art {
+                poster: a.poster.clone(),
+                backdrop: a.backdrop.clone(),
+                about,
+            };
+            let keys = [
+                ids.imdb.as_ref().map(|v| format!("imdb:{v}")),
+                ids.tmdb.as_ref().map(|v| format!("tmdb:{v}")),
+                ids.tvdb.as_ref().map(|v| format!("tvdb:{v}")),
+            ];
+            for k in keys.into_iter().flatten() {
+                m.by_id.entry(k).or_insert_with(|| art.clone());
+            }
+            m.by_dir.entry(dir).or_insert(art);
         };
-        let keys = [
-            ids.imdb.as_ref().map(|v| format!("imdb:{v}")),
-            ids.tmdb.as_ref().map(|v| format!("tmdb:{v}")),
-            ids.tvdb.as_ref().map(|v| format!("tvdb:{v}")),
-        ];
-        for k in keys.into_iter().flatten() {
-            m.by_id.entry(k).or_insert_with(|| art.clone());
-        }
-        m.by_dir.entry(dir).or_insert(art);
-    };
     match lib.kind {
         MediaKind::Movie => {
             for v in l.items(nocturne_local::Kind::Movie) {
-                put(title_dir(&lib.root, &v.path, false), &v.ids, &v.art);
+                let about = About {
+                    plot: v.plot,
+                    genres: v.genres,
+                    rating: v.rating,
+                    runtime_min: v.runtime_min,
+                };
+                put(title_dir(&lib.root, &v.path, false), &v.ids, &v.art, about);
             }
         }
         MediaKind::Series => {
@@ -80,7 +98,13 @@ fn build(sh: &Shared, lib: &Library) -> Map {
                             files.insert(v.path.clone(), p);
                         }
                         if first {
-                            put(title_dir(&lib.root, &v.path, true), &s.ids, &s.art);
+                            let about = About {
+                                plot: s.plot.clone(),
+                                genres: s.genres.clone(),
+                                rating: s.rating,
+                                runtime_min: None,
+                            };
+                            put(title_dir(&lib.root, &v.path, true), &s.ids, &s.art, about);
                             first = false;
                         }
                     }
@@ -134,7 +158,8 @@ fn mime(p: &std::path::Path) -> Option<&'static str> {
     }
 }
 
-fn find(sh: &Shared, id: u64, backdrop: bool) -> Result<PathBuf, ApiErr> {
+/// Every index entry that belongs to title `id`: its folders' first, then its provider ids'.
+fn entries(sh: &Shared, id: u64) -> Result<(Library, Vec<Art>), ApiErr> {
     let t = sh.db.get::<Title>(id)?.ok_or_else(ApiErr::not_found)?;
     let lib = sh
         .db
@@ -149,16 +174,30 @@ fn find(sh: &Shared, id: u64, backdrop: bool) -> Result<PathBuf, ApiErr> {
         .filter(|u| u.title == id)
         .flat_map(|u| u.file.into_iter().flat_map(|f| f.paths))
         .map(|p| title_dir(&lib.root, &p, series));
-    let art = dirs
+    let found = dirs
         .filter_map(|d| m.by_dir.get(&d).cloned())
         .chain(
             id_keys(&t.ids)
                 .iter()
                 .filter_map(|k| m.by_id.get(k).cloned()),
         )
-        .find_map(|a| if backdrop { a.backdrop } else { a.poster });
-    art.and_then(|p| safe(sh, &lib, &p))
+        .collect::<Vec<_>>();
+    Ok((lib, found))
+}
+
+fn find(sh: &Shared, id: u64, backdrop: bool) -> Result<PathBuf, ApiErr> {
+    let (lib, found) = entries(sh, id)?;
+    found
+        .into_iter()
+        .find_map(|a| if backdrop { a.backdrop } else { a.poster })
+        .and_then(|p| safe(sh, &lib, &p))
         .ok_or_else(ApiErr::not_found)
+}
+
+/// Plot, genres, rating and runtime of a title; empty when its library's index has none.
+pub fn about(sh: &Shared, id: u64) -> About {
+    let found = entries(sh, id).map(|e| e.1).unwrap_or_default();
+    found.into_iter().next().unwrap_or_default().about
 }
 
 /// The thumbnail of one episode (a unit of a series): the provider's, else the one cut from the file.
