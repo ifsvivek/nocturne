@@ -1498,13 +1498,19 @@ pub fn next_up(lib: &Library, n: usize, c: &Ctx) -> Vec<Value> {
         let last = eps.iter().rposition(|v| lib.state(v.id).played);
         let seen = eps.iter().map(|v| lib.state(v.id).last_played).max();
         if let (Some(i), Some(t)) = (last, seen)
-            && let Some(next) = eps.into_iter().skip(i + 1).find(|v| !lib.state(v.id).played)
+            && let Some(next) = eps
+                .into_iter()
+                .skip(i + 1)
+                .find(|v| !lib.state(v.id).played)
         {
             out.push((t, next));
         }
     }
     out.sort_by_key(|(t, v)| std::cmp::Reverse((*t, v.id)));
-    out.iter().take(n).map(|(_, v)| file_dto(e, v, false)).collect()
+    out.iter()
+        .take(n)
+        .map(|(_, v)| file_dto(e, v, false))
+        .collect()
 }
 
 /// The file behind a member id, for streaming: path from the index only, never from a client.

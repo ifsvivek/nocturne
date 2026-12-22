@@ -789,7 +789,8 @@ pub fn user_dto_of(st: &State, a: &Account) -> Value {
             "RememberSubtitleSelections": true, "EnableNextEpisodeAutoPlay": true
         },
         "Policy": {
-            "IsAdministrator": a.admin, "IsHidden": true, "IsDisabled": false, "BlockedTags": a.blocked_tags, "AllowedTags": a.allowed_tags,
+            // Never true towards apps: their admin drawers call routes that answer 404 by design (the account's own `admin` still decides what the gateway allows).
+            "IsAdministrator": false, "IsHidden": true, "IsDisabled": false, "BlockedTags": a.blocked_tags, "AllowedTags": a.allowed_tags,
             "MaxParentalRating": a.max_age, "EnableContentDownloading": a.download,
             "EnableUserPreferenceAccess": true, "AccessSchedules": [],
             "BlockUnratedItems": if a.allow_unrated { json!([]) } else { json!(["Movie", "Series"]) },
