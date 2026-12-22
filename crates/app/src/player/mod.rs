@@ -42,6 +42,7 @@ use nocturne_core::player_logic::{
 use nocturne_core::player_mpris::{Cmd, Mpris, Snap};
 use nocturne_core::remote;
 use nocturne_core::source::{Art, Kind, Media, ProviderIds, SourceId};
+use nocturne_core::subtitle_support;
 use nocturne_core::sync::{PlayInfo, PlayMethod, Reporter, Tick as SyncTick, ticks};
 use nocturne_core::syncplay::GroupReq;
 use nocturne_core::video::{
@@ -302,6 +303,8 @@ pub struct Player {
     target_checked: bool,
     series_ids: Option<(SourceId, String, ProviderIds)>,
     subs_retry: Option<Instant>,
+    /// Tracks chosen a moment ago (property, id; `None`: whatever the player picks), to be checked for being played.
+    asked: Vec<(&'static str, Option<i64>, Instant)>,
 }
 
 impl Player {
@@ -452,6 +455,7 @@ impl Player {
             target_checked: false,
             series_ids: None,
             subs_retry: None,
+            asked: vec![],
             ctx,
         };
         if let Some(n) = notice {
@@ -896,6 +900,7 @@ impl Player {
         self.ext_added = false;
         self.applied = false;
         self.subs_retry = None;
+        self.asked.clear();
         self.tracks.clear();
         self.chapters.clear();
         self.art_url.clear();
@@ -1045,7 +1050,6 @@ impl Player {
         }
         self.play_item = Some(p);
         self.report_info();
-        self.set.can_quality = true;
         self.name_and_ext_subs();
     }
 
@@ -1252,8 +1256,10 @@ impl Player {
         self.refresh_meta();
         let (prefs, mem) = (self.ctx.prefs.clone(), self.choice());
         if let Some(a) = pl::pick_audio(&self.tracks, &prefs, &mem) {
-            self.setp("aid", &a.to_string());
+            self.select("aid", a);
             self.refresh_meta();
+        } else {
+            self.asked.push(("aid", None, Instant::now()));
         }
         self.set.audio_original = mem.audio == Some(AudioPick::Original);
         self.apply_sub2_pos();
@@ -1272,9 +1278,9 @@ impl Player {
             .map(|t| t.lang.clone())
             .unwrap_or_default();
         let sid = pl::pick_sub(&self.tracks, &audio, &prefs, &mem);
-        self.setp("sid", &track_arg(sid));
+        self.select("sid", sid);
         let sid2 = pl::pick_sub2(&self.tracks, sid, &mem);
-        self.setp("secondary-sid", &track_arg(sid2));
+        self.select("secondary-sid", sid2);
         self.refresh_meta();
         let missing = |p: &Option<SubPick>, id: i64| matches!(p, Some(SubPick::Lang(_))) && id == 0;
         !(missing(&mem.sub, sid) || missing(&mem.sub2, sid2))
@@ -1346,7 +1352,9 @@ impl Player {
             } else {
                 lang.to_uppercase()
             };
-            let _ = p.command(&["sub-add", f, "auto", &title, lang]);
+            if p.command(&["sub-add", f, "auto", &title, lang]).is_err() {
+                self.toast(subtitle_support::SUBTITLE);
+            }
         }
         self.refresh_meta();
     }
@@ -1355,11 +1363,42 @@ impl Player {
         std::mem::take(&mut self.find_subs_req).then(|| self.media.clone())
     }
 
+    /// Hand the player a track (0 = off) and look a moment later whether it plays it ([`Self::check_asked`]).
+    fn select(&mut self, prop: &'static str, id: i64) {
+        self.setp(prop, &track_arg(id));
+        self.asked.retain(|a| a.0 != prop);
+        if id != 0 {
+            self.asked.push((prop, Some(id), Instant::now()));
+        }
+    }
+
+    /// Say so when the player dropped a chosen track because it cannot decode it.
+    fn check_asked(&mut self) {
+        let due = |a: &(&str, Option<i64>, Instant)| a.2.elapsed() >= subtitle_support::SETTLE;
+        if !self.asked.iter().any(due) {
+            return;
+        }
+        self.refresh_meta();
+        let (now, later) = std::mem::take(&mut self.asked).into_iter().partition(due);
+        self.asked = later;
+        let now: Vec<_> = now;
+        for (prop, id, _) in now {
+            let kind = if prop == "aid" {
+                video::TrackKind::Audio
+            } else {
+                video::TrackKind::Sub
+            };
+            if let Some(text) = subtitle_support::problem(&self.tracks, kind, id) {
+                self.toast(text);
+            }
+        }
+    }
+
     /// Select a track of `prop` (`sid`, `secondary-sid` or `aid`; 0 = off) and remember its language
     /// for this show. A track with no language tag changes the selection only.
-    pub fn set_track(&mut self, prop: &str, id: i64, label: &str) {
+    pub fn set_track(&mut self, prop: &'static str, id: i64, label: &str) {
         self.subs_retry = None; // the viewer chose: stop applying the memory
-        self.setp(prop, &track_arg(id));
+        self.select(prop, id);
         self.refresh_meta();
         let (kind, second) = match prop {
             "aid" => (video::TrackKind::Audio, false),
@@ -1542,7 +1581,7 @@ impl Player {
             MenuAct::AudioOriginal => {
                 self.refresh_meta();
                 if let Some(id) = pl::original_audio(&self.tracks) {
-                    self.setp("aid", &id.to_string());
+                    self.select("aid", id);
                     self.refresh_meta();
                 }
                 self.set.audio_original = true;
@@ -2409,16 +2448,8 @@ impl Player {
         self.mpris = None;
     }
 
-    /// Direct play that never started falls back to a transcode once, calmly.
+    /// Playback that never started ends here: direct play only, there is no transcode to fall back to.
     fn fail(&mut self) -> Task<Msg> {
-        if self.set.quality == Quality::Original && !self.transcoding && self.jf().is_some() {
-            self.set.quality = Quality::P1080;
-            self.toast(
-                "Direct play isn't available for this file. Switching to a transcoded stream.",
-            );
-            self.transcoding = true;
-            return self.reload_at(0.0);
-        }
         self.close(true)
     }
 
@@ -2708,6 +2739,9 @@ impl Player {
             if Instant::now() > t || self.apply_subs() {
                 self.subs_retry = None;
             }
+        }
+        if self.loaded {
+            self.check_asked();
         }
         // End of the buffered range: position plus the demuxer's buffered-ahead seconds.
         self.cache_end = self

@@ -47,6 +47,7 @@ pub mod settings;
 pub mod smart;
 pub mod source;
 pub mod sources;
+pub mod subtitle_support;
 pub mod sync;
 pub mod syncplay;
 pub mod trakt;

@@ -219,7 +219,6 @@ pub fn key(k: &str, shift: bool, ctrl: bool) -> Option<Key> {
         ("t", _) => Key::Menu(Pop::Subs),
         ("v", _) => Key::Menu(Pop::Audio),
         ("o" | "menu", _) => Key::Menu(Pop::Settings),
-        ("q", _) => Key::Menu(Pop::Quality),
         ("h", _) => Key::Favorite,
         ("s", _) => Key::Stop,
         ("f", _) => Key::Fullscreen,
@@ -728,7 +727,7 @@ pub struct Settings {
     pub device: String,
     /// 0 off, 1 A set, 2 looping A-B.
     pub ab: u8,
-    /// Jellyfin said this item can be transcoded (has a source id): the Quality menu is live.
+    /// Dormant (NOCTURNE plays directly only, docs/dev/GATEWAY_PLAN.md section 14): never set, so there is no Quality menu.
     pub can_quality: bool,
     pub method: &'static str,
     /// Secondary subtitle position (0 top .. 100 bottom); the top by default.
@@ -1417,7 +1416,11 @@ mod tests {
         assert_eq!(key("v", false, false), Some(Key::Menu(Pop::Audio)));
         assert_eq!(key("o", false, false), Some(Key::Menu(Pop::Settings)));
         assert_eq!(key("menu", false, false), Some(Key::Menu(Pop::Settings)));
-        assert_eq!(key("q", false, false), Some(Key::Menu(Pop::Quality)));
+        assert_eq!(
+            key("q", false, false),
+            None,
+            "no quality menu: direct play only"
+        );
         assert_eq!(key("/", false, false), None);
         assert_eq!(key("pagedown", false, false), Some(Key::Chapter(1)));
         assert_eq!(key("a", false, true), None);

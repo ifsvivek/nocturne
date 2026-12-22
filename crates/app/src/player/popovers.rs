@@ -377,7 +377,7 @@ pub fn overlays(p: &Player) -> Vec<Element<'_, Msg>> {
             ("[ ]  \\", "Speed down / up / reset"),
             (", .", "Frame back / forward"),
             ("PgUp / PgDn", "Previous / next chapter"),
-            ("t  v  o  q", "Subtitles / audio / settings / quality menus"),
+            ("t  v  o", "Subtitles / audio / settings menus"),
             ("c", "Cycle subtitles"),
             ("Shift+C", "Cycle the secondary subtitle"),
             ("z x", "Subtitle delay -/+ 100 ms"),
