@@ -1,4 +1,4 @@
-import { h, clear, kindLabel, initial, table, act, confirm, dialog, qualityName, bytes, when, dateTime, toast } from "../ui.js";
+import { h, clear, kindLabel, art, table, act, confirm, dialog, qualityName, bytes, when, dateTime, toast } from "../ui.js";
 import { get, getOr, post, put, del, onEvent } from "../api.js";
 
 function unitLabel(u, kind) {
@@ -78,7 +78,7 @@ export async function render(view, id) {
 
     const ids = Object.entries(t.ids || {}).filter(([, v]) => v !== null && v !== undefined && v !== "");
     const head = h("div.detail-head",
-      h("div.art", { "aria-hidden": "true" }, initial(t.name)),
+      art(id, t.name),
       h("div.stack",
         h("div.row", h("span.badge", kindLabel(t.kind)), t.year ? h("span.badge", t.year) : null,
           t.monitored ? h("span.badge.accent", "Monitored") : h("span.badge", "Unmonitored")),
@@ -121,7 +121,7 @@ export async function render(view, id) {
       const what = { movie: "Movie", music: "Albums", book: "Books" }[t.kind];
       units = [h("h3", what), table(["", "Year", "Title", ["Released", "hide-narrow"], "Status", ["Size", "num hide-narrow"], ""], rows, "No units yet: refresh to fetch them.")];
     }
-    clear(view.body, head, h("div.stack", units));
+    clear(view.body, h("div.hero", art(id, t.name, "backdrop", "backdrop"), head), h("div.stack", units));
   }
   await load();
   return onEvent("title", (tid) => { if (String(tid) === String(id)) load().catch(() => {}); });

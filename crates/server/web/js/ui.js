@@ -1,4 +1,5 @@
 // DOM and formatting helpers. Everything is built with createElement and textContent: server data never reaches innerHTML.
+import { picture } from "./api.js";
 
 /** h("div.card#id", {attrs, on: {click}}, ...children). Children: nodes, strings, numbers, arrays, null/false (skipped). */
 export function h(spec, attrs, ...kids) {
@@ -206,6 +207,27 @@ export function table(headers, rows, empty = "Nothing here yet.") {
 export function initial(name) {
   const m = /[\p{L}\p{N}]/u.exec((name || "").replace(/^(the|a|an)\s+/i, ""));
   return m ? m[0].toUpperCase() : "?";
+}
+
+/** A poster box: the first letter until the picture of a title (`kind` "poster" or "backdrop") has loaded, fetched once the box is near the viewport. A title without a picture keeps its letter. */
+const seen = typeof IntersectionObserver === "undefined" ? null : new IntersectionObserver((list) => {
+  for (const e of list) {
+    if (!e.isIntersecting) continue;
+    seen.unobserve(e.target);
+    e.target.load();
+  }
+}, { rootMargin: "300px" });
+
+export function art(titleId, name, cls = "", kind = "poster") {
+  const box = h("div.art", { class: cls, "aria-hidden": "true" }, initial(name));
+  box.load = async () => {
+    const src = await picture(`/library/titles/${titleId}/${kind}`);
+    if (!src) return;
+    box.append(h("img", { src, alt: "", loading: "lazy", decoding: "async" }));
+    box.classList.add("has-img");
+  };
+  if (seen) seen.observe(box); else box.load();
+  return box;
 }
 
 export function lines(text) {
