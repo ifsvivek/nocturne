@@ -68,7 +68,7 @@ Local media files are never modified, moved, renamed or deleted by NOCTURNE, wha
 - Its own files: `server.toml` (no secrets), `$XDG_DATA_HOME/nocturne/server/state.redb` (titles, queue, history, users, roles, activity, password and token hashes); indexer keys, source tokens and notification addresses only in the keyring. A backup (Backup & restore) is one file you download: it has no tokens or keyring secrets but holds the users' password hashes, so keep it private.
 - Who may change what on the server itself (settings, users, libraries, downloads, requests) is decided by the user's role (dashboard Users and Roles); the master switches above still decide what reaches a media server.
 
-Not server changes: the daily update check (one GET of a small manifest from the NOCTURNE website, switchable in Settings > Updates) and a downloaded update never involve your media servers. Server UI reads (a server's home sections, library order and login disclaimer) are plain GETs and need no setting; only the home-sections editor writes (the row above).
+Not server changes: the daily update check (one GET of a small manifest from the NOCTURNE website, switchable in Settings > General) and a downloaded update never involve your media servers. Server UI reads (a server's home sections, library order and login disclaimer) are plain GETs and need no setting; only the home-sections editor writes (the row above).
 
 With the switch off, the controls above stay visible but dimmed with the tooltip "Turn on server changes in Settings", the keyboard shortcuts show a short notice, and the Admin section is view only with a banner linking to the setting.
 

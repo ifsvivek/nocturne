@@ -5,7 +5,7 @@ What NOCTURNE does today. Items marked (partial) work with the limits stated; it
 ## Sources
 
 - First-run setup: local folders, a Jellyfin server, a NOCTURNE server, or a mix. A NOCTURNE server on this computer is used with one click (no password over its local socket), servers found on the network are listed, and any address can be typed; a Jellyfin address that is really a NOCTURNE server or its gateway is recognised and offered as such. It can be repeated from Settings > Run setup again.
-- With nothing to browse, Home and the library pages offer to add a NOCTURNE server, a Jellyfin server or a local folder instead of showing loading placeholders.
+- With nothing to browse, Home and the library pages show one button, "Add a server or a folder", which opens the setup walkthrough, instead of loading placeholders.
 - One window: starting NOCTURNE again raises the running one.
 - Several Jellyfin servers at once, each with its own account. A source that is signed out or offline never blocks the others; a quiet banner shows it and the app retries with backoff.
 - Settings > Sources: status, sign in again, rescan, enable or disable, priority order, remove (it says what is deleted).
@@ -30,9 +30,9 @@ What NOCTURNE does today. Items marked (partial) work with the limits stated; it
 
 - Home with a hero carousel, Continue Watching, Next Up and latest rows per library. Latest rows include new episodes of existing shows, and Play on a show card starts the next unwatched episode.
 - Library views with a paged grid, sort, filters, A-Z jump and poster, thumb or list layout.
-- Genres, Studios, Years and Tags tabs; Collections, Playlists and Favourites pages.
-- Search with Ctrl+K or `/`: grouped results and recent searches.
-- Calendar (header link, or `c`): month, week and agenda views of upcoming episodes from every signed-in server and, when Trakt is connected, your Trakt calendar. Each entry has a poster, season and episode, title and the air time in your time zone; it is marked on your server (playable now), airing soon (a server has the show) or not on your servers (Trakt only), and Enter or a click plays it or opens the show. Weeks start on Monday. Servers only know the date for most episodes (shown without a time); a server lists upcoming episodes from yesterday on, so earlier days of the current month are empty. An optional Home row "Coming this week" (Settings, off by default) lists the next seven days from your servers. A server's own layout (Jellyfin layout mode) shows a plain list version of the page. Read only; a request button for shows you do not have comes with Seerr.
+- Genres, Studios, Years and Tags tabs; Collections, Playlists and Favourites pages, all under the header's "My stuff" menu together with the Calendar and your smart collections.
+- Search with Ctrl+K or `/`: grouped results, type chips (All, Movies, Shows, ...) to narrow them, and recent searches.
+- Calendar ("My stuff" menu, or `c`): month, week and agenda views of upcoming episodes from every signed-in server and, when Trakt is connected, your Trakt calendar. Each entry has a poster, season and episode, title and the air time in your time zone; it is marked on your server (playable now), airing soon (a server has the show) or not on your servers (Trakt only), and Enter or a click plays it or opens the show. Weeks start on Monday. Servers only know the date for most episodes (shown without a time); a server lists upcoming episodes from yesterday on, so earlier days of the current month are empty. An optional Home row "Coming this week" (Settings, off by default) lists the next seven days from your servers. A server's own layout (Jellyfin layout mode) shows a plain list version of the page. Read only; a request button for shows you do not have comes with Seerr.
 - Detail pages for movies, series (logo hero, season tabs, episode grid), episodes and people, with cast, similar items, extras, media info, ratings, chapters and "Included in" collections.
 - Images use blurhash placeholders and a size-capped disk cache.
 - Breadcrumbs, back and forward, Esc and Backspace.
