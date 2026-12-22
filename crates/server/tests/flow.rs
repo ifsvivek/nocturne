@@ -530,7 +530,7 @@ async fn movie_episode_album_and_book_from_search_to_import() {
     // 7 added here, plus the user's own file the scan of the existing folder found.
     assert_eq!(st["titles"], 8, "{st}");
     assert!(st["missing"].as_u64().unwrap() >= 2, "{st}");
-    assert_eq!(t.get("/library/jobs").await.as_array().unwrap().len(), 7);
+    assert_eq!(t.get("/library/jobs").await.as_array().unwrap().len(), 8);
     sh.stop();
 }
 

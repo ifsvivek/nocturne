@@ -643,7 +643,7 @@ pub enum Job {
 }
 
 impl Job {
-    pub const ALL: [Job; 7] = [
+    pub const ALL: [Job; 8] = [
         Job::RssSync,
         Job::MissingSearch,
         Job::UpgradeSearch,
