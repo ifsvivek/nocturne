@@ -5,7 +5,11 @@ Maintainer working notes for the public tree. User-facing status is in
 
 ## Brand and design system (unreleased)
 
-`brand/` holds the mark, tokens and brand book, all generated ([BRAND.md](../BRAND.md)); the app, dashboard, site and packages use them. Open: the app draws only dark, red, glass (`Palette::light`, the other accents, `Glass::Off` and the settings keys `accent` and `glass` wait for the Appearance settings); custom themes are to be removed; the dashboard and the landing page get their own re-layout; the website and README screenshots still show the old blue look and need a recapture.
+`brand/` holds the mark, tokens and brand book, all generated ([BRAND.md](../BRAND.md)); the app, dashboard, site and packages use them. Open: the app draws only dark, red, glass (`Palette::light`, the other accents, `Glass::Off` and the settings keys `accent` and `glass` wait for the Appearance settings); custom themes are to be removed; the dashboard and the landing page have their new layout (below); the website and README screenshots still show the old blue look and need a recapture.
+
+## Dashboard and landing page redesign (unreleased)
+
+Dashboard (`crates/server/web/`, still plain modules without a build step): `js/ui.js` has the shared pieces (heroes, shelves, posters, menus, sheets, tables that become cards, inline validation), `js/icons.js` the icons, `js/palette.js` the `Ctrl`/`Cmd`+`K` search, `js/main.js` the glass bar, the management rail and the phone tab bar; a page opts in to a picture with `view.hero(...)` and to a floating Save with `view.savebar(...)`. Limits: Continue is read from the activity log and matched to titles by name, so it shows what was started through the gateway; the dashboard itself plays nothing. Landing page (`website/`): a short home page with art drawn in code, and `/features` for the scenes with screenshots, specifications and limits. Its "Direct play only" part is marked until `SERVER_VERSION` is newer than 0.8.2 (`DIRECT` in `site.js`). The dashboard screenshots on `/features` still show the old layout and need new captures at the release.
 
 ## Requests reach the NOCTURNE server (unreleased)
 
