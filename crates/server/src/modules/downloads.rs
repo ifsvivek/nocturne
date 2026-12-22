@@ -42,6 +42,8 @@ fn start_settings(c: &DownloadsConfig) -> DownloadsConfig {
         enabled: true,
         seed_ratio: 0.0,
         seed_hours: 0,
+        after_download: Default::default(),
+        delete_files_after_import: false,
         limits: Limits::default(),
         ..c.clone()
     }
