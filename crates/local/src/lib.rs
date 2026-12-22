@@ -9,6 +9,8 @@
 //! (opt-in, see [`online`]) > file name. `ffprobe`
 //! (only when the caller asks via [`Library::probe`]) fills the runtime when nothing else has it.
 
+mod extras;
+mod group;
 pub mod naming;
 pub mod nfo;
 pub mod online;
@@ -17,6 +19,8 @@ mod scan;
 mod store;
 pub mod thumbs;
 
+pub use extras::ExtraKind;
+pub use group::{Extra, Version};
 pub use naming::Parsed;
 pub use online::{Candidate, OnlineMeta, Person, Target, TargetKind};
 pub use probe::Probe;
@@ -211,6 +215,25 @@ pub struct Art {
     /// Transparent title art (`logo.png` / `clearlogo.png`), read only.
     #[serde(default)]
     pub logo: Option<PathBuf>,
+    /// `thumb.jpg`, `<file>-thumb.jpg`.
+    #[serde(default)]
+    pub thumb: Option<PathBuf>,
+    #[serde(default)]
+    pub landscape: Option<PathBuf>,
+    #[serde(default)]
+    pub banner: Option<PathBuf>,
+    #[serde(default)]
+    pub clearart: Option<PathBuf>,
+    /// `disc.png`, `discart.png`, `cdart.png`.
+    #[serde(default)]
+    pub disc: Option<PathBuf>,
+}
+
+impl Art {
+    /// The wide picture with the title on it, under either of its names.
+    pub fn wide(&self) -> Option<&PathBuf> {
+        self.thumb.as_ref().or(self.landscape.as_ref())
+    }
 }
 
 /// One indexed file (the on-disk record).
@@ -390,6 +413,10 @@ pub struct View {
     pub path: PathBuf,
     /// Cast from the online layer (photos: [`Library::art_file`]).
     pub people: Vec<Person>,
+    /// Air date in the file name of a daily show (`YYYY-MM-DD`). Its season is the year, its episode number month and day (`318`).
+    pub aired: Option<String>,
+    /// An extra (`kind` is then `Unmatched`): listed only by [`Library::extras`] and [`Library::series_extras`].
+    pub extra: Option<ExtraKind>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -499,6 +526,8 @@ pub struct Library {
     online: online::OnlineStore,
     /// File names in `thumbs/` (see [`thumbs`]), read when the library is opened.
     thumbs: std::collections::HashSet<String>,
+    /// Which files make up one title (see [`group`]), derived from the items.
+    groups: group::Groups,
 }
 
 impl Library {
@@ -516,6 +545,7 @@ impl Library {
             thumbs: thumbs::list(&dir),
             dir,
             index,
+            groups: Default::default(),
         };
         lib.bump_next_id();
         lib.derive();
@@ -581,30 +611,6 @@ impl Library {
                 .roots
                 .iter()
                 .any(|r| r.path == it.root && !r.available)
-    }
-
-    /// Re-derive what is computed from the items: which shows are sequels of another show of the same library folder.
-    fn derive(&mut self) {
-        let mut by_root: HashMap<&Path, Vec<&str>> = HashMap::new();
-        for it in self
-            .index
-            .items
-            .iter()
-            .filter(|i| i.missing_since.is_none())
-        {
-            if let Parsed::Episode { show, .. } = &it.parsed {
-                by_root.entry(&it.root).or_default().push(show);
-            }
-        }
-        let sequels = by_root
-            .into_iter()
-            .flat_map(|(root, shows)| {
-                naming::sequel_aliases(shows)
-                    .into_iter()
-                    .map(move |(k, v)| ((root.to_path_buf(), k), v))
-            })
-            .collect();
-        self.index.sequels = sequels;
     }
 
     fn save_index(&self) -> Result<(), Error> {
@@ -760,6 +766,8 @@ impl Library {
             added: it.first_seen,
             path: it.path.clone(),
             people: vec![],
+            aired: None,
+            extra: None,
         };
         match &it.parsed {
             Parsed::Movie { title, year, ids } => {
@@ -775,18 +783,22 @@ impl Library {
                 ids,
             } => {
                 v.kind = Kind::Episode;
+                // Only a date gives a year as the season or a number above 100 in the specials.
+                if *season >= 1900 || (*season == 0 && *episode > 100) {
+                    v.aired = it
+                        .path
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .and_then(naming::air_date);
+                }
                 v.title = title
                     .clone()
+                    .or(v.aired.clone())
                     .unwrap_or_else(|| format!("Episode {episode}"));
-                (v.show, v.year, v.ids) = (Some(show.clone()), *show_year, ids.clone());
-                (v.season, v.episode, v.episode_end) =
-                    (Some(*season), Some(*episode), *episode_end);
-                if let Some(q) = self.index.sequels.get(&(it.root.clone(), fold(show))) {
-                    let n = q.season.map_or(*season, |n| n.max(*season));
-                    if n >= 2 {
-                        (v.show, v.season) = (Some(q.show.clone()), Some(n));
-                    }
-                }
+                (v.year, v.ids) = (*show_year, ids.clone());
+                let (show, season) = self.placed(it.id, &it.root, show, *season);
+                (v.show, v.season) = (Some(show.to_string()), Some(season));
+                (v.episode, v.episode_end) = (Some(*episode), *episode_end);
             }
             Parsed::Track {
                 artist,
@@ -801,6 +813,9 @@ impl Library {
                     Some(album.clone()),
                     *track,
                 );
+            }
+            Parsed::Extra { extra, title, .. } => {
+                (v.title, v.extra) = (title.clone(), Some(*extra));
             }
             Parsed::Unmatched { title } => v.title = title.clone(),
         }
@@ -884,6 +899,7 @@ impl Library {
             poster: m.poster.as_deref().map(|n| self.online_art_path(n)),
             backdrop: m.backdrop.as_deref().map(|n| self.online_art_path(n)),
             logo: m.logo.as_deref().map(|n| self.online_art_path(n)),
+            ..Default::default()
         }
     }
 
@@ -892,47 +908,14 @@ impl Library {
         self.live().into_iter().map(|(v, _)| v)
     }
 
-    /// [`Library::views`] with their records. Copies of one episode (same show, season and episode, e.g. two release groups) are one entry: the best version, by resolution, then size.
+    /// [`Library::views`] with their records. A title with several files (versions, copies of an episode, parts of a film) is one entry, its best version ([`Library::versions`] has them all); extras are not titles.
     fn live(&self) -> Vec<(View, &Item)> {
         note_walk();
-        let all: Vec<(View, &Item)> = self
-            .index
+        self.index
             .items
             .iter()
-            .filter(|i| i.missing_since.is_none() && self.in_roots(i))
+            .filter(|i| i.missing_since.is_none() && self.in_roots(i) && self.is_title(i))
             .map(|i| (self.make_view(i), i))
-            .collect();
-        let key = |v: &View| {
-            (v.kind == Kind::Episode)
-                .then(|| Some((fold(v.show.as_ref()?), v.season?, v.episode?)))
-                .flatten()
-        };
-        let rank = |it: &Item| {
-            let height = it.probe.as_ref().and_then(|p| {
-                p.streams
-                    .iter()
-                    .filter(|s| s.kind == "video")
-                    .filter_map(|s| s.height)
-                    .max()
-            });
-            (height.unwrap_or(0), it.size, std::cmp::Reverse(it.id))
-        };
-        let mut best: HashMap<(String, u32, u32), usize> = HashMap::new();
-        for (i, (v, it)) in all.iter().enumerate() {
-            if let Some(k) = key(v) {
-                best.entry(k)
-                    .and_modify(|b| {
-                        if rank(it) > rank(all[*b].1) {
-                            *b = i;
-                        }
-                    })
-                    .or_insert(i);
-            }
-        }
-        all.into_iter()
-            .enumerate()
-            .filter(|(i, (v, _))| key(v).is_none_or(|k| best[&k] == *i))
-            .map(|(_, x)| x)
             .collect()
     }
 
@@ -946,11 +929,10 @@ impl Library {
             .map(|r| {
                 let mut n = [0usize; 3];
                 let mut items = 0;
-                for i in self
-                    .index
-                    .items
-                    .iter()
-                    .filter(|i| i.root == r.path && i.missing_since.is_none())
+                for i in
+                    self.index.items.iter().filter(|i| {
+                        i.root == r.path && i.missing_since.is_none() && self.is_title(i)
+                    })
                 {
                     items += 1;
                     match self.make_view(i).kind {
@@ -1037,7 +1019,7 @@ impl Library {
                     name: meta
                         .title
                         .clone()
-                        .or(first.show.clone())
+                        .or(first.show.as_ref().map(|s| self.plain_name(s).to_string()))
                         .unwrap_or_default(),
                     show: first.show.clone().unwrap_or_default(),
                     year: meta.year.or(om.and_then(|m| m.year)).or(first.year),
@@ -1169,7 +1151,7 @@ impl Library {
         let mut v: Vec<(u64, View)> = self
             .views()
             .filter_map(|v| {
-                let s = self.state.items.get(&v.id)?;
+                let s = self.state(v.id);
                 (s.resume_secs > 0 && !s.played).then_some((s.last_played, v))
             })
             .collect();
@@ -1236,6 +1218,7 @@ impl Library {
         } else {
             self.overrides.items.insert(id, o);
         }
+        self.derive();
         self.save_overrides()
     }
 
@@ -1243,28 +1226,44 @@ impl Library {
         self.overrides.items.get(&id)
     }
 
+    /// The versions of one title share it: a better file that arrives later is watched as far as the old one was.
     pub fn state(&self, id: LocalId) -> ItemState {
-        self.state.items.get(&id).copied().unwrap_or_default()
+        self.state.items.get(&id).copied().unwrap_or_else(|| {
+            self.version_ids(id)
+                .iter()
+                .filter_map(|i| self.state.items.get(i))
+                .max_by_key(|s| s.last_played)
+                .copied()
+                .unwrap_or_default()
+        })
+    }
+
+    fn update_state(&mut self, id: LocalId, f: impl Fn(&mut ItemState)) -> Result<(), Error> {
+        let mut s = self.state(id);
+        f(&mut s);
+        for i in self.version_ids(id) {
+            self.state.items.insert(i, s);
+        }
+        self.state.version = 1;
+        self.save_state()
     }
 
     /// Record a resume point. `played` is sticky only through [`Library::set_played`].
     pub fn set_progress(&mut self, id: LocalId, resume_secs: u64) -> Result<(), Error> {
-        let s = self.state.items.entry(id).or_default();
-        s.resume_secs = resume_secs;
-        s.last_played = now_secs();
-        self.state.version = 1;
-        self.save_state()
+        self.update_state(id, |s| {
+            s.resume_secs = resume_secs;
+            s.last_played = now_secs();
+        })
     }
 
     pub fn set_played(&mut self, id: LocalId, played: bool) -> Result<(), Error> {
-        let s = self.state.items.entry(id).or_default();
-        s.played = played;
-        if played {
-            s.resume_secs = 0;
-            s.last_played = now_secs();
-        }
-        self.state.version = 1;
-        self.save_state()
+        self.update_state(id, |s| {
+            s.played = played;
+            if played {
+                s.resume_secs = 0;
+                s.last_played = now_secs();
+            }
+        })
     }
 
     /// Optional `ffprobe` (runtime, streams) for one item; `Ok(false)` if ffprobe is missing or failed.
@@ -1279,6 +1278,7 @@ impl Library {
         if let Some(it) = self.index.items.iter_mut().find(|i| i.id == id) {
             it.probe = Some(p);
         }
+        self.derive();
         self.save_index()?;
         Ok(true)
     }
@@ -1313,6 +1313,8 @@ impl Library {
             }
         }
         if n > 0 {
+            // The picture height decides which version is the best.
+            self.derive();
             self.save_index()?;
         }
         Ok(n)
