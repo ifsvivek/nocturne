@@ -13,7 +13,7 @@
     <div class="relative grid h-full place-items-center px-5 py-16 text-center">
       <div>
         <h1 class="title-in display m-0 text-ink">Every feature, scene by scene</h1>
-        <p class="fade-in m-0 mt-6 text-[1.1rem] text-ink-2">Real captures of a generated demo library, and what each version brought.</p>
+        <p class="fade-in m-0 mt-6 text-[1.1rem] text-ink">Real captures of a generated demo library, and what each version brought.</p>
       </div>
     </div>
   </div>

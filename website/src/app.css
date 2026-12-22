@@ -108,7 +108,7 @@
 @media (max-width: 720px) { .bar nav { display: none; } .bar-get, .bar-soon { margin-left: auto; } }
 
 /* ---- The home page ---- */
-.display { margin: 0; font-size: clamp(2.6rem, 1.3rem + 4.4vw, 5.6rem); font-weight: 800; line-height: 0.98; letter-spacing: -0.035em; text-wrap: balance; }
+.display { margin: 0; font-size: clamp(2.45rem, 1.2rem + 4vw, 5.2rem); font-weight: 800; line-height: 0.95; letter-spacing: -0.03em; text-transform: uppercase; text-wrap: balance; }
 .display-2 { margin: 0; font-size: clamp(2.2rem, 1.3rem + 3.6vw, 4.6rem); font-weight: 800; line-height: 1.02; letter-spacing: -0.035em; text-wrap: balance; }
 .kicker { margin: 0 0 16px; font-size: 1.05rem; font-weight: 600; color: var(--accent-text); }
 .intro code { white-space: nowrap; }
@@ -130,7 +130,7 @@
 @media (max-width: 900px) { .opening-art { width: 100%; height: 62%; bottom: auto; object-position: 74% center; } .opening::before { background: linear-gradient(to top, var(--frame) 46%, color-mix(in srgb, var(--frame) 80%, transparent) 60%, transparent 82%); } }
 @media (max-width: 480px) { .opening-art { height: 50%; } .opening::before { background: linear-gradient(to top, var(--frame) 52%, color-mix(in srgb, var(--frame) 78%, transparent) 68%, transparent 92%); } }
 .opening-text { position: relative; z-index: 1; padding-block: 140px clamp(56px, 9vh, 110px); }
-.opening .display { max-width: 11ch; }
+.opening .display { max-width: 12ch; }
 .tagline { margin: 0 0 20px; font-size: 0.92rem; font-weight: 600; letter-spacing: 0.13em; }
 .opening-lede { margin: 24px 0 0; max-width: 54ch; font-size: clamp(1.05rem, 1rem + 0.3vw, 1.25rem); color: var(--glass-text-2); text-wrap: pretty; }
 
