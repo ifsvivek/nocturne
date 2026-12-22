@@ -225,7 +225,11 @@ pub fn poster_title(lib: &Library, member: &str) -> Option<String> {
             .view(lid)
             .filter(|v| v.kind == Kind::Movie)
             .map(|v| v.title),
-        Target::Series(_, show) => lib.series().into_iter().find(|s| s.show == show).map(|s| s.name),
+        Target::Series(_, show) => lib
+            .series()
+            .into_iter()
+            .find(|s| s.show == show)
+            .map(|s| s.name),
         Target::Season(_, show, n) => Some(if n == 0 {
             format!("{show} Specials")
         } else {
@@ -605,8 +609,11 @@ const NEW_WINDOW: u64 = 3 * 86_400;
 
 /// The shows with new episodes as Series DTOs (`DateCreated` = newest episode, `UserData.UnplayedItemCount` = how many arrived).
 fn latest_series(lib: &Library, c: &Ctx) -> Vec<Value> {
-    let by_show: HashMap<String, Series> =
-        lib.series().into_iter().map(|s| (s.show.clone(), s)).collect();
+    let by_show: HashMap<String, Series> = lib
+        .series()
+        .into_iter()
+        .map(|s| (s.show.clone(), s))
+        .collect();
     let eps = lib.items(Kind::Episode);
     let g = group_latest(
         eps.iter()

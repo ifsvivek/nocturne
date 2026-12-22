@@ -550,7 +550,10 @@ async fn tmdb_key_is_write_only() {
         Secrets::memory(),
         Registry::new(with(
             Backend::Fake(Arc::new(FakeDownloader::default())),
-            Engine::new(Arc::new(FakeIndexer::default()), Arc::new(FakeMeta::default())),
+            Engine::new(
+                Arc::new(FakeIndexer::default()),
+                Arc::new(FakeMeta::default()),
+            ),
         )),
     )
     .unwrap();
@@ -584,7 +587,8 @@ async fn tmdb_key_is_write_only() {
         .await
         .unwrap();
     assert!(r.status().is_client_error(), "a refused key is an error");
-    t.req("PUT", m, Some(json!({"tmdb_key": " secret-key "}))).await;
+    t.req("PUT", m, Some(json!({"tmdb_key": " secret-key "})))
+        .await;
     assert_eq!(sh.secrets.get("tmdb").as_deref(), Some("secret-key"));
     let got = t.get(m).await;
     assert_eq!(got["tmdb_configured"], true);

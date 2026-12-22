@@ -172,7 +172,12 @@ impl Media {
             rating: i.community_rating,
             number: i.index_number,
             season_number: i.parent_index_number,
-            poster_tag: i.image_tags.get("Primary").cloned(),
+            // The gateway's "placeholder" is a server-drawn stand-in: the app draws its own (tinted) one.
+            poster_tag: i
+                .image_tags
+                .get("Primary")
+                .filter(|t| *t != "placeholder")
+                .cloned(),
             backdrop_tag: i
                 .backdrop_image_tags
                 .first()
@@ -397,6 +402,15 @@ pub fn children_query(parent: &Media) -> jf::ItemsQuery {
         limit: Some(500),
         ..Default::default()
     }
+}
+
+/// A stable hue (0..360) from a title, for the stand-in art of titles with none (the gateway's placeholder poster and the app's cards and hero use the same one).
+pub fn title_hue(title: &str) -> u32 {
+    let mut h = 0xcbf29ce484222325u64;
+    for b in title.to_lowercase().bytes() {
+        h = (h ^ u64::from(b)).wrapping_mul(0x100000001b3);
+    }
+    (h % 360) as u32
 }
 
 /// Most recently added items of a library, for the Home rows.
@@ -1245,6 +1259,13 @@ mod tests {
         lib.collection = Some("music".into());
         let q = children_query(&lib);
         assert!(!q.recursive && q.include_types.is_empty());
+    }
+
+    #[test]
+    fn title_hue_is_stable_and_spreads() {
+        assert_eq!(title_hue("Heat"), title_hue("heat"));
+        assert!(title_hue("Heat") < 360);
+        assert_ne!(title_hue("Heat"), title_hue("Alien"));
     }
 
     #[test]
