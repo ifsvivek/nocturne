@@ -26,6 +26,102 @@ const MAX_NEVER_FIELDS: usize = 96;
 
 const ROUTES: &str = include_str!("data/jellyfin-routes.tsv");
 const FIELDS: &str = include_str!("data/jellyfin-fields.tsv");
+const SHAPES: &str = include_str!("data/jellyfin-shapes.tsv");
+/// Strict-shape violations (wrong JSON type, missing required property, null for a non-nullable property) in the answers the rig fetches, deduplicated per route and JSON path. Lower when fixed.
+const MAX_SHAPE_VIOLATIONS: usize = 0;
+
+type Props = Vec<(String, String, bool, bool)>;
+
+/// schema -> (property, type, required, nullable), from `tests/data/jellyfin-shapes.tsv`.
+fn shapes() -> BTreeMap<String, Props> {
+    let mut m: BTreeMap<String, Props> = BTreeMap::new();
+    for l in SHAPES
+        .lines()
+        .filter(|l| !l.starts_with('#') && !l.is_empty())
+    {
+        let c: Vec<&str> = l.split('\t').collect();
+        m.entry(c[0].into()).or_default().push((
+            c[1].into(),
+            c[2].into(),
+            c[3] == "R",
+            c[4] == "N",
+        ));
+    }
+    m
+}
+
+fn kind(v: &Value) -> &'static str {
+    match v {
+        Value::Null => "null",
+        Value::Bool(_) => "boolean",
+        Value::Number(n) if n.is_f64() => "number",
+        Value::Number(_) => "integer",
+        Value::String(_) => "string",
+        Value::Array(_) => "array",
+        Value::Object(_) => "object",
+    }
+}
+
+/// Checks `v` against a type from the shapes file; array elements share one path (`[]`) so a violation counts once per route.
+fn check_ty(
+    sh: &BTreeMap<String, Props>,
+    t: &str,
+    v: &Value,
+    path: &str,
+    out: &mut BTreeSet<String>,
+) {
+    let ok = match t {
+        "string" => v.is_string(),
+        "integer" => v.is_i64() || v.is_u64(),
+        "number" => v.is_number(),
+        "boolean" => v.is_boolean(),
+        "object" => v.is_object(),
+        _ => {
+            if let Some(i) = t.strip_prefix("arr:") {
+                match v.as_array() {
+                    Some(a) => a
+                        .iter()
+                        .for_each(|x| check_ty(sh, i, x, &format!("{path}[]"), out)),
+                    None => {
+                        out.insert(format!("{path}: expected array, got {}", kind(v)));
+                    }
+                }
+                return;
+            }
+            check(sh, t.strip_prefix("obj:").unwrap_or(t), v, path, out);
+            return;
+        }
+    };
+    if !ok {
+        out.insert(format!("{path}: expected {t}, got {}", kind(v)));
+    }
+}
+
+fn check(
+    sh: &BTreeMap<String, Props>,
+    schema: &str,
+    v: &Value,
+    path: &str,
+    out: &mut BTreeSet<String>,
+) {
+    let Some(o) = v.as_object() else {
+        out.insert(format!("{path}: expected {schema} object, got {}", kind(v)));
+        return;
+    };
+    for (k, t, req, nul) in sh.get(schema).into_iter().flatten() {
+        match o.get(k) {
+            None if *req => {
+                out.insert(format!("{path}.{k}: required property missing ({t})"));
+            }
+            None => {}
+            Some(Value::Null) if !nul => {
+                out.insert(format!("{path}.{k}: null for non-nullable {t}"));
+            }
+            Some(Value::Null) => {}
+            Some(x) => check_ty(sh, t, x, &format!("{path}.{k}"), out),
+        }
+    }
+}
 
 fn have(bin: &str) -> bool {
     Command::new(bin)
@@ -306,6 +402,12 @@ fn mentioned_in_code() -> String {
 async fn parity_report() {
     let (g, auth) = start().await;
     let mut rep = String::new();
+    // (schema, route, answer) for the strict-shape check (section 4).
+    let mut samples: Vec<(&str, String, Value)> = vec![(
+        "AuthenticationResult",
+        "POST /Users/AuthenticateByName".into(),
+        auth.clone(),
+    )];
 
     // ---- 1. routes
     let mut missing: Vec<(&Op, &str)> = vec![];
@@ -395,6 +497,11 @@ async fn parity_report() {
         item_fields.join(",")
     );
     let list = g.get(&q).await;
+    samples.push((
+        "BaseItemDtoQueryResult",
+        "GET /Items?Fields=all".into(),
+        list.clone(),
+    ));
     let mut ids: Vec<String> = vec![];
     for it in list["Items"].as_array().cloned().unwrap_or_default() {
         keys(&it, seen.entry("BaseItemDto").or_default());
@@ -426,6 +533,16 @@ async fn parity_report() {
             format!("/Users/{}/Items/{id}", g.user_id),
         ] {
             let it = g.get(&p).await;
+            samples.push((
+                "BaseItemDto",
+                if p.starts_with("/Items") {
+                    "GET /Items/{id}"
+                } else {
+                    "GET /Users/{userId}/Items/{id}"
+                }
+                .into(),
+                it.clone(),
+            ));
             keys(&it, seen.entry("BaseItemDto").or_default());
             for (key, schema) in [
                 ("MediaSources", "MediaSourceInfo"),
@@ -454,13 +571,20 @@ async fn parity_report() {
                 }
             }
         }
-        let (_, pb, _) = g
+        let (st, pb, _) = g
             .call(
                 reqwest::Method::POST,
                 &format!("/Items/{id}/PlaybackInfo?UserId={}", g.user_id),
                 Some(json!({"DeviceProfile": {}})),
             )
             .await;
+        if st == 200 {
+            samples.push((
+                "PlaybackInfoResponse",
+                "POST /Items/{id}/PlaybackInfo".into(),
+                pb.clone(),
+            ));
+        }
         keys(&pb, seen.entry("PlaybackInfoResponse").or_default());
         for x in pb["MediaSources"].as_array().cloned().unwrap_or_default() {
             keys(&x, seen.entry("MediaSourceInfo").or_default());
@@ -471,10 +595,61 @@ async fn parity_report() {
     }
     keys(&auth, seen.entry("AuthenticationResult").or_default());
     keys(&auth["User"], seen.entry("UserDto").or_default());
-    keys(
-        &g.get("/Users/Me").await,
-        seen.entry("UserDto").or_default(),
-    );
+    let me = g.get("/Users/Me").await;
+    samples.push(("UserDto", "GET /Users/Me".into(), me.clone()));
+    keys(&me, seen.entry("UserDto").or_default());
+    samples.push((
+        "UserDto",
+        "POST /Users/AuthenticateByName (User)".into(),
+        auth["User"].clone(),
+    ));
+    for (schema, route, p) in [
+        ("SystemInfo", "GET /System/Info", "/System/Info".to_string()),
+        (
+            "PublicSystemInfo",
+            "GET /System/Info/Public",
+            "/System/Info/Public".into(),
+        ),
+        (
+            "BrandingOptionsDto",
+            "GET /Branding/Configuration",
+            "/Branding/Configuration".into(),
+        ),
+        (
+            "BaseItemDtoQueryResult",
+            "GET /UserViews",
+            format!("/UserViews?userId={}", g.user_id),
+        ),
+        (
+            "BaseItemDtoQueryResult",
+            "GET /Users/{userId}/Views",
+            format!("/Users/{}/Views", g.user_id),
+        ),
+        (
+            "BaseItemDtoQueryResult",
+            "GET /UserItems/Resume",
+            "/UserItems/Resume".into(),
+        ),
+        (
+            "BaseItemDtoQueryResult",
+            "GET /Shows/NextUp",
+            "/Shows/NextUp".into(),
+        ),
+    ] {
+        samples.push((schema, route.into(), g.get(&p).await));
+    }
+    if let Some(id) = ids.first() {
+        // ImageInfo answers an array: one sample per element.
+        for x in g
+            .get(&format!("/Items/{id}/Images"))
+            .await
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+        {
+            samples.push(("ImageInfo", "GET /Items/{id}/Images".into(), x));
+        }
+    }
     g.call(
         reqwest::Method::POST,
         "/Sessions/Capabilities/Full",
@@ -488,6 +663,7 @@ async fn parity_report() {
         .cloned()
         .unwrap_or_default()
     {
+        samples.push(("SessionInfoDto", "GET /Sessions".into(), s.clone()));
         keys(&s, seen.entry("SessionInfoDto").or_default());
     }
     fields.extend([
@@ -687,6 +863,46 @@ async fn parity_report() {
         admin_web.join(", ")
     )
     .unwrap();
+    // ---- 4. strict shapes: the types, required and nullable flags of the OpenAPI schema against every answer fetched above
+    let sh = shapes();
+    // The checker itself: a wrong type, a null and a missing required property must be seen.
+    let mut probe = BTreeSet::new();
+    check(
+        &sh,
+        "UserItemDataDto",
+        &json!({"Played": "yes", "PlaybackPositionTicks": null}),
+        "X",
+        &mut probe,
+    );
+    assert!(probe.len() >= 2, "shape checker is blind: {probe:?}");
+    let mut cover: BTreeMap<&str, usize> = BTreeMap::new();
+    for (s, _, _) in &samples {
+        *cover.entry(s).or_default() += 1;
+    }
+    let mut viol: BTreeSet<(String, String, String)> = BTreeSet::new();
+    for (schema, route, v) in &samples {
+        let mut out = BTreeSet::new();
+        check(&sh, schema, v, schema, &mut out);
+        viol.extend(
+            out.into_iter()
+                .map(|m| (schema.to_string(), route.clone(), m)),
+        );
+    }
+    let mut per: BTreeMap<&str, usize> = BTreeMap::new();
+    for (s, _, _) in &viol {
+        *per.entry(s).or_default() += 1;
+    }
+    writeln!(
+        rep,
+        "\n### Strict shapes: {} violations over {} answers\n",
+        viol.len(),
+        samples.len()
+    )
+    .unwrap();
+    writeln!(rep, "Types, required properties and nullability of `tests/data/jellyfin-shapes.tsv` (OpenAPI 12.4.0) against each answer above (answers per schema: {cover:?}), deduplicated per route and JSON path (`[]` = any array element). Per schema: {per:?}\n\n| Schema | Route | Path: problem |\n|---|---|---|").unwrap();
+    for (s, r, m) in &viol {
+        writeln!(rep, "| {s} | {r} | {m} |").unwrap();
+    }
     println!("{rep}");
     if let Ok(p) = std::env::var("NOCTURNE_PARITY_REPORT") {
         std::fs::write(p, &rep).unwrap();
@@ -708,6 +924,11 @@ async fn parity_report() {
         missing.len() <= MAX_MISSING_CLIENT_OPS,
         "{} client operations missing, ceiling {MAX_MISSING_CLIENT_OPS}",
         missing.len()
+    );
+    assert!(
+        viol.len() <= MAX_SHAPE_VIOLATIONS,
+        "{} strict-shape violations, ceiling {MAX_SHAPE_VIOLATIONS}",
+        viol.len()
     );
     assert!(
         never_item <= MAX_NEVER_FIELDS,

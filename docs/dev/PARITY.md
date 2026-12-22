@@ -174,3 +174,15 @@ Fixture: a film with NFO, poster, backdrop and logo, two subtitle tracks; a two-
 Others: `UserItemDataDto` Rating, Likes; `SessionInfoDto` LastPausedDate, DeviceType, TranscodingInfo; `ChapterInfo` ImagePath, ImageDateModified, ImageTag; `BaseItemPerson` ImageBlurHashes; `TrickplayInfoDto` TileWidth, TileHeight, ThumbnailCount, Interval, Bandwidth.
 
 Show structure measured on the fixture: `/Shows/{id}/Seasons` 1, `/Items?ParentId=series` 1, `/Items?Recursive&IncludeItemTypes=Season` 0, `/Shows/{id}/Episodes` 2, `/Items?ParentId=season` 2.
+
+## Strict-shape findings
+
+Track G11. `scripts/parity-extract.py --shapes <openapi.json>` writes `crates/gateway/tests/data/jellyfin-shapes.tsv` (property type, required and nullable flags for 47 schemas reachable from the response types); `parity_report` checks every answer it fetches against it (section 4 of the report) and ratchets `MAX_SHAPE_VIOLATIONS`, now 0.
+
+Result on the generated local fixture: 0 violations over 23 answers (AuthenticationResult 1, BaseItemDto 8, BaseItemDtoQueryResult 5, BrandingOptionsDto 1, PlaybackInfoResponse 3, PublicSystemInfo 1, SessionInfoDto 1, SystemInfo 1, UserDto 2). No handler needs a fix for the checked routes.
+
+Limits of the check, for the DTO track:
+
+- Jellyfin's spec marks very few properties `required` (only UserItemDataDto, UserPolicy and CastReceiverApplication have any); strictness comes from non-nullable types, so the check also flags `null` for a non-nullable property and any wrong JSON type, including a float where an integer is expected.
+- Answers the fixture cannot produce are not covered: `/Items/{id}/Images` (ImageInfo) yielded no sample, `Chapters`, `People`, `Trickplay` and `MediaStreams` are checked only where the local DTO emits them, and proxied items carry the upstream server's fields unchanged. When G2 adds fields, the same rig checks them at once; a new violation fails the test at the ceiling of 0.
+- Maps (`ImageTags`, `ImageBlurHashes`, `ProviderIds`) are checked as plain objects, not per value.
