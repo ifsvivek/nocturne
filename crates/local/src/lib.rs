@@ -19,7 +19,7 @@ mod store;
 pub use naming::Parsed;
 pub use online::{Candidate, OnlineMeta, Person, Target, TargetKind};
 pub use probe::Probe;
-pub use scan::{Progress, ScanReport};
+pub use scan::{Progress, ScanReport, tree_signature};
 
 use serde::{Deserialize, Serialize};
 use std::{
@@ -203,6 +203,9 @@ pub struct Index {
     pub items: Vec<Item>,
     #[serde(default)]
     pub shows: Vec<ShowInfo>,
+    /// `naming::RULES_REV` the items were parsed with; an older index is parsed again by the next scan.
+    #[serde(default)]
+    pub parse_rev: u32,
 }
 
 impl Default for Index {
@@ -213,6 +216,7 @@ impl Default for Index {
             roots: vec![],
             items: vec![],
             shows: vec![],
+            parse_rev: naming::RULES_REV,
         }
     }
 }

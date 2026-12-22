@@ -6,6 +6,8 @@ All notable changes to the desktop app (`nocturne`, tags `app-vX.Y.Z`) are docum
 
 ### Added
 - One installer script, `scripts/get-nocturne.sh`, served at `https://nocturne.ifsvivek.in/install.sh` (`curl -fsSL https://nocturne.ifsvivek.in/install.sh | sh`): asks whether to install the desktop app, the server or both, adds the signed repository on Arch, Debian/Ubuntu and Fedora (release tarballs with sha256 and signature checks elsewhere), shows every command first, starts the server's service and prints the dashboard link, offers the optional extras, and uninstalls. `--dry-run` prints only.
+### Fixed
+- Local folders: release-tag and fansub names are cleaned (`[Group]` prefixes, `[1080p]` / `[BD]` / `[HEVC x265 10bit]` / hash tags, `Season N` suffixes), so `[Breeze] Mushoku Tensei` and `Mushoku Tensei` are one series, an episode title is never just `[`, and `Show - 03` numbering is read as an episode. A folder that could only be read in part (a network share that dropped) no longer marks its files missing. An index written by an older version is parsed again by the next scan.
 
 ## [0.7.6] - 2026-11-30
 

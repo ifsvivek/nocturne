@@ -388,7 +388,7 @@ paths:
   /api/v1/library/libraries:
     get:
       x-permission: library.manage
-      summary: Library folders (module library)
+      summary: Library folders (module library); each has `offline` true while its folder could not be read at the last scan (unmounted), its titles then stay as they were
       responses:
         "200": {description: ok, content: {application/json: {schema: {type: array, items: {$ref: "#/components/schemas/Library"}}}}}
     post:
@@ -417,7 +417,7 @@ paths:
   /api/v1/library/libraries/{id}/scan:
     post:
       x-permission: library.scan
-      summary: "Scan the folder in the background, read-only: index its files (the server's own index, never anything in the folder), fetch details and artwork (TMDB with the user's key, TVmaze, MusicBrainz; .nfo and sidecar images first), ffprobe new files, then match each title folder to a title by .nfo / provider ids, else by a lookup of its name and year. New titles are monitored when the library's monitor_found is on. Their files are recorded as found (FileRecord.found): never overwritten, moved or deleted. Folders without a match go to /library/unmatched. Runs as the library_scan job (also every 6 hours); progress comes as module events (module library, kind scan, data {library, phase files|details|probe|match|done, done, total}; the last one carries the summary). Music and book libraries are indexed for the gateway but not matched."
+      summary: "Scan the folder in the background unless its directories look unchanged since the last complete scan and nothing waits in /library/unmatched (the library_scan job runs a full scan). Read-only: index its files (the server's own index, never anything in the folder), fetch details and artwork (TMDB with the user's key, TVmaze, MusicBrainz; .nfo and sidecar images first), ffprobe new files, then match each title folder to a title by .nfo / provider ids, else by a lookup of its name and year. New titles are monitored when the library's monitor_found is on. Their files are recorded as found (FileRecord.found): never overwritten, moved or deleted. Files that are gone leave the index; a title that lost its files and is not monitored is removed, a monitored one stays missing; an unreadable folder marks the library offline and changes nothing. Folders without a match go to /library/unmatched (a match by hand is remembered per folder). Runs as the library_scan job (also every 6 hours); progress comes as module events (module library, kind scan, data {library, phase files|details|probe|match|done, done, total}; the last one carries the summary). Music and book libraries are indexed for the gateway but not matched."
       parameters: [{$ref: "#/components/parameters/Id"}]
       responses:
         "200": {description: started}
