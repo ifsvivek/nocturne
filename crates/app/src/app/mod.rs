@@ -31,12 +31,12 @@ mod home;
 #[cfg(feature = "theme-engine")]
 mod home_tree;
 mod images;
-mod live;
+pub mod live;
 pub mod message;
 mod onboard;
 mod online;
 mod play;
-mod playlists;
+pub mod playlists;
 mod preview;
 mod remote;
 pub(crate) mod requests;

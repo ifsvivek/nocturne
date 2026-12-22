@@ -95,6 +95,17 @@ pub fn on_boot() -> Task<Message> {
             ))),
             "calendar-next" => Some(Message::Calendar(crate::app::calendar::Msg::Step(1))),
             "open-sources" => Some(Message::OpenSources),
+            // Live refresh and playlist QA: `scan-<percent>` (a server's scan progress), `plpick-demo`.
+            n if n.starts_with("scan-") => n[5..].parse().ok().map(|pct| {
+                Message::Live(
+                    nocturne_core::source::SourceId(0),
+                    crate::app::live::LiveIn::Ev(nocturne_jellyfin_user::syncplay::Live::Scan {
+                        item: "demo".into(),
+                        pct,
+                    }),
+                )
+            }),
+            "plpick-demo" => Some(Message::Playlist(crate::app::playlists::PlMsg::Demo)),
             // `open-folders-1`: the Local folders screen of source id 1.
             n if n.starts_with("open-folders-") => n[13..].parse().ok().map(|i| {
                 Message::Src(crate::app::message::SrcAct::Folders(

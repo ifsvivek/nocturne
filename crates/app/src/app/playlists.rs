@@ -29,6 +29,9 @@ pub enum PlMsg {
     Submit,
     Done(Result<(), &'static str>),
     Close,
+    /// Debug builds: the picker with made-up playlists (screenshots without a server).
+    #[cfg(debug_assertions)]
+    Demo,
 }
 
 pub(super) struct PlPick {
@@ -89,6 +92,22 @@ impl App {
     }
 
     pub(super) fn plpick_msg(&mut self, m: PlMsg) -> Task<Message> {
+        #[cfg(debug_assertions)]
+        if matches!(m, PlMsg::Demo) {
+            let own = ["Weekend films", "Short ones", "Later"];
+            self.plpick = Some(PlPick {
+                media: Media::from_item(&nocturne_jellyfin::Item {
+                    name: "Midnight Harbor".into(),
+                    kind: "Movie".into(),
+                    ..Default::default()
+                }),
+                own: Load::Ready(own.map(|n| (n.into(), n.into())).to_vec()),
+                name: String::new(),
+                busy: false,
+                msg: None,
+            });
+            return Task::none();
+        }
         let Some(p) = self.plpick.as_mut() else {
             return Task::none();
         };
@@ -119,6 +138,8 @@ impl App {
                 p.msg = Some(e);
             }
             PlMsg::Close => self.plpick = None,
+            #[cfg(debug_assertions)]
+            PlMsg::Demo => {}
         }
         Task::none()
     }
