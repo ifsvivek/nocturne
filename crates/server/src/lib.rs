@@ -24,6 +24,7 @@ pub mod modules;
 pub mod naming;
 pub mod notify;
 pub mod perm;
+pub mod prowlarr;
 pub mod real;
 pub mod scan;
 pub mod state;

@@ -40,7 +40,7 @@ REST JSON under `/api/v1/`, the WebSocket `/api/v1/events` (queue progress at mo
 
 - `$XDG_CONFIG_HOME/nocturne/server.toml` (`nocturne_core::server::ServerConfig`, version 1, atomic writes): typed sections `http`, `library`, `downloads`, `requests`; every other module's section is kept verbatim (`sections`, read with `section::<T>()`, written with `set_section`). Every module is off by default.
 - `$XDG_DATA_HOME/nocturne/server/state.redb`: one redb file (pure Rust, MIT/Apache; 3.1 keeps MSRV 1.89) with one table per record type (JSON values under `u64` ids, ids never reused) and a `meta` table (schema version, counters, job runs). A file from a newer schema is refused. Modules add tables with `rec!`.
-- Secrets only in the keyring (`server:` prefix): indexer API keys (`server:indexer:<id>`), the sources' tokens. Never in `server.toml`, the store or a response.
+- Secrets only in the keyring (`server:` prefix): indexer API keys (`server:indexer:<id>`), the sources' tokens, the Prowlarr address and key (`server:prowlarr:url`, `server:prowlarr:key`). Never in `server.toml`, the store or a response.
 - Torrent engine state: `$XDG_DATA_HOME/nocturne/server/torrent/`; downloads: `[downloads] dir` (default `$XDG_DATA_HOME/nocturne/server/downloads`, put it on the libraries' file system so imports are hardlinks).
 
 ## 5. Library manager
@@ -51,6 +51,7 @@ Decision rules (`decide.rs`, pure, unit-tested):
 
 - Wanted: monitored, released (an episode without a date is not), and no file or (upgrades on) a file below the profile's cutoff. Units a source already holds are not wanted.
 - A release maps to units by ids (IMDb, TVDB, TMDB) or normalised name (movies: year within one), season and episodes; a full-season pack maps to the season's monitored episodes; albums and books by title.
+- Prowlarr (`prowlarr.rs`): not an indexer of its own but a way to fill the list. `GET /library/prowlarr/detect` probes only `127.0.0.1`, `localhost`, `prowlarr` (port 9696) and the saved address, through the public `/ping` and `/initialize.json` (whose key is never read); connecting needs the user's API key, checked against `/api/v1/system/status`, and a loopback, private or single-label host unless `allow_public` is confirmed; no redirects. Import creates one indexer per ticked Prowlarr indexer (`{prowlarr}/{id}/api`, kinds from its Newznab categories, Prowlarr's key copied to that indexer's own keyring entry), skips duplicates, and never runs on its own. `sync` only disables imported indexers Prowlarr dropped; a scheduled sync was left out. Tests: `tests/prowlarr.rs` with an in-process fake.
 - Rejections: Usenet (no Usenet client), blocklisted (same indexer entry, info hash, or name for the title), already downloading, quality not allowed, a unit not monitored / not out / not improved, required / ignored terms, size per unit outside min / max, too few seeders, language not wanted, and (automatic search) units not asked for.
 - Upgrade: a better allowed quality while below the cutoff, or a PROPER / REPACK of the same quality.
 - Ranking: quality rank, then revision, preferred-term score, seeders; ties go to the release filling more units (season pack over single episodes). The chosen set never grabs a unit twice.
