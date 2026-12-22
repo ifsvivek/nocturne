@@ -1039,7 +1039,7 @@ impl Engine {
             sh.db.put_all_lazy(&mut changed)?;
             // Now and then an ordinary write flushes what the lazy ones left in memory, so a long scan neither piles it up nor loses a long stretch to a power cut.
             have.lazy += 1;
-            if have.lazy % 128 == 0 {
+            if have.lazy.is_multiple_of(128) {
                 sh.db.set_meta("scan:flushed", have.lazy)?;
             }
             sh.publish(Event::Title(t.id));
