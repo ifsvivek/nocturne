@@ -10,6 +10,42 @@ Only route names and field names are extracted (facts about an interface); no so
 """
 import json, os, re, sys
 
+def shapes(spec_path, out):
+    """Strict-shape data: per response schema (and every schema reachable from it) the property types, required and nullable flags. Names and types only.
+    Usage: python3 -I scripts/parity-extract.py --shapes path/to/openapi.json"""
+    sch = json.load(open(spec_path))["components"]["schemas"]
+    def ty(p):
+        if "$ref" in p or ("allOf" in p and len(p["allOf"]) == 1):
+            n = (p.get("$ref") or p["allOf"][0]["$ref"]).rsplit("/", 1)[1]
+            t = sch[n]
+            return "obj:" + n if t.get("type", "object") == "object" and "enum" not in t else "string" if t.get("type") == "string" else t.get("type", "object")
+        t = p.get("type", "object")
+        if t == "array":
+            i = ty(p.get("items", {}))
+            return "arr:" + i
+        return t  # string, integer, number, boolean, object (maps stay unchecked inside)
+    roots = ("BaseItemDto", "BaseItemDtoQueryResult", "UserDto", "AuthenticationResult", "SystemInfo", "PublicSystemInfo", "PlaybackInfoResponse", "MediaSourceInfo",
+             "MediaStream", "UserItemDataDto", "SessionInfoDto", "NameGuidPair", "ChapterInfo", "ImageInfo", "BrandingOptionsDto", "BaseItemPerson", "TrickplayInfoDto",
+             "QuickConnectResult", "UserConfiguration", "UserPolicy", "MediaAttachment", "QueryFiltersLegacy", "QueryFilters", "SearchHintResult", "NameIdPair", "SpecialViewOptionDto")
+    todo, seen = [r for r in roots if r in sch], set()
+    with open(out, "w") as f:
+        f.write("# Jellyfin OpenAPI response shapes: schema, property, type (obj:Name, arr:T, string, integer, number, boolean, object), required (R or -), nullable (N or -). Regenerate with scripts/parity-extract.py --shapes. Names and types only.\n")
+        while todo:
+            n = todo.pop(0)
+            if n in seen: continue
+            seen.add(n)
+            req = set(sch[n].get("required", []))
+            for k, p in sch[n].get("properties", {}).items():
+                t = ty(p)
+                for r in re.findall(r"obj:(\w+)", t):
+                    todo.append(r)
+                f.write(f"{n}\t{k}\t{t}\t{'R' if k in req else '-'}\t{'N' if p.get('nullable') else '-'}\n")
+    print(len(seen), "schemas")
+
+if sys.argv[1:2] == ["--shapes"]:
+    shapes(sys.argv[2], os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "crates", "gateway", "tests", "data", "jellyfin-shapes.tsv"))
+    sys.exit(0)
+
 root = os.path.expanduser(sys.argv[1] if len(sys.argv) > 1 else "~/.cache/nocturne-build/jellyfin-study")
 out = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "crates", "gateway", "tests", "data")
 spec = json.load(open(os.path.join(root, "spec", "openapi.json")))
