@@ -153,6 +153,10 @@ pub struct Settings {
     /// https only, once, with size and time limits (docs/dev/CUSTOMIZATION_PLAN.md section 15).
     /// Off: nothing is fetched and those parts are ignored with a warning.
     pub remote_css: bool,
+    /// Accent colour of the interface: a name of `brand/tokens.json` (`red`, `blue`, ...); the app falls back to red for one it does not know. No Settings row yet.
+    pub accent: String,
+    /// Translucent glass surfaces; off draws the same boxes as plain solid ones. No Settings row yet.
+    pub glass: bool,
     /// Last first-run walkthrough the user finished or skipped (0 = never). Internal state, no Settings row.
     pub onboarding: u32,
     pub audio_lang: Option<String>,
@@ -243,6 +247,8 @@ impl Default for Settings {
             trakt_history: false,
             check_updates: true,
             remote_css: true,
+            accent: "red".into(),
+            glass: true,
             onboarding: 0,
             audio_lang: None,
             sub_lang: None,

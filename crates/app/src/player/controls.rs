@@ -12,7 +12,7 @@ use iced::{Alignment, Background, Color, Element, Length, Shadow};
 use nocturne_core::source::fmt_clock;
 use nocturne_core::video::{self, Pop, Repeat};
 
-const R_CTL: f32 = 6.0;
+const R_CTL: f32 = t::R_CTL;
 /// Fixed widths of row 2 around the seek track, so the hover tip can find the track without
 /// measuring it: `[S6][clock 52][S3][track][S3][remaining 60][S6]`.
 const CLOCK_W: f32 = 52.0;

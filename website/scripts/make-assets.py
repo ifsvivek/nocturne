@@ -4,11 +4,11 @@ Run from website/:  python3 scripts/make-assets.py   (needs Pillow; ImageMagick 
 
 Input : src/lib/screens/*.webp, 3840x2160 (16:9) captures. Never served directly.
 Output: src/lib/screens/sized/NAME-W.webp (WebP q92, method 6, sharp YUV when magick exists), never upscaled,
-        and static/og.jpg (1200x630, supersampled from 2400x1260). Idempotent: sized/ is wiped and rebuilt.
+        Idempotent: sized/ is wiped and rebuilt. static/og.jpg is the brand card, drawn by brand/gen_marks.py --png.
 AVIF was measured (q80, speed 6) against WebP q92 and is only about 5-15 percent smaller at about equal PSNR, with softer UI
 text, so it is not served: WebP only keeps the markup simple and the CSP (img-src 'self') unchanged."""
 import glob, io, os, shutil, subprocess
-from PIL import Image, ImageDraw, ImageFilter, ImageFont
+from PIL import Image
 
 SRC, OUT = "src/lib/screens", "src/lib/screens/sized"
 QUALITY = 92
@@ -87,54 +87,3 @@ for key, (src, frac, cap) in CROPS.items():
     im = Image.open(f"{SRC}/{src}.webp").convert("RGB")
     box = (round(x0 * im.width), round(y0 * im.height), round(x1 * im.width), round(y1 * im.height))
     variants(im.crop(box), key, cap)
-
-# OG image 1200x630 (drawn at 2x and reduced, so edges and text are clean): indigo night, home + loading overlay, wordmark.
-S = 2
-W, H = 1200 * S, 630 * S
-BG = (7, 8, 12)
-bg = Image.new("RGB", (W, H), BG)
-glow = Image.new("RGB", (W, H), BG)
-d = ImageDraw.Draw(glow)
-d.ellipse((560 * S, -260 * S, 1360 * S, 340 * S), fill=(52, 60, 170))
-d.ellipse((-200 * S, -300 * S, 440 * S, 200 * S), fill=(30, 70, 150))
-bg = Image.blend(bg, glow.filter(ImageFilter.GaussianBlur(140 * S)), 0.9)
-
-
-def card(path, w, pos):
-    w, pos = w * S, (pos[0] * S, pos[1] * S)
-    im = Image.open(path).convert("RGB")
-    im = im.resize((w, round(im.height * w / im.width)), Image.LANCZOS)
-    m = Image.new("L", im.size, 0)
-    ImageDraw.Draw(m).rounded_rectangle((0, 0, *im.size), 14 * S, fill=255)
-    pad = Image.new("L", (im.width + 4 * S, im.height + 4 * S), 0)
-    ImageDraw.Draw(pad).rounded_rectangle((0, 0, *pad.size), 16 * S, fill=255 // 6)
-    bg.paste(Image.new("RGB", pad.size, (255, 255, 255)), (pos[0] - 2 * S, pos[1] - 2 * S), pad)
-    bg.paste(im, pos, m)
-
-
-card(f"{SRC}/01-home.webp", 700, (440, 170))
-card(f"{SRC}/12-loading.webp", 520, (150, 350))
-fade = Image.new("L", (W, H), 0)
-ImageDraw.Draw(fade).rectangle((0, 535 * S, W, H), fill=255)
-bg.paste(Image.new("RGB", (W, H), BG), (0, 0), fade.filter(ImageFilter.GaussianBlur(40 * S)))
-
-
-def font(size):
-    for p in ("/usr/share/fonts/noto/NotoSans-Light.ttf", "/usr/share/fonts/TTF/DejaVuSans.ttf"):
-        if os.path.exists(p):
-            return ImageFont.truetype(p, size * S)
-    return ImageFont.load_default()
-
-
-def spaced(xy, text, f, fill, gap):
-    x, y = xy[0] * S, xy[1] * S
-    dr = ImageDraw.Draw(bg)
-    for ch in text:
-        dr.text((x, y), ch, font=f, fill=fill)
-        x += dr.textlength(ch, font=f) + gap * S
-
-
-spaced((64, 56), "NOCTURNE", font(64), (236, 238, 245), 14)
-spaced((68, 138), "YOUR MEDIA. YOUR NIGHT.", font(20), (156, 192, 255), 7)
-spaced((68, 572), "A native cinematic media center for Linux", font(22), (144, 150, 171), 1)
-bg.resize((1200, 630), Image.LANCZOS).save("static/og.jpg", quality=90, optimize=True, progressive=True, subsampling=0)

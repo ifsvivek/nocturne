@@ -9,10 +9,11 @@ export default defineConfig({
   plugins: [
     tailwindcss(),
     sveltekit({
-      // Every page is prerendered with csr=false: zero JavaScript ships, so the CSP has no script source.
+      // Every page is prerendered with csr=false: no framework JavaScript ships. The one script is static/look.js (mode, accent, glass).
       adapter: adapter({ pages: out, assets: out, strict: true }),
       paths: { relative: false },
     }),
   ],
-  build: { assetsInlineLimit: 0 },
+  // cssTarget: browsers that know light-dark(), so it is not lowered to variables on :root and a dark section inside a light page works.
+  build: { assetsInlineLimit: 0, cssTarget: ["chrome123", "firefox120", "safari17.5"] },
 });

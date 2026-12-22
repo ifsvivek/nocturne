@@ -41,11 +41,11 @@
         <div class="grid grid-cols-[auto_minmax(0,1fr)] border border-ink">
           <span class="grid place-items-center border-r-2 border-ink px-[clamp(14px,3vw,30px)] text-[clamp(2.6rem,1.6rem+4vw,5rem)] leading-none font-bold tracking-[-0.03em]" aria-hidden="true">RO</span>
           <div class="p-[clamp(16px,3vw,28px)]">
-            <h2 id="safety-h" class="m-0 text-[clamp(1.5rem,1.1rem+1.8vw,2.6rem)] leading-none font-bold tracking-[0.12em] uppercase">Read-only</h2>
-            <p class="m-0 mt-3 text-balance text-[clamp(0.72rem,0.68rem+0.2vw,0.85rem)] font-medium tracking-[0.16em] text-ink-2 uppercase">{shipped("0.7.5") ? "Your files are never changed or deleted. Nothing on a server changes until you allow it." : "Your files are never touched. Nothing on a server changes until you allow it."}</p>
+            <h2 id="safety-h" class="m-0 text-[clamp(1.5rem,1.1rem+1.8vw,2.6rem)] leading-none font-extrabold tracking-[-0.03em] uppercase">Read-only</h2>
+            <p class="m-0 mt-3 text-balance text-[clamp(0.72rem,0.68rem+0.2vw,0.85rem)] font-medium text-ink-2">{shipped("0.7.5") ? "Your files are never changed or deleted. Nothing on a server changes until you allow it." : "Your files are never touched. Nothing on a server changes until you allow it."}</p>
           </div>
         </div>
-        <p class="m-0 mt-1 border-t-2 border-ink py-2 text-center text-[0.68rem] font-medium tracking-[0.3em] uppercase">One switch. Off by default.</p>
+        <p class="m-0 mt-1 border-t-2 border-ink py-2 text-center text-[0.86rem] font-medium">One switch. Off by default.</p>
       </div>
     </div>
 

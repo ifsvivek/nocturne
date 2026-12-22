@@ -1,0 +1,842 @@
+[
+ {
+  "group": "text",
+  "mode": "dark",
+  "pair": "text",
+  "fg": "#f1f2f4",
+  "min": 12.5,
+  "max": 18.75,
+  "worst": "raised+hover",
+  "need": 4.5
+ },
+ {
+  "group": "text",
+  "mode": "dark",
+  "pair": "text_secondary",
+  "fg": "#969aa1",
+  "min": 4.96,
+  "max": 7.43,
+  "worst": "raised+hover",
+  "need": 4.5
+ },
+ {
+  "group": "text",
+  "mode": "dark",
+  "pair": "text_tertiary",
+  "fg": "#969aa1",
+  "min": 4.96,
+  "max": 7.43,
+  "worst": "raised+hover",
+  "need": 4.5
+ },
+ {
+  "group": "text",
+  "mode": "dark",
+  "pair": "ok",
+  "fg": "#5cc98a",
+  "min": 6.79,
+  "max": 10.18,
+  "worst": "raised+hover",
+  "need": 4.5
+ },
+ {
+  "group": "text",
+  "mode": "dark",
+  "pair": "warn",
+  "fg": "#e3b341",
+  "min": 7.2,
+  "max": 10.79,
+  "worst": "raised+hover",
+  "need": 4.5
+ },
+ {
+  "group": "text",
+  "mode": "dark",
+  "pair": "danger",
+  "fg": "#f87171",
+  "min": 5.06,
+  "max": 7.59,
+  "worst": "raised+hover",
+  "need": 4.5
+ },
+ {
+  "group": "text",
+  "mode": "dark",
+  "pair": "on_primary",
+  "fg": "#05070a",
+  "min": 18.01,
+  "max": 20.17,
+  "worst": "primary",
+  "need": 4.5
+ },
+ {
+  "group": "outline",
+  "mode": "dark",
+  "pair": "edge",
+  "fg": "#757a83",
+  "min": 3.25,
+  "max": 4.87,
+  "worst": "raised+hover",
+  "need": 3
+ },
+ {
+  "group": "glass",
+  "mode": "dark",
+  "pair": "text",
+  "fg": "#f1f2f4",
+  "min": 5.6,
+  "max": 16.3,
+  "worst": "on over white, sheen_top, active",
+  "need": 4.5
+ },
+ {
+  "group": "glass",
+  "mode": "dark",
+  "pair": "text_secondary",
+  "fg": "#c9cbd0",
+  "min": 5.41,
+  "max": 11.25,
+  "worst": "on over white, sheen_top",
+  "need": 4.5
+ },
+ {
+  "group": "accent",
+  "mode": "dark",
+  "pair": "red: label on fill",
+  "fg": "#ffffff",
+  "min": 4.83,
+  "max": 8.59,
+  "worst": "accent",
+  "need": 4.5
+ },
+ {
+  "group": "accent",
+  "mode": "dark",
+  "pair": "red: accent as text",
+  "fg": "#f04f4f",
+  "min": 4.52,
+  "max": 5.94,
+  "worst": "surface+hover",
+  "need": 4.5
+ },
+ {
+  "group": "accent",
+  "mode": "dark",
+  "pair": "red: fill against surfaces",
+  "fg": "#dc2626",
+  "min": 3.1,
+  "max": 4.35,
+  "worst": "control_hover",
+  "need": 3
+ },
+ {
+  "group": "accent",
+  "mode": "dark",
+  "pair": "red: focus ring",
+  "fg": "#dc2626",
+  "min": 3.31,
+  "max": 4.35,
+  "worst": "surface+hover",
+  "need": 3
+ },
+ {
+  "group": "accent",
+  "mode": "dark",
+  "pair": "blue: label on fill",
+  "fg": "#ffffff",
+  "min": 4.55,
+  "max": 8.18,
+  "worst": "accent",
+  "need": 4.5
+ },
+ {
+  "group": "accent",
+  "mode": "dark",
+  "pair": "blue: accent as text",
+  "fg": "#6c9cff",
+  "min": 5.97,
+  "max": 7.84,
+  "worst": "surface+hover",
+  "need": 4.5
+ },
+ {
+  "group": "accent",
+  "mode": "dark",
+  "pair": "blue: fill against surfaces",
+  "fg": "#2f6fed",
+  "min": 3.29,
+  "max": 4.62,
+  "worst": "control_hover",
+  "need": 3
+ },
+ {
+  "group": "accent",
+  "mode": "dark",
+  "pair": "blue: focus ring",
+  "fg": "#2f6fed",
+  "min": 3.52,
+  "max": 4.62,
+  "worst": "surface+hover",
+  "need": 3
+ },
+ {
+  "group": "accent",
+  "mode": "dark",
+  "pair": "violet: label on fill",
+  "fg": "#ffffff",
+  "min": 4.52,
+  "max": 8.12,
+  "worst": "accent",
+  "need": 4.5
+ },
+ {
+  "group": "accent",
+  "mode": "dark",
+  "pair": "violet: accent as text",
+  "fg": "#a08bff",
+  "min": 5.81,
+  "max": 7.63,
+  "worst": "surface+hover",
+  "need": 4.5
+ },
+ {
+  "group": "accent",
+  "mode": "dark",
+  "pair": "violet: fill against surfaces",
+  "fg": "#7c5cf0",
+  "min": 3.31,
+  "max": 4.65,
+  "worst": "control_hover",
+  "need": 3
+ },
+ {
+  "group": "accent",
+  "mode": "dark",
+  "pair": "violet: focus ring",
+  "fg": "#7c5cf0",
+  "min": 3.54,
+  "max": 4.65,
+  "worst": "surface+hover",
+  "need": 3
+ },
+ {
+  "group": "accent",
+  "mode": "dark",
+  "pair": "teal: label on fill",
+  "fg": "#ffffff",
+  "min": 4.56,
+  "max": 8.18,
+  "worst": "accent",
+  "need": 4.5
+ },
+ {
+  "group": "accent",
+  "mode": "dark",
+  "pair": "teal: accent as text",
+  "fg": "#2fbfb2",
+  "min": 7.02,
+  "max": 9.22,
+  "worst": "surface+hover",
+  "need": 4.5
+ },
+ {
+  "group": "accent",
+  "mode": "dark",
+  "pair": "teal: fill against surfaces",
+  "fg": "#0f847b",
+  "min": 3.29,
+  "max": 4.61,
+  "worst": "control_hover",
+  "need": 3
+ },
+ {
+  "group": "accent",
+  "mode": "dark",
+  "pair": "teal: focus ring",
+  "fg": "#0f847b",
+  "min": 3.51,
+  "max": 4.61,
+  "worst": "surface+hover",
+  "need": 3
+ },
+ {
+  "group": "accent",
+  "mode": "dark",
+  "pair": "green: label on fill",
+  "fg": "#ffffff",
+  "min": 4.57,
+  "max": 8.21,
+  "worst": "accent",
+  "need": 4.5
+ },
+ {
+  "group": "accent",
+  "mode": "dark",
+  "pair": "green: accent as text",
+  "fg": "#46c274",
+  "min": 7.03,
+  "max": 9.23,
+  "worst": "surface+hover",
+  "need": 4.5
+ },
+ {
+  "group": "accent",
+  "mode": "dark",
+  "pair": "green: fill against surfaces",
+  "fg": "#1a8743",
+  "min": 3.28,
+  "max": 4.59,
+  "worst": "control_hover",
+  "need": 3
+ },
+ {
+  "group": "accent",
+  "mode": "dark",
+  "pair": "green: focus ring",
+  "fg": "#1a8743",
+  "min": 3.49,
+  "max": 4.59,
+  "worst": "surface+hover",
+  "need": 3
+ },
+ {
+  "group": "accent",
+  "mode": "dark",
+  "pair": "amber: label on fill",
+  "fg": "#0a0a0b",
+  "min": 9.45,
+  "max": 12.05,
+  "worst": "accent",
+  "need": 4.5
+ },
+ {
+  "group": "accent",
+  "mode": "dark",
+  "pair": "amber: accent as text",
+  "fg": "#f0a41c",
+  "min": 7.44,
+  "max": 10.03,
+  "worst": "surface+accent_tint",
+  "need": 4.5
+ },
+ {
+  "group": "accent",
+  "mode": "dark",
+  "pair": "amber: fill against surfaces",
+  "fg": "#f0a41c",
+  "min": 7.16,
+  "max": 10.03,
+  "worst": "control_hover",
+  "need": 3
+ },
+ {
+  "group": "accent",
+  "mode": "dark",
+  "pair": "amber: focus ring",
+  "fg": "#f0a41c",
+  "min": 7.44,
+  "max": 10.03,
+  "worst": "surface+accent_tint",
+  "need": 3
+ },
+ {
+  "group": "accent",
+  "mode": "dark",
+  "pair": "rose: label on fill",
+  "fg": "#ffffff",
+  "min": 4.58,
+  "max": 8.35,
+  "worst": "accent",
+  "need": 4.5
+ },
+ {
+  "group": "accent",
+  "mode": "dark",
+  "pair": "rose: accent as text",
+  "fg": "#f4629f",
+  "min": 5.4,
+  "max": 7.09,
+  "worst": "surface+hover",
+  "need": 4.5
+ },
+ {
+  "group": "accent",
+  "mode": "dark",
+  "pair": "rose: fill against surfaces",
+  "fg": "#dd2476",
+  "min": 3.27,
+  "max": 4.59,
+  "worst": "control_hover",
+  "need": 3
+ },
+ {
+  "group": "accent",
+  "mode": "dark",
+  "pair": "rose: focus ring",
+  "fg": "#dd2476",
+  "min": 3.49,
+  "max": 4.59,
+  "worst": "surface+hover",
+  "need": 3
+ },
+ {
+  "group": "accent",
+  "mode": "dark",
+  "pair": "graphite: label on fill",
+  "fg": "#0a0a0b",
+  "min": 6.4,
+  "max": 9.75,
+  "worst": "accent",
+  "need": 4.5
+ },
+ {
+  "group": "accent",
+  "mode": "dark",
+  "pair": "graphite: accent as text",
+  "fg": "#b6bac1",
+  "min": 8.21,
+  "max": 10.78,
+  "worst": "surface+hover",
+  "need": 4.5
+ },
+ {
+  "group": "accent",
+  "mode": "dark",
+  "pair": "graphite: fill against surfaces",
+  "fg": "#8d939c",
+  "min": 4.84,
+  "max": 6.79,
+  "worst": "control_hover",
+  "need": 3
+ },
+ {
+  "group": "accent",
+  "mode": "dark",
+  "pair": "graphite: focus ring",
+  "fg": "#8d939c",
+  "min": 5.17,
+  "max": 6.79,
+  "worst": "surface+hover",
+  "need": 3
+ },
+ {
+  "group": "text",
+  "mode": "light",
+  "pair": "text",
+  "fg": "#101113",
+  "min": 13.73,
+  "max": 18.89,
+  "worst": "raised+accent_tint",
+  "need": 4.5
+ },
+ {
+  "group": "text",
+  "mode": "light",
+  "pair": "text_secondary",
+  "fg": "#555a62",
+  "min": 5.05,
+  "max": 6.94,
+  "worst": "raised+accent_tint",
+  "need": 4.5
+ },
+ {
+  "group": "text",
+  "mode": "light",
+  "pair": "text_tertiary",
+  "fg": "#555a62",
+  "min": 5.05,
+  "max": 6.94,
+  "worst": "raised+accent_tint",
+  "need": 4.5
+ },
+ {
+  "group": "text",
+  "mode": "light",
+  "pair": "ok",
+  "fg": "#17693e",
+  "min": 4.88,
+  "max": 6.72,
+  "worst": "raised+accent_tint",
+  "need": 4.5
+ },
+ {
+  "group": "text",
+  "mode": "light",
+  "pair": "warn",
+  "fg": "#7a5200",
+  "min": 5.03,
+  "max": 6.92,
+  "worst": "raised+accent_tint",
+  "need": 4.5
+ },
+ {
+  "group": "text",
+  "mode": "light",
+  "pair": "danger",
+  "fg": "#b0201f",
+  "min": 4.97,
+  "max": 6.84,
+  "worst": "raised+accent_tint",
+  "need": 4.5
+ },
+ {
+  "group": "text",
+  "mode": "light",
+  "pair": "on_primary",
+  "fg": "#ffffff",
+  "min": 13.82,
+  "max": 18.89,
+  "worst": "primary_hover",
+  "need": 4.5
+ },
+ {
+  "group": "outline",
+  "mode": "light",
+  "pair": "edge",
+  "fg": "#747981",
+  "min": 3.18,
+  "max": 4.38,
+  "worst": "raised+accent_tint",
+  "need": 3
+ },
+ {
+  "group": "glass",
+  "mode": "light",
+  "pair": "text",
+  "fg": "#101113",
+  "min": 10.83,
+  "max": 18.89,
+  "worst": "on over black, sheen_bottom, active",
+  "need": 4.5
+ },
+ {
+  "group": "glass",
+  "mode": "light",
+  "pair": "text_secondary",
+  "fg": "#44484f",
+  "min": 6.3,
+  "max": 9.19,
+  "worst": "on over black, sheen_bottom",
+  "need": 4.5
+ },
+ {
+  "group": "accent",
+  "mode": "light",
+  "pair": "red: label on fill",
+  "fg": "#ffffff",
+  "min": 4.83,
+  "max": 8.59,
+  "worst": "accent",
+  "need": 4.5
+ },
+ {
+  "group": "accent",
+  "mode": "light",
+  "pair": "red: accent as text",
+  "fg": "#b91c1c",
+  "min": 5.03,
+  "max": 6.47,
+  "worst": "frame+accent_tint",
+  "need": 4.5
+ },
+ {
+  "group": "accent",
+  "mode": "light",
+  "pair": "red: fill against surfaces",
+  "fg": "#dc2626",
+  "min": 4.2,
+  "max": 4.83,
+  "worst": "raised",
+  "need": 3
+ },
+ {
+  "group": "accent",
+  "mode": "light",
+  "pair": "red: focus ring",
+  "fg": "#dc2626",
+  "min": 3.76,
+  "max": 4.83,
+  "worst": "frame+accent_tint",
+  "need": 3
+ },
+ {
+  "group": "accent",
+  "mode": "light",
+  "pair": "blue: label on fill",
+  "fg": "#ffffff",
+  "min": 5.17,
+  "max": 9.07,
+  "worst": "accent",
+  "need": 4.5
+ },
+ {
+  "group": "accent",
+  "mode": "light",
+  "pair": "blue: accent as text",
+  "fg": "#1d4fc4",
+  "min": 5.62,
+  "max": 7.08,
+  "worst": "frame+accent_tint",
+  "need": 4.5
+ },
+ {
+  "group": "accent",
+  "mode": "light",
+  "pair": "blue: fill against surfaces",
+  "fg": "#2563eb",
+  "min": 4.49,
+  "max": 5.17,
+  "worst": "raised",
+  "need": 3
+ },
+ {
+  "group": "accent",
+  "mode": "light",
+  "pair": "blue: focus ring",
+  "fg": "#2563eb",
+  "min": 4.1,
+  "max": 5.17,
+  "worst": "frame+accent_tint",
+  "need": 3
+ },
+ {
+  "group": "accent",
+  "mode": "light",
+  "pair": "violet: label on fill",
+  "fg": "#ffffff",
+  "min": 5.63,
+  "max": 9.53,
+  "worst": "accent",
+  "need": 4.5
+ },
+ {
+  "group": "accent",
+  "mode": "light",
+  "pair": "violet: accent as text",
+  "fg": "#5a39c9",
+  "min": 5.8,
+  "max": 7.33,
+  "worst": "frame+accent_tint",
+  "need": 4.5
+ },
+ {
+  "group": "accent",
+  "mode": "light",
+  "pair": "violet: fill against surfaces",
+  "fg": "#6d4be0",
+  "min": 4.89,
+  "max": 5.63,
+  "worst": "raised",
+  "need": 3
+ },
+ {
+  "group": "accent",
+  "mode": "light",
+  "pair": "violet: focus ring",
+  "fg": "#6d4be0",
+  "min": 4.45,
+  "max": 5.63,
+  "worst": "frame+accent_tint",
+  "need": 3
+ },
+ {
+  "group": "accent",
+  "mode": "light",
+  "pair": "teal: label on fill",
+  "fg": "#ffffff",
+  "min": 5.47,
+  "max": 9.3,
+  "worst": "accent",
+  "need": 4.5
+ },
+ {
+  "group": "accent",
+  "mode": "light",
+  "pair": "teal: accent as text",
+  "fg": "#0b5f58",
+  "min": 5.97,
+  "max": 7.52,
+  "worst": "frame+accent_tint",
+  "need": 4.5
+ },
+ {
+  "group": "accent",
+  "mode": "light",
+  "pair": "teal: fill against surfaces",
+  "fg": "#0f766e",
+  "min": 4.76,
+  "max": 5.47,
+  "worst": "raised",
+  "need": 3
+ },
+ {
+  "group": "accent",
+  "mode": "light",
+  "pair": "teal: focus ring",
+  "fg": "#0f766e",
+  "min": 4.34,
+  "max": 5.47,
+  "worst": "frame+accent_tint",
+  "need": 3
+ },
+ {
+  "group": "accent",
+  "mode": "light",
+  "pair": "green: label on fill",
+  "fg": "#ffffff",
+  "min": 5.02,
+  "max": 8.82,
+  "worst": "accent",
+  "need": 4.5
+ },
+ {
+  "group": "accent",
+  "mode": "light",
+  "pair": "green: accent as text",
+  "fg": "#116532",
+  "min": 5.72,
+  "max": 7.16,
+  "worst": "frame+accent_tint",
+  "need": 4.5
+ },
+ {
+  "group": "accent",
+  "mode": "light",
+  "pair": "green: fill against surfaces",
+  "fg": "#15803d",
+  "min": 4.36,
+  "max": 5.02,
+  "worst": "raised",
+  "need": 3
+ },
+ {
+  "group": "accent",
+  "mode": "light",
+  "pair": "green: focus ring",
+  "fg": "#15803d",
+  "min": 4.0,
+  "max": 5.02,
+  "worst": "frame+accent_tint",
+  "need": 3
+ },
+ {
+  "group": "accent",
+  "mode": "light",
+  "pair": "amber: label on fill",
+  "fg": "#0a0a0b",
+  "min": 5.73,
+  "max": 8.91,
+  "worst": "accent",
+  "need": 4.5
+ },
+ {
+  "group": "accent",
+  "mode": "light",
+  "pair": "amber: accent as text",
+  "fg": "#855300",
+  "min": 5.35,
+  "max": 6.49,
+  "worst": "frame+accent_tint",
+  "need": 4.5
+ },
+ {
+  "group": "accent",
+  "mode": "light",
+  "pair": "amber: fill against surfaces",
+  "fg": "#c27a06",
+  "min": 3.0,
+  "max": 3.45,
+  "worst": "raised",
+  "need": 3
+ },
+ {
+  "group": "accent",
+  "mode": "light",
+  "pair": "amber: focus ring",
+  "fg": "#bc7606",
+  "min": 3.02,
+  "max": 3.66,
+  "worst": "frame+accent_tint",
+  "need": 3
+ },
+ {
+  "group": "accent",
+  "mode": "light",
+  "pair": "rose: label on fill",
+  "fg": "#ffffff",
+  "min": 5.17,
+  "max": 9.12,
+  "worst": "accent",
+  "need": 4.5
+ },
+ {
+  "group": "accent",
+  "mode": "light",
+  "pair": "rose: accent as text",
+  "fg": "#ae1257",
+  "min": 5.38,
+  "max": 6.94,
+  "worst": "frame+accent_tint",
+  "need": 4.5
+ },
+ {
+  "group": "accent",
+  "mode": "light",
+  "pair": "rose: fill against surfaces",
+  "fg": "#d01c6b",
+  "min": 4.5,
+  "max": 5.17,
+  "worst": "raised",
+  "need": 3
+ },
+ {
+  "group": "accent",
+  "mode": "light",
+  "pair": "rose: focus ring",
+  "fg": "#d01c6b",
+  "min": 4.0,
+  "max": 5.17,
+  "worst": "frame+accent_tint",
+  "need": 3
+ },
+ {
+  "group": "accent",
+  "mode": "light",
+  "pair": "graphite: label on fill",
+  "fg": "#ffffff",
+  "min": 6.84,
+  "max": 10.78,
+  "worst": "accent",
+  "need": 4.5
+ },
+ {
+  "group": "accent",
+  "mode": "light",
+  "pair": "graphite: accent as text",
+  "fg": "#44484f",
+  "min": 7.25,
+  "max": 9.19,
+  "worst": "frame+accent_tint",
+  "need": 4.5
+ },
+ {
+  "group": "accent",
+  "mode": "light",
+  "pair": "graphite: fill against surfaces",
+  "fg": "#565b63",
+  "min": 5.94,
+  "max": 6.84,
+  "worst": "raised",
+  "need": 3
+ },
+ {
+  "group": "accent",
+  "mode": "light",
+  "pair": "graphite: focus ring",
+  "fg": "#565b63",
+  "min": 5.39,
+  "max": 6.84,
+  "worst": "frame+accent_tint",
+  "need": 3
+ }
+]

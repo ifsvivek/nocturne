@@ -24,6 +24,7 @@
 
 - [Architecture](ARCHITECTURE.md): crates and data flow.
 - [Decisions](DECISIONS.md): why things are the way they are.
+- [Brand](BRAND.md): the mark, colours, tokens and component classes, with the [brand book](../brand/NOCTURNE-Brand-Book.pdf).
 - [Design](DESIGN.md): colours, type and layout.
 - [Video embedding](video-embedding.md): how video is drawn inside the window.
 - [Packaging](PACKAGING.md): package formats, dependencies, build profiles and releasing.

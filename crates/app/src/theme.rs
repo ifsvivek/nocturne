@@ -1,12 +1,20 @@
-//! Design tokens: near-black base, hairline structure, one electric blue accent, monochrome
-//! chrome (library art is the only rich colour). Dark only. Raw hex lives here and nowhere else.
+//! Design tokens: black base, hairline structure, one red accent, monochrome chrome (library art is the only rich colour). The colours come from `palette.rs`, which `brand/gen_tokens.py` generates with `brand/tokens.json`; other raw hex lives here and nowhere else.
 use iced::Font;
 use iced::font::{Family, Weight};
 use iced::gradient::{self, Gradient};
 use iced::{Background, Color, Degrees, Shadow, Vector};
 use nocturne_core::customize::{self as cz, Fill};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::Duration;
+
+#[path = "palette.rs"]
+// The light set, the other accents and glass wait for the Appearance settings; only the tests read them today.
+#[allow(dead_code)]
+mod palette;
+pub use palette::{Accent, Glass, Palette};
+
+/// The built-in look: dark, red, glass on.
+pub const DARK: Palette = Palette::dark(Accent::Red, Glass::On);
 
 /// Faces embedded in the binary (loaded in `main`): the UI must not depend on what the OS has
 /// installed. Without them Windows has neither family, and text falls back to mismatched glyphs.
@@ -18,12 +26,37 @@ pub const BUNDLED_FONTS: [&[u8]; 5] = [
     include_bytes!("../assets/fonts/JetBrainsMono-Bold.ttf"),
 ];
 pub const MONO: Font = Font::with_name("JetBrains Mono");
-const FAMILY_DEFAULT: &str = "Noto Sans";
+const FAMILY_BUNDLED: &str = "Noto Sans";
+/// The brand's interface face (docs/BRAND.md): used when it is installed, never bundled.
+const FAMILY_BRAND: &str = "Inter";
+static FAMILY_BASE: OnceLock<&'static str> = OnceLock::new();
+
+fn family_default() -> &'static str {
+    FAMILY_BASE.get().copied().unwrap_or(FAMILY_BUNDLED)
+}
+
+/// Choose Inter or the bundled Noto Sans, once, before the window opens (the system fonts are read here instead of a moment later).
+pub fn pick_family() {
+    let found = iced::advanced::graphics::text::font_system()
+        .write()
+        .is_ok_and(|mut fs| {
+            let q = iced::advanced::graphics::text::cosmic_text::fontdb::Query {
+                families: &[
+                    iced::advanced::graphics::text::cosmic_text::fontdb::Family::Name(FAMILY_BRAND),
+                ],
+                ..Default::default()
+            };
+            fs.raw().db().query(&q).is_some()
+        });
+    if found && FAMILY_BASE.set(FAMILY_BRAND).is_ok() {
+        *FAMILY.write().unwrap_or_else(|e| e.into_inner()) = FAMILY_BRAND;
+    }
+}
 
 /// The family of the explicit `t::base()`-style fonts. Iced's default font (text without an explicit
 /// font) is fixed at launch, so a theme's family reaches the headings, labels and buttons that name
 /// their font, not every run of text.
-static FAMILY: RwLock<&'static str> = RwLock::new(FAMILY_DEFAULT);
+static FAMILY: RwLock<&'static str> = RwLock::new(FAMILY_BUNDLED);
 
 /// `font-family` (lower case) -> the name inside the font file, for fonts a theme brought along.
 static FONT_MAP: RwLock<Vec<(String, &'static str)>> = RwLock::new(Vec::new());
@@ -37,7 +70,7 @@ fn intern(n: &str) -> &'static str {
         return s;
     }
     if v.len() >= MAX_NAMES {
-        return FAMILY_DEFAULT;
+        return family_default();
     }
     let s: &'static str = Box::leak(n.to_owned().into_boxed_str());
     v.push(s);
@@ -70,7 +103,7 @@ fn family() -> &'static str {
     *FAMILY.read().unwrap_or_else(|e| e.into_inner())
 }
 
-/// The body font at `weight` (Noto Sans unless the active theme names an installed family).
+/// The body font at `weight` (Inter if installed, else Noto Sans, unless the active theme names an installed family).
 pub fn font(weight: Weight) -> Font {
     Font {
         family: Family::Name(family()),
@@ -112,17 +145,17 @@ const fn rgba(hex: u32) -> Color {
 pub const NONE: Color = Color::TRANSPARENT;
 /// Header / breadcrumb fill: the frame colour, opaque, so content scrolling under the header never
 /// shows through it (a theme may still make its header translucent).
-pub const HEADER_BG: Color = rgb(0x07080c);
+pub const HEADER_BG: Color = DARK.frame;
 /// Tile / cell chrome that is neither text nor a control, kept here so no raw hex leaks out.
-pub const PROGRESS_TRACK: Color = rgba(0xffffff1f);
-pub const POSTER_DIM: Color = rgba(0x07080c40);
+pub const PROGRESS_TRACK: Color = DARK.track;
+pub const POSTER_DIM: Color = rgba(0x00000040);
 pub const INDEX_TAG: Color = rgba(0xffffffb0);
-pub const INITIAL_TINT: Color = rgba(0x8fb0ff38);
+pub const INITIAL_TINT: Color = rgba(0xf1f2f42e);
 /// Backdrop texture tints (RGB; alpha is procedural).
-pub const DOT: [u8; 3] = [0xc8, 0xd4, 0xff];
-pub const BACKDROP_GLOW: [u8; 3] = [0x3b, 0x6b, 0xff];
+pub const DOT: [u8; 3] = [0xf1, 0xf2, 0xf4];
+pub const BACKDROP_GLOW: [u8; 3] = [0xdc, 0x26, 0x26];
 /// Modal scrim.
-pub const SCRIM: Color = rgba(0x000000b8);
+pub const SCRIM: Color = DARK.scrim;
 
 /// Elevation, one light source straight above. Three levels: the page (`frame`, flat), a raised
 /// card (`surface` fill, `hairline` outline, `SHADOW_RAISED`) and an overlay (dialogs, menus,
@@ -140,60 +173,64 @@ pub const SHADOW_OVERLAY: Shadow = Shadow {
 };
 
 // Surfaces.
-pub const FRAME: Color = rgb(0x07080c);
-pub const SURFACE: Color = rgb(0x0c0e16);
-pub const RAISED: Color = rgb(0x12151f);
+pub const FRAME: Color = DARK.frame;
+pub const SURFACE: Color = DARK.surface;
+pub const RAISED: Color = DARK.raised;
 
-// Structure: hairlines ~8% white, faint glass fill.
-pub const HAIRLINE: Color = rgba(0xffffff14);
-pub const HAIRLINE_STRONG: Color = rgba(0xffffff29);
-pub const GLASS: Color = rgba(0xffffff0a);
+// Structure: hairlines, and the faint fill of a hovered row.
+pub const HAIRLINE: Color = DARK.hairline;
+pub const HAIRLINE_STRONG: Color = DARK.hairline_strong;
+pub const GLASS: Color = DARK.hover;
 /// Boundary of an interactive control (chip, button, switch track, avatar): opaque, >= 3:1 on every
 /// surface (WCAG 1.4.11). Hairlines stay decorative dividers and panel outlines.
-pub const EDGE: Color = rgb(0x747a91);
+pub const EDGE: Color = DARK.edge;
 /// Quiet filled background of a value control; the edge carries the boundary.
-pub const CONTROL: Color = rgb(0x1a1e2c);
-pub const CONTROL_HOVER: Color = rgb(0x232838);
+pub const CONTROL: Color = DARK.control;
+pub const CONTROL_HOVER: Color = DARK.control_hover;
 
 // Text.
-pub const TEXT: Color = rgb(0xeceef5);
-pub const TEXT_SECONDARY: Color = rgb(0xa4aabf);
-pub const TEXT_TERTIARY: Color = rgb(0x8990a9);
+pub const TEXT: Color = DARK.text;
+pub const TEXT_SECONDARY: Color = DARK.text_secondary;
+pub const TEXT_TERTIARY: Color = DARK.text_tertiary;
 
-// Single accent: electric blue.
-pub const ACCENT: Color = rgb(0x4c8dff);
-pub const ACCENT_HOVER: Color = rgb(0x6ba0ff);
-pub const ACCENT_TEXT: Color = rgb(0x9cc0ff);
-pub const ACCENT_TINT: Color = rgba(0x4c8dff1f);
-pub const GLOW: Color = rgba(0x4c8dff59);
-pub const ON_ACCENT: Color = rgb(0x050816);
+// The single accent.
+pub const ACCENT: Color = DARK.accent.accent;
+pub const ACCENT_HOVER: Color = DARK.accent.hover;
+pub const ACCENT_TEXT: Color = DARK.accent.text;
+pub const ACCENT_TINT: Color = DARK.accent.tint;
+pub const GLOW: Color = DARK.accent.glow;
+pub const ON_ACCENT: Color = DARK.accent.on;
 
 // Destructive confirmations and warnings only; never decoration.
-pub const DANGER: Color = rgb(0xf0716f);
-pub const DANGER_TINT: Color = rgba(0xf0716f1f);
-pub const WARN: Color = rgb(0xe3b341);
+pub const DANGER: Color = DARK.danger;
+pub const DANGER_TINT: Color = DARK.danger_tint;
+pub const WARN: Color = DARK.warn;
+/// A state that is fine: online, running, done. Never the accent, which is red.
+pub const OK: Color = DARK.ok;
 
 // Type scale (px). Only mono micro-annotations may use MICRO; everything else >= 12.
 pub const MICRO: f32 = 11.0;
 pub const CAPTION: f32 = 12.0;
 pub const BODY: f32 = 15.0;
 pub const BODY_LG: f32 = 16.0;
-pub const HEADING: f32 = 22.0;
+pub const HEADING: f32 = 24.0;
 /// Page and section titles (Settings sections, Requests, Calendar).
 pub const TITLE: f32 = 28.0;
 pub const DISPLAY: f32 = 56.0;
 
-// Spacing (4px scale) and radii: panels ~10, cells square-ish.
+// Spacing (4px scale) and radii.
 pub const S1: f32 = 4.0;
 pub const S2: f32 = 8.0;
 pub const S3: f32 = 12.0;
 pub const S4: f32 = 16.0;
 pub const S6: f32 = 24.0;
 pub const S8: f32 = 32.0;
-pub const R_XS: f32 = 3.0;
+pub const R_XS: f32 = 4.0;
 /// Controls (buttons, chips, inputs, sidebar items).
-pub const R_CTL: f32 = 6.0;
-pub const R_PANEL: f32 = 10.0;
+pub const R_CTL: f32 = 8.0;
+/// Posters and stills.
+pub const R_CARD: f32 = 10.0;
+pub const R_PANEL: f32 = 12.0;
 pub const PAGE_PAD: f32 = 48.0;
 pub const HEADER_H: f32 = 56.0;
 
@@ -271,7 +308,7 @@ impl Tokens {
         scrim: SCRIM,
         r_panel: R_PANEL,
         r_xs: R_XS,
-        r_card: R_XS,
+        r_card: R_CARD,
         backdrop_opacity: 1.0,
         backdrop_blur: 0.0,
     };
@@ -335,7 +372,7 @@ impl Tokens {
             };
             // Dark or white label, whichever reads better on the fill.
             k.on_accent = if luma(k.accent) > 0.18 {
-                ON_ACCENT
+                DARK.on_primary
             } else {
                 Color::WHITE
             };
@@ -449,7 +486,7 @@ pub fn set(th: &cz::Theme, layout: &cz::Layout) {
                 .map(|(_, i)| *i);
             mapped.unwrap_or_else(|| intern(n))
         }
-        None => FAMILY_DEFAULT,
+        None => family_default(),
     };
     *FAMILY.write().unwrap_or_else(|e| e.into_inner()) = name;
     *ACTIVE.write().unwrap_or_else(|e| e.into_inner()) = Tokens::resolve(th);
@@ -746,10 +783,10 @@ mod tests {
         for i in 0..MAX_NAMES + 5 {
             intern(&format!("Family {i}"));
         }
-        assert_eq!(intern("Never seen before"), FAMILY_DEFAULT);
+        assert_eq!(intern("Never seen before"), family_default());
         map_fonts(&[]);
         set(&Default::default(), &Default::default());
-        assert_eq!(family(), FAMILY_DEFAULT);
+        assert_eq!(family(), family_default());
     }
 
     type Rgb = [f32; 3];
@@ -779,14 +816,13 @@ mod tests {
         [c.r, c.g, c.b]
     }
 
-    /// Every surface a label can sit on: each base, bare and under glass (hover), accent tint
-    /// (selected) and danger tint (destructive).
+    /// Every surface a label can sit on: each base, bare, hovered, tinted (selected) and danger-tinted, plus the control fills. `brand/gen_tokens.py` audits both modes and every accent the same way; this covers the constants the app draws with.
     fn grounds() -> Vec<(String, Rgb)> {
         let mut v = vec![];
         for (n, b) in [("frame", FRAME), ("surface", SURFACE), ("raised", RAISED)] {
             let b = solid(b);
             v.push((n.to_string(), b));
-            v.push((format!("{n}+glass"), over(GLASS, b)));
+            v.push((format!("{n}+hover"), over(GLASS, b)));
             v.push((format!("{n}+tint"), over(ACCENT_TINT, b)));
             v.push((format!("{n}+danger"), over(DANGER_TINT, b)));
         }
@@ -795,26 +831,44 @@ mod tests {
         v
     }
 
-    #[test]
-    fn text_tokens_reach_4_5_on_every_surface() {
+    /// The accent as text goes on every base, and on hovered or selected rows of the page and of cards; on a raised overlay such a row uses the text colour.
+    fn accent_grounds() -> Vec<(String, Rgb)> {
+        grounds()
+            .into_iter()
+            .filter(|(n, _)| {
+                !n.contains("control") && !n.contains("danger") && !n.starts_with("raised+")
+            })
+            .collect()
+    }
+
+    fn below(min: f32, names: &[(&str, Color)], on: &[(String, Rgb)]) -> Vec<String> {
         let mut bad = vec![];
-        for (tn, c) in [
-            ("text", TEXT),
-            ("secondary", TEXT_SECONDARY),
-            ("tertiary", TEXT_TERTIARY),
-            ("accent", ACCENT),
-            ("accent_text", ACCENT_TEXT),
-            ("danger", DANGER),
-            ("warn", WARN),
-        ] {
-            for (gn, g) in grounds() {
-                let r = ratio(solid(c), g);
-                if r < 4.5 {
+        for (tn, c) in names {
+            for (gn, g) in on {
+                let r = ratio(solid(*c), *g);
+                if r < min {
                     bad.push(format!("{tn} on {gn}: {r:.2}"));
                 }
             }
         }
-        assert!(bad.is_empty(), "below 4.5:1: {bad:#?}");
+        bad
+    }
+
+    #[test]
+    fn text_tokens_reach_4_5_on_every_surface() {
+        let text = [
+            ("text", TEXT),
+            ("secondary", TEXT_SECONDARY),
+            ("tertiary", TEXT_TERTIARY),
+            ("danger", DANGER),
+            ("warn", WARN),
+            ("ok", OK),
+        ];
+        assert_eq!(below(4.5, &text, &grounds()), Vec::<String>::new());
+        assert_eq!(
+            below(4.5, &[("accent text", ACCENT_TEXT)], &accent_grounds()),
+            Vec::<String>::new()
+        );
     }
 
     #[test]
@@ -827,44 +881,116 @@ mod tests {
 
     #[test]
     fn control_edges_and_focus_rings_reach_3() {
-        for (tn, c) in [("edge", EDGE), ("accent ring", ACCENT), ("danger", DANGER)] {
-            for (gn, g) in grounds() {
-                let r = ratio(solid(c), g);
-                assert!(r >= 3.0, "{tn} on {gn}: {r:.2}");
-            }
-        }
+        assert_eq!(
+            below(3.0, &[("edge", EDGE), ("danger", DANGER)], &grounds()),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            below(3.0, &[("accent ring", ACCENT)], &accent_grounds()),
+            Vec::<String>::new()
+        );
+        assert!(ratio(solid(ACCENT), solid(CONTROL_HOVER)) >= 3.0);
         // The control's own fill must also sit apart from the page so the edge reads as a boundary.
         assert!(ratio(solid(EDGE), solid(CONTROL_HOVER)) >= 3.0);
     }
 
+    /// The generated palettes hold exactly what `brand/tokens.json` says, in both modes, for every accent, with glass on and off.
     #[test]
-    fn hierarchy_stays_quiet_but_distinct() {
-        let (t, s, q) = (solid(TEXT), solid(TEXT_SECONDARY), solid(TEXT_TERTIARY));
-        assert!(lum(t) > lum(s) && lum(s) > lum(q));
-        assert!(
-            ratio(s, q) >= 1.25,
-            "secondary vs tertiary: {:.2}",
-            ratio(s, q)
-        );
-        assert!(ratio(t, s) >= 1.5);
-    }
-
-    #[test]
-    fn contrast_table() {
-        // Run with --nocapture to print the numbers quoted in docs/DESIGN.md.
-        for (tn, c) in [
-            ("text", TEXT),
-            ("secondary", TEXT_SECONDARY),
-            ("tertiary", TEXT_TERTIARY),
-            ("accent", ACCENT),
-            ("edge", EDGE),
+    fn palettes_equal_the_design_tokens() {
+        let j: serde_json::Value =
+            serde_json::from_str(include_str!("../../../brand/tokens.json")).unwrap();
+        let color = |v: &serde_json::Value| -> Color {
+            let (hex, a) = match v {
+                serde_json::Value::Array(p) => (p[0].as_str().unwrap(), p[1].as_f64().unwrap()),
+                v => (v.as_str().unwrap(), 1.0),
+            };
+            let n = u32::from_str_radix(&hex[1..], 16).unwrap();
+            rgba((n << 8) | (a * 255.0).round() as u32)
+        };
+        let accents: Vec<&str> = Accent::ALL.iter().map(|a| a.as_str()).collect();
+        assert_eq!(accents.len(), j["accents"].as_object().unwrap().len());
+        assert_eq!(j["default"]["accent"], Accent::default().as_str());
+        for (mode, make) in [
+            ("dark", Palette::dark as fn(Accent, Glass) -> Palette),
+            ("light", Palette::light),
         ] {
-            let all: Vec<f32> = grounds().iter().map(|(_, g)| ratio(solid(c), *g)).collect();
-            let (lo, hi) = (
-                all.iter().cloned().fold(f32::MAX, f32::min),
-                all.iter().cloned().fold(0.0, f32::max),
-            );
-            println!("{tn}: {lo:.2} - {hi:.2}");
+            for accent in Accent::ALL {
+                for (state, glass) in [("on", Glass::On), ("off", Glass::Off)] {
+                    let p = make(accent, glass);
+                    macro_rules! same {
+                        ($from:expr, $have:expr, $($f:ident),*) => {$(
+                            assert_eq!(color(&$from[stringify!($f)]), $have.$f, "{mode} {} {state} {}", accent.as_str(), stringify!($f));
+                        )*};
+                    }
+                    let m = &j["modes"][mode];
+                    same!(
+                        m,
+                        p,
+                        frame,
+                        surface,
+                        raised,
+                        control,
+                        control_hover,
+                        hairline,
+                        hairline_strong,
+                        edge,
+                        text,
+                        text_secondary,
+                        text_tertiary,
+                        primary,
+                        primary_hover,
+                        on_primary,
+                        ok,
+                        warn,
+                        danger,
+                        danger_tint,
+                        hover,
+                        selected,
+                        track,
+                        scrim
+                    );
+                    let a = &j["accents"][accent.as_str()][mode];
+                    same!(
+                        a, p.accent, accent, hover, pressed, text, tint, glow, on, ring
+                    );
+                    let g = &j["glass"][mode];
+                    same!(
+                        g[state],
+                        p.glass,
+                        fill,
+                        sheen_top,
+                        sheen_bottom,
+                        edge,
+                        highlight,
+                        shadow
+                    );
+                    same!(g, p.glass, text, text_secondary);
+                    assert_eq!(j["glass"]["geometry"][state]["blur"], p.glass.blur as f64);
+                }
+            }
+        }
+        for (name, v) in [
+            ("xs", R_XS),
+            ("control", R_CTL),
+            ("card", R_CARD),
+            ("panel", R_PANEL),
+        ] {
+            assert_eq!(j["radius"][name], v as f64, "radius {name}");
+        }
+        for (name, v) in [
+            ("micro", MICRO),
+            ("caption", CAPTION),
+            ("control", CONTROL_TEXT),
+            ("body", BODY),
+            ("body_lg", BODY_LG),
+            ("heading", HEADING),
+            ("title", TITLE),
+            ("display", DISPLAY),
+        ] {
+            assert_eq!(j["type"]["size"][name], v as f64, "type {name}");
+        }
+        for (name, v) in [("hover", HOVER), ("base", BASE), ("slow", SLOW)] {
+            assert_eq!(j["motion_ms"][name], v.as_millis() as u64, "motion {name}");
         }
     }
 

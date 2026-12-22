@@ -73,6 +73,7 @@ fn run() -> iced::Result {
         return Ok(());
     };
     platform::mark_start();
+    theme::pick_family();
     platform::probe_motion_pref();
     // Loading ~1000 system fonts takes a few hundred ms and would otherwise run after the window
     // and GPU are up; do it on a thread alongside them.
@@ -135,6 +136,12 @@ fn run() -> iced::Result {
             size: Size::new(1280.0, 800.0),
             min_size: Some(Size::new(800.0, 560.0)),
             transparent: true,
+            // Windows and X11 title bars; on Wayland the icon comes from the .desktop file.
+            icon: window::icon::from_file_data(
+                include_bytes!("../../../brand/png/nocturne-64.png"),
+                None,
+            )
+            .ok(),
             platform_specific: crate::platform::window_settings(),
             exit_on_close_request: false,
             ..Default::default()

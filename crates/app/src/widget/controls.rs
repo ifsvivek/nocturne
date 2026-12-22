@@ -10,7 +10,7 @@ use iced::widget::{Stack, container, image, row, space, svg, text, tooltip};
 use iced::{Alignment, Background, Color, ContentFit, Element, Length, Padding, Shadow};
 
 const R_CHIP: f32 = 4.0;
-const R_CTL: f32 = 6.0;
+const R_CTL: f32 = t::R_CTL;
 
 /// Embedded icon (drawn as a mask tinted by `color`).
 pub fn icon<'a>(name: &str, size: f32, color: Color) -> svg::Svg<'a> {
@@ -41,6 +41,8 @@ pub fn icon<'a>(name: &str, size: f32, color: Color) -> svg::Svg<'a> {
         "inbox" => include_bytes!("../../assets/icons/inbox.svg"),
         "broadcast" => include_bytes!("../../assets/icons/broadcast.svg"),
         "download" => include_bytes!("../../assets/icons/download.svg"),
+        "mark_disc" => include_bytes!("../../assets/icons/mark_disc.svg"),
+        "mark_beam" => include_bytes!("../../assets/icons/mark_beam.svg"),
         "info" => include_bytes!("../../assets/icons/info.svg"),
         _ => include_bytes!("../../assets/icons/stop.svg"),
     };

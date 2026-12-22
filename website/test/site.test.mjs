@@ -243,12 +243,14 @@ test("content hygiene: no em dashes, no GPU model or compositor advice, every im
   for (const f of ["manifest.webmanifest", "sitemap.xml", "robots.txt", "og.jpg"]) assert.ok(statSync(join(off, f)).size > 0, f);
 });
 
-test("required copy, no JS, no inline style", () => {
+test("required copy, only the look script, no inline style", () => {
   const h = read(off, "index.html");
   for (const s of ["YOUR MEDIA. YOUR NIGHT.", "not affiliated with or endorsed by Jellyfin", "GPL-3.0-or-later", "Copyright (C) 2026 ifsvivek", 'rel="canonical" href="https://nocturne.ifsvivek.in/"', "og:image", "og.jpg", "twitter:card"])
     assert.ok(h.includes(s), s);
   for (const d of [off, on, prev, v04, v052, v060, v070, v075, v076]) for (const f of files(d).filter((f) => f.endsWith(".html"))) {
-    assert.doesNotMatch(readFileSync(f, "utf8"), /<script\b|<style\b|\sstyle=/i, f);
+    const t = readFileSync(f, "utf8");
+    assert.deepEqual(t.match(/<script\b[^>]*>[^<]*/gi), ['<script src="/look.js">'], f);
+    assert.doesNotMatch(t, /<style\b|\sstyle=/i, f);
   }
   // Other platforms may only be named as previews or planned, never as finished (0.4 ships unsigned Windows and macOS previews on the GitHub release).
   for (const t of [h, read(on, "index.html"), read(on, "repo.html"), read(on, "privacy.html"), read(v04, "index.html"), read(v052, "index.html"), read(v052, "privacy.html")]) for (const m of t.matchAll(/\b(Windows|macOS)\b/g)) assert.match(t.slice(m.index, m.index + 160), /planned|preview/, `${m[0]} named without "preview" or "planned"`);
@@ -272,7 +274,7 @@ test("no personal data patterns", () => {
 
 test("_headers carries the strict CSP and no-transform", () => {
   const h = read(off, "_headers");
-  assert.match(h, /Content-Security-Policy: default-src 'none'; style-src 'self'; manifest-src 'self'; img-src 'self' data:; font-src 'self';/);
+  assert.match(h, /Content-Security-Policy: default-src 'none'; style-src 'self'; manifest-src 'self'; img-src 'self' data:; font-src 'self'; script-src 'self';/);
   assert.match(h, /frame-ancestors 'none'/);
   assert.doesNotMatch(h, /unsafe-eval|unsafe-inline/);
   for (const k of ["Strict-Transport-Security", "Referrer-Policy: no-referrer", "X-Content-Type-Options: nosniff", "Permissions-Policy", "no-transform"]) assert.ok(h.includes(k), k);
@@ -356,4 +358,13 @@ test("install.sh is the installer script, byte for byte, and the released Instal
   assert.ok(h.includes("curl -fsSL https://nocturne.ifsvivek.in/install.sh | sh"), "one-line installer in Install");
   assert.ok(h.includes("desktop app, the server, or both"));
   assert.doesNotMatch(read(off, "index.html"), /install\.sh/, "the installer command is gated like the other install commands");
+});
+
+test("the brand files are the generated ones, and no blue is left", () => {
+  const same = (a, b) => assert.equal(readFileSync(join(ROOT, a), "utf8"), readFileSync(join(ROOT, "..", b), "utf8"), `${a}: run python3 brand/gen_tokens.py or gen_marks.py`);
+  same("src/tokens.css", "brand/tokens.css");
+  same("static/look.js", "brand/look.js");
+  same("static/favicon.svg", "brand/favicon.svg");
+  same("static/icon.svg", "brand/svg/app-icon.svg");
+  assert.doesNotMatch(readFileSync(join(ROOT, "src/app.css"), "utf8"), /#[0-9a-f]{3,8}\b|76 141 255/i, "colours come from tokens.css");
 });

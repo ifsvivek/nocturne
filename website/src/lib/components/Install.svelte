@@ -97,7 +97,7 @@ cargo build --release --locked
         <tbody>
           {#each specs as [k, d, st, v]}
             <tr class="border-t border-line max-md:grid max-md:gap-1 max-md:py-5">
-              <th scope="row" class="text-[0.72rem] font-medium tracking-[0.26em] text-ink-3 uppercase md:w-44 md:py-5 md:pr-6 md:align-top">{k}</th>
+              <th scope="row" class="text-[0.94rem] font-medium text-ink-3 md:w-44 md:py-5 md:pr-6 md:align-top">{k}</th>
               <td class="text-ink md:py-5 md:pr-6 md:align-top">{d}{#if v} <Next {v} />{/if}</td>
               <td class="text-ink-2 md:w-64 md:py-5 md:align-top">{st}</td>
             </tr>

@@ -3,7 +3,7 @@ import { get, put, post, onEvent } from "../api.js";
 import { ROUTES, modules, moduleCard, generic } from "../modules.js";
 
 const BINDING = { local: "This computer only", lan: "Home network (HTTP)", remote: "Internet (HTTPS)" };
-export const SOURCE_STATE = { ready: ["Ready", "accent"], signed_out: ["Signed out", "warn"], keyring_locked: ["Keyring locked", "warn"], local: ["Local folders", ""] };
+export const SOURCE_STATE = { ready: ["Ready", "ok"], signed_out: ["Signed out", "warn"], keyring_locked: ["Keyring locked", "warn"], local: ["Local folders", ""] };
 
 const WEB_SOURCE = { local: "Installed copy", downloaded: "Downloaded copy", passthrough: "From a Jellyfin source", none: "Not available" };
 

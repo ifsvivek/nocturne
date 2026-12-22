@@ -3,6 +3,10 @@
 Maintainer working notes for the public tree. User-facing status is in
 [FEATURES.md](../FEATURES.md) and [QA_REPORT.md](../QA_REPORT.md); plans are in [ROADMAP.md](../ROADMAP.md).
 
+## Brand and design system (unreleased)
+
+`brand/` holds the mark, tokens and brand book, all generated ([BRAND.md](../BRAND.md)); the app, dashboard, site and packages use them. Open: the app draws only dark, red, glass (`Palette::light`, the other accents, `Glass::Off` and the settings keys `accent` and `glass` wait for the Appearance settings); custom themes are to be removed; the dashboard and the landing page get their own re-layout; the website and README screenshots still show the old blue look and need a recapture.
+
 ## Requests reach the NOCTURNE server (unreleased)
 
 A request made in the app went only to `wishlist.json`, so the server's library manager, approvals and dashboard never saw it. With the active NOCTURNE server's requests module running (and no Seerr sign-in) the Request dialog now POSTs to `/api/v1/requests` (`server_requests.rs`, `discover_srv.rs`), the Requests page shows the server's list and statuses, and a one-time confirmed "Send to the server" migrates old entries. Module off or 403 falls back to the local list with a note. Tests: `server_requests` unit tests, `crates/server/tests/app_requests.rs`. Status "Searching" has no server equivalent: an approved title not yet downloading shows Approved. Declined cannot happen yet (the server has no decline route).

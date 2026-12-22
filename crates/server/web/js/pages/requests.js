@@ -1,7 +1,7 @@
 import { h, clear, table, art, KINDS, kindLabel, when, act, confirm, dialog, field, select } from "../ui.js";
 import { getOr, post, del, onEvent } from "../api.js";
 
-const STATUS = { pending: ["Pending", "warn"], approved: ["Approved", "accent"], downloading: ["Downloading", "accent"], available: ["Available", "accent"], declined: ["Declined", "danger"] };
+const STATUS = { pending: ["Pending", "warn"], approved: ["Approved", "ok"], downloading: ["Downloading", "accent"], available: ["Available", "ok"], declined: ["Declined", "danger"] };
 
 async function newRequest() {
   const kind = select("kind", KINDS.map(([k, , one]) => [k, one]), "movie");

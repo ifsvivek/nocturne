@@ -158,8 +158,9 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 ```
 
 - The UI icons are plain geometric glyphs authored in this repository (GPL-3.0-or-later like the rest of the
-  code). `packaging/nocturne.svg` and the PNGs derived from it are an original mark (crescent and play
-  triangle), GPL-3.0-or-later. The Jellyfin name and logo are not used.
+  code). The mark (`brand/`, `packaging/nocturne.svg` and the pictures made from them) is an original drawing: a disc cut
+  into an N with a beam of light, GPL-3.0-or-later. Its wordmark is outlined from Inter Display ExtraBold (Copyright 2016
+  The Inter Project Authors, SIL OFL-1.1); no Inter font file is part of the app. The Jellyfin name and logo are not used.
 
 
 ## Rust crates compiled into the binary

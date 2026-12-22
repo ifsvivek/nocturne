@@ -177,9 +177,9 @@ export async function render(view) {
         h("td", h("div.row.nowrap", art(t.id, t.name, "thumb"), h("a", { href: `/library/${t.id}`, "data-link": true }, t.name))),
         h("td", kindLabel(t.kind)),
         h("td.num", t.year || ""),
-        h("td", t.units ? h("span.badge", { class: t.on_disk === t.units ? "accent" : "" }, `${t.on_disk} / ${t.units}`) : ""),
+        h("td", t.units ? h("span.badge", { class: t.on_disk === t.units ? "ok" : "" }, `${t.on_disk} / ${t.units}`) : ""),
         h("td.muted.hide-narrow", dateOnly(t.added)),
-        h("td", t.monitored ? h("span.badge.accent", "Yes") : h("span.badge", "No"))))));
+        h("td", t.monitored ? h("span.badge.ok", "Yes") : h("span.badge", "No"))))));
     }
   }
 

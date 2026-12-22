@@ -1377,7 +1377,7 @@ impl App {
                 "Online, waiting for its first-run setup".to_string(),
             ),
             Some(Ok(st)) => (
-                t::accent(),
+                t::OK,
                 format!(
                     "Online \u{00B7} version {} \u{00B7} up {}",
                     st.version,

@@ -64,7 +64,17 @@ export function navigate(path, replace = false) {
 }
 
 function brand() {
-  return h("div.brand", h("img", { src: "/favicon.svg", alt: "" }), "NOCTURNE");
+  return h("div.brand", h("span.mark", { "aria-hidden": "true" }), h("span", "NOCTURNE ", h("span.role", "SERVER")));
+}
+
+// Mode, accent and glass of this browser. js/look.js (loaded in the page head) stores the choice and keeps the pressed states.
+const ACCENTS = ["Red", "Blue", "Violet", "Teal", "Green", "Amber", "Rose", "Graphite"];
+function lookControls() {
+  const b = (kind, label, value, opts = {}) => h("button", { type: "button", "data-look": kind, value, ...opts }, label);
+  return h("details", h("summary", "Appearance"), h("div.look",
+    h("div.look-modes", { role: "group", "aria-label": "Mode" }, ["System", "Light", "Dark"].map((m) => b("theme", m, m.toLowerCase()))),
+    h("div.look-accents", { role: "group", "aria-label": "Accent colour" }, ACCENTS.map((a) => b("accent", "", a.toLowerCase(), { "data-accent": a.toLowerCase(), "aria-label": a, title: a }))),
+    b("glass", "Glass", "toggle", { class: "look-glass" })));
 }
 
 async function boot() {
@@ -238,7 +248,7 @@ function buildShell() {
         h("ul", mine.map(([href, label]) => h("li", h("a", { href, "data-link": true }, label)))),
       ];
     }),
-    h("div.foot", live, liveText, h("span.spacer"),
+    h("div.foot", lookControls(), live, liveText, h("span.spacer"),
       h("a.small.wrap-any", { href: "/profile", "data-link": true, title: "Your profile" }, session.me.name),
       h("button.btn.small", { type: "button", on: { click: signOut } }, "Sign out")));
   const main = h("main#main", { tabindex: "-1" });
@@ -247,6 +257,7 @@ function buildShell() {
     if (ev.target === shell.el && shell.el.classList.contains("nav-open")) shell.el.classList.remove("nav-open");
   });
   clear(app, shell.el);
+  document.dispatchEvent(new Event("look"));
   onEvent("health", (m) => {
     if (m && m.error) toast(`${m.name}: ${m.error}`, true);
   });

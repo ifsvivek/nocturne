@@ -182,7 +182,7 @@ impl App {
                 );
                 ty.text(n, t::text()).wrapping(text::Wrapping::None).into()
             }
-            None => wordmark(t::CAPTION + 1.0).into(),
+            None => wordmark(t::BODY),
         };
         let left = row![
             brand.push(name),

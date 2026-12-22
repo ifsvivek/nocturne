@@ -35,7 +35,7 @@ async function releasesDialog(title, units) {
     return h("tr",
       h("td", h("div.release-title", r.title),
         ok ? null : h("div.danger-text", c.rejections.join(" · "))),
-      h("td", h("span.badge", { class: ok ? "accent" : "danger" }, qualityName(r.parsed?.quality))),
+      h("td", h("span.badge", { class: ok ? "ok" : "danger" }, qualityName(r.parsed?.quality))),
       h("td.num.nowrap", bytes(r.size)),
       h("td.num.hide-narrow", r.seeders ?? "–"),
       h("td.muted.hide-narrow", r.indexer),
@@ -82,7 +82,7 @@ export async function render(view, id) {
       art(id, t.name),
       h("div.stack",
         h("div.row", h("span.badge", kindLabel(t.kind)), t.year ? h("span.badge", t.year) : null,
-          t.monitored ? h("span.badge.accent", "Monitored") : h("span.badge", "Unmonitored")),
+          t.monitored ? h("span.badge.ok", "Monitored") : h("span.badge", "Unmonitored")),
         h("dl.kv",
           h("dt", "Profile"), h("dd", profile ? profile.name : `#${t.profile}`),
           h("dt", "Library"), h("dd", library ? `${library.name} · ${library.root}` : `#${t.library}`),
@@ -101,7 +101,7 @@ export async function render(view, id) {
         h("td.nowrap.mono", unitLabel(u, t.kind)),
         h("td", t.kind === "series" && f ? h("div.row.nowrap", art(id, u.name, "frame", `units/${u.id}/thumb`), h("div", h("div", u.name))) : h("div", u.name), f ? h("div.release-title.faint.hide-narrow", { title: f.paths.join("\n") }, f.paths[0] || f.release) : null),
         h("td.nowrap.hide-narrow.muted", u.air_date || ""),
-        h("td", f ? h("span.badge.accent", { title: f.found ? "Found in the library folder (never replaced or deleted)" : "Imported by NOCTURNE" }, `${f.found ? "On disk" : "Imported"} · ${qualityName(f.quality)}`) : h("span.badge", { class: u.monitored ? "warn" : "" }, u.monitored ? "Missing" : "Not wanted")),
+        h("td", f ? h("span.badge.ok", { title: f.found ? "Found in the library folder (never replaced or deleted)" : "Imported by NOCTURNE" }, `${f.found ? "On disk" : "Imported"} · ${qualityName(f.quality)}`) : h("span.badge", { class: u.monitored ? "warn" : "" }, u.monitored ? "Missing" : "Not wanted")),
         h("td.num.hide-narrow", f ? bytes(f.size) : ""),
         h("td.actions", search));
     });
