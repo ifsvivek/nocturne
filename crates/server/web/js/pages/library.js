@@ -203,6 +203,8 @@ export async function render(view) {
   await load();
   const offTitle = onEvent("title", () => load().catch(() => {}));
   const offScan = onEvent("module", (m) => {
+    // The folder watcher found files come or go: the list is the new one without pressing Scan.
+    if (m?.module === "library" && m.kind === "library.changed") load().catch(() => {});
     if (m?.module !== "library" || m.kind !== "scan" || m.data?.phase !== "done" || !m.data.summary) return;
     const s = m.data.summary;
     toast(`Scan: ${s.files} files, ${s.titles_added} new titles, ${s.unmatched} unmatched`);

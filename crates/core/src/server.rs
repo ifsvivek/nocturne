@@ -40,6 +40,27 @@ pub struct Switch {
     pub enabled: bool,
 }
 
+/// `[library]`: the module switch and the folder watcher (a change in a library folder starts one incremental scan once the folder is quiet).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LibraryConfig {
+    pub enabled: bool,
+    /// Look for changes in the library folders (never writes to them).
+    pub watch: bool,
+    /// Seconds between two looks at the folders (clamped to 5..=3600).
+    pub watch_poll_secs: u64,
+}
+
+impl Default for LibraryConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            watch: true,
+            watch_poll_secs: 30,
+        }
+    }
+}
+
 /// What happens to a torrent once it is downloaded and imported.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -138,7 +159,7 @@ pub struct ServerConfig {
     pub version: u32,
     pub http: HttpConfig,
     /// The library manager: libraries, profiles, indexers, monitored titles, search, import, scheduled jobs.
-    pub library: Switch,
+    pub library: LibraryConfig,
     pub downloads: DownloadsConfig,
     pub requests: RequestsConfig,
     /// The sections of the other modules (`[gateway]`, `[tunnel]`, `[discovery]`, `[storage]`, ...), each owned and typed by its module: read with [`ServerConfig::section`], write with [`ServerConfig::set_section`]. Unknown sections survive a load and save untouched.
@@ -151,7 +172,7 @@ impl Default for ServerConfig {
         Self {
             version: CONFIG_VERSION,
             http: HttpConfig::default(),
-            library: Switch::default(),
+            library: LibraryConfig::default(),
             downloads: DownloadsConfig::default(),
             requests: RequestsConfig::default(),
             sections: toml::Table::new(),

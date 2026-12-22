@@ -30,6 +30,7 @@ pub mod real;
 pub mod scan;
 pub mod state;
 pub mod tls;
+pub mod watch;
 pub mod web;
 
 pub use redb;

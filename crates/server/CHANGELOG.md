@@ -4,6 +4,10 @@ Changes to `nocturne-server`, released under tags `server-vX.Y.Z`. The desktop a
 
 ## [Unreleased]
 
+### Added
+- Library folder watcher (`[library] watch = true`, `watch_poll_secs = 30`): a change in a library folder starts one incremental scan once the folder has been quiet for 5 s and holds no unfinished file (`.part`, `.!qB`, `.crdownload`, temporary names, files modified in the last 10 s), at most 60 s after the first change, so a season import is one scan. It polls the directory fingerprint (no inotify watches to run out), never scans a folder that cannot be read, and never writes to a media folder.
+- Scans report live: the server's event stream gets `scan.started`, `scan.progress`, `scan.finished` and `library.changed` (the dashboard's Library page reloads on the last), and connected Jellyfin clients get `RefreshProgress` and `LibraryChanged` frames with the ids of the added and removed items (at most 200 per frame, held 5 s so a 300-episode import is a handful of frames).
+
 ### Fixed
 - Gateway and library scan: copies of one episode are one episode (season `ChildCount`, series `RecursiveItemCount`, Latest unplayed counts and the dashboard's on-disk numbers count it once; the largest or highest-resolution copy plays), and a sequel-named show (`Mushoku Tensei III Isekai Ittara Honki Dasu`) joins its first season's show instead of being a second series. The gateway ids of the surviving show do not change.
 

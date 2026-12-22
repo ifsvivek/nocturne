@@ -405,6 +405,11 @@ fn st(sh: &Shared) -> Option<GwState> {
     sh.ext::<StSlot>().0.lock().unwrap().clone()
 }
 
+/// The running gateway's socket hub (scan progress and library changes for connected clients); `None` while the gateway module is off.
+pub fn hub(sh: &Shared) -> Option<std::sync::Arc<nocturne_gateway::sessions::Hub>> {
+    st(sh).map(|s| s.ext())
+}
+
 /// Store meta key set once the 0.7 account was looked at; a backup carries it so a restore does not migrate the restored `users.toml` again.
 pub const LEGACY_DONE: &str = "gateway:account076";
 pub const LEGACY_ROLE: &str = "Jellyfin apps (from 0.7)";
