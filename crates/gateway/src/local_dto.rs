@@ -196,7 +196,7 @@ fn people(m: &mut Map<String, Value>, c: &Ctx, ps: &[nocturne_local::Person]) {
 }
 
 /// The `ImageTags` value of a picture: the file's name for one the server cut from the video (it changes when the file is cut again), else a constant.
-fn tag(p: &std::path::Path) -> String {
+pub(crate) fn tag(p: &std::path::Path) -> String {
     match (p.parent().and_then(|d| d.file_name()), p.file_stem()) {
         (Some(d), Some(f)) if d == nocturne_local::thumbs::DIR => f.to_string_lossy().into_owned(),
         _ => "local".into(),

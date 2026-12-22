@@ -2,6 +2,10 @@
 
 Short records of choices that shape the code, newest first. Each says what was decided, why, and what would change it.
 
+## 2026-12-23 Local pictures are resized in-process with the `image` crate, not with ffmpeg
+
+The gateway resizes local artwork for the Images API (`maxWidth`, `fillWidth`, `quality`, `format`, ...). Options were the pure-Rust `image` crate (jpeg, png, webp features only) or a spawned `ffmpeg -vf scale`. Measured on the build server, the release `nocturne-server` grew from 23,742,648 to 24,577,944 bytes (+0.8 MB, under the 1.5 MB bar) and the `image`, `png`, `zune-jpeg` and `image-webp` crates were already in the lockfile for the app, so licences and notices do not change. In-process resizing works without ffmpeg (which is optional), costs no process start per picture and can be bounded (48 MB input, 64 megapixels, two decodes at once). `fast_image_resize` was left out: `image`'s CatmullRom resize is fast enough for posters, and results are cached on disk (`image-cache/`, LRU, `[gateway] image_cache_mb`, default 512). Limit: the pure-Rust WebP encoder is lossless only, so `format=webp` gives large files; JPEG and PNG are the useful outputs. Would change if resize cost shows up in profiles (add `fast_image_resize`) or lossy WebP/AVIF output is needed (a C encoder or ffmpeg).
+
 ## 2026-11-19 Release artifacts are built in CI and signed locally
 
 Pushing a `vX.Y.Z` tag builds the tarball, .deb, .rpm, Windows installer and zip, macOS .dmg and a best-effort AppImage on GitHub runners and creates a draft release; CI never publishes and never holds a signing key. The maintainer downloads the artifacts, signs the package repositories (GPG) and the update artifacts (ed25519) on a local machine, deploys the website and publishes the draft. Why: runners give clean, reproducible builds of formats that cannot be built on one Linux machine (Windows, macOS), while a leaked CI secret would otherwise sign binaries for every user. Details: [PACKAGING.md](PACKAGING.md).
