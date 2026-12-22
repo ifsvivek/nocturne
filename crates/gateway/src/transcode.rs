@@ -1,10 +1,12 @@
+//! DORMANT, except the probe, the stream list and the media source: NOCTURNE plays directly and never transcodes (maintainer, 2026-12-23; docs/dev/GATEWAY_PLAN.md section 14). The one switch is [`crate::config::Config::can_transcode`], off by default and experimental. Do not extend.
+//!
 //! Playback of local files for clients that cannot play them as they are: what a file holds (ffprobe), what the client can play (its `DeviceProfile`), and HLS from the system `ffmpeg` when the answer is "not this file".
 //!
-//! * [`local_media`]: ffprobe of a file (cached by size and mtime) plus its subtitle sidecars, as Jellyfin `MediaStreams`.
+//! * [`local_media`]: ffprobe of a file (cached by size and mtime) plus the subtitle files next to it, as Jellyfin `MediaStreams`.
 //! * [`decide`]: DirectPlay / DirectStream / Transcode from the client's `DeviceProfile` the way a Jellyfin server answers `PlaybackInfo` (`SupportsDirectPlay`, `SupportsDirectStream`, `SupportsTranscoding`, `TranscodingUrl`, `TranscodeReasons`). A remux (codecs fine, container not) is an HLS transcode that copies the streams, as on Jellyfin 10.9+.
 //! * [`Plan`]: the typed transcode parameters. They go into the `TranscodingUrl` and come back parsed into the same types; the ffmpeg command line ([`args`]) is built from those types and the index's path only, never from a client string, and ffmpeg runs without a shell.
 //! * [`Jobs`]: one ffmpeg per (token, play session, item, plan) writing HLS segments into the transcode cache (never next to the media). A segment request far from what ffmpeg is writing restarts it at that segment (seeking); ffmpeg is paused (SIGSTOP) when far ahead of the client, killed on `/Sessions/Playing/Stopped`, `DELETE /Videos/ActiveEncodings`, after an idle timeout and on shutdown. Concurrent transcodes are capped per token and globally; the cache is size-capped.
-//! * Subtitles: text subtitles (embedded or sidecar) are served as WebVTT/SRT/ASS through `/Videos/{id}/{msid}/Subtitles/{index}/Stream.{fmt}`; image subtitles are burned in when chosen.
+//! * Subtitles: text subtitles are served by [`crate::subtitles`]; image subtitles are burned in when chosen.
 //!
 //! ffmpeg and ffprobe are optional run-time dependencies found on `PATH`: without them local files play only where the client plays them directly.
 use crate::auth::AuthCtx;
@@ -33,7 +35,6 @@ const IDLE: Duration = Duration::from_secs(120);
 /// How long a request waits for its segment (the first one of a 4K AV1 file in software takes a while).
 const WAIT: Duration = Duration::from_secs(90);
 const PER_TOKEN: usize = 2;
-const SUB_TIMEOUT: Duration = Duration::from_secs(120);
 
 // ---------------------------------------------------------------- settings
 
@@ -51,7 +52,7 @@ pub enum HwAccel {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
-    /// Transcode local files when the client cannot play them (needs ffmpeg). Off: direct play only.
+    /// Off: never transcode. On (the default) it still needs the experimental `[gateway] transcoding` switch.
     pub enabled: bool,
     /// Hardware encoder; falls back to software when it fails to start.
     pub hwaccel: HwAccel,
@@ -88,7 +89,7 @@ impl Settings {
         (cpus / 2).max(2)
     }
 
-    fn root(&self) -> PathBuf {
+    pub(crate) fn root(&self) -> PathBuf {
         self.cache_dir.clone().unwrap_or_else(|| {
             nocturne_session::paths::cache_dir()
                 .unwrap_or_else(std::env::temp_dir)
@@ -130,7 +131,7 @@ pub fn tools() -> Option<&'static Tools> {
     T.get_or_init(|| {
         let (Some(ffmpeg), Some(ffprobe)) = (which("ffmpeg"), which("ffprobe")) else {
             crate::glog!(
-                "ffmpeg/ffprobe not found: local files play only on clients that play them directly; install ffmpeg to transcode"
+                "ffmpeg/ffprobe not found: local files play only on clients that play them directly; install ffmpeg for stream details and embedded subtitles"
             );
             return None;
         };
@@ -230,6 +231,7 @@ pub struct Stream {
     pub title: Option<String>,
     pub default: bool,
     pub forced: bool,
+    pub hearing_impaired: bool,
     /// A sidecar file (subtitles only).
     pub external: Option<PathBuf>,
 }
@@ -360,6 +362,7 @@ pub fn parse_probe(v: &Value, container: &str, size: u64) -> Media {
             title: tag("title"),
             default: disp("default"),
             forced: disp("forced"),
+            hearing_impaired: disp("hearing_impaired"),
             external: None,
         });
     }
@@ -416,89 +419,48 @@ fn probe_file(path: &Path) -> Option<Arc<Media>> {
 }
 
 /// `file:` keeps a path from being read as an option or another protocol.
-fn file_arg(p: &Path) -> OsString {
+pub(crate) fn file_arg(p: &Path) -> OsString {
     let mut s = OsString::from("file:");
     s.push(p.as_os_str());
     s
 }
 
-const SUB_EXT: [&str; 4] = ["srt", "ass", "ssa", "vtt"];
-
-fn sub_codec(ext: &str) -> &'static str {
-    match ext {
-        "srt" => "subrip",
-        "ass" => "ass",
-        "ssa" => "ssa",
-        _ => "webvtt",
-    }
-}
-
-/// Subtitle files next to `media` (`Name.srt`, `Name.en.srt`, `Name.eng.forced.ass`), only from its own directory (a symlink out of it is ignored).
-pub fn sidecars(media: &Path) -> Vec<(PathBuf, Option<String>, bool)> {
-    let (Some(dir), Some(stem)) = (media.parent(), media.file_stem().and_then(|s| s.to_str()))
-    else {
-        return vec![];
-    };
-    let Ok(rd) = std::fs::read_dir(dir) else {
-        return vec![];
-    };
-    let canon_dir = std::fs::canonicalize(dir).ok();
-    let mut out = vec![];
-    for e in rd.flatten() {
-        let name = e.file_name();
-        let Some(name) = name.to_str() else { continue };
-        let Some(rest) = name.strip_prefix(stem).and_then(|r| r.strip_prefix('.')) else {
-            continue;
-        };
-        let mut parts: Vec<&str> = rest.split('.').collect();
-        let ext = parts.pop().unwrap_or("").to_ascii_lowercase();
-        if !SUB_EXT.contains(&ext.as_str()) {
-            continue;
-        }
-        let p = e.path();
-        if std::fs::canonicalize(&p)
-            .ok()
-            .and_then(|c| c.parent().map(Path::to_path_buf))
-            != canon_dir
-        {
-            continue;
-        }
-        let forced = parts.iter().any(|x| x.eq_ignore_ascii_case("forced"));
-        let lang = parts
-            .iter()
-            .find(|x| (2..=3).contains(&x.len()) && x.chars().all(|c| c.is_ascii_alphabetic()))
-            .map(|x| x.to_ascii_lowercase());
-        out.push((p, lang, forced));
-    }
-    out.sort();
-    out
-}
-
-/// What a local file holds: the cached probe plus its sidecar subtitles and `extra` (subtitles the library downloaded for it). `None` without ffprobe or when the file is not media. Blocking.
+/// What a local file holds: the cached probe plus the subtitle files next to it and `extra` (subtitles the library downloaded for it). Without a probe (no ffprobe, or not media) only the subtitle files, `None` when there are none. Blocking.
 pub fn local_media(path: &Path, extra: Vec<PathBuf>) -> Option<Arc<Media>> {
-    let base = probe_file(path)?;
+    use crate::subtitles::{Name, file_codec, sidecars};
+    let base = probe_file(path);
     let mut subs = sidecars(path);
     subs.extend(extra.into_iter().filter_map(|p| {
         let ext = p.extension()?.to_str()?.to_ascii_lowercase();
-        SUB_EXT.contains(&ext.as_str()).then_some((p, None, false))
+        matches!(ext.as_str(), "srt" | "ass" | "ssa" | "vtt").then(|| {
+            let n = Name {
+                ext,
+                ..Default::default()
+            };
+            (p, n)
+        })
     }));
     if subs.is_empty() {
-        return Some(base);
+        return base;
     }
-    let mut m = (*base).clone();
+    let mut m = match base {
+        Some(b) => (*b).clone(),
+        None => Media {
+            container: container_of(path),
+            size: std::fs::metadata(path).ok()?.len(),
+            ..Default::default()
+        },
+    };
     let first = m.streams.iter().map(|s| s.index + 1).max().unwrap_or(0);
-    for (next, (p, language, forced)) in (first..).zip(subs) {
-        let ext = p
-            .extension()
-            .and_then(|e| e.to_str())
-            .unwrap_or("")
-            .to_ascii_lowercase();
+    for (next, (p, n)) in (first..).zip(subs) {
         m.streams.push(Stream {
             index: next,
             kind: Kind::Subtitle,
-            codec: sub_codec(&ext).into(),
-            language,
-            forced,
+            codec: file_codec(&p, &n.ext).into(),
+            language: n.language,
+            forced: n.forced,
+            default: n.default,
+            hearing_impaired: n.hearing_impaired,
             external: Some(p),
             ..Default::default()
         });
@@ -510,11 +472,7 @@ pub fn local_media(path: &Path, extra: Vec<PathBuf>) -> Option<Arc<Media>> {
 
 impl Stream {
     pub fn is_text_sub(&self) -> bool {
-        self.kind == Kind::Subtitle
-            && matches!(
-                self.codec.as_str(),
-                "subrip" | "srt" | "ass" | "ssa" | "webvtt" | "mov_text" | "text"
-            )
+        self.kind == Kind::Subtitle && crate::subtitles::is_text(&self.codec)
     }
 
     pub fn is_hdr(&self) -> bool {
@@ -623,6 +581,9 @@ fn display_title(s: &Stream) -> String {
             if s.forced {
                 parts.push("Forced".into());
             }
+            if s.hearing_impaired {
+                parts.push("SDH".into());
+            }
             if s.default {
                 parts.push("Default".into());
             }
@@ -652,7 +613,7 @@ pub fn streams_json(m: &Media) -> Vec<Value> {
                 "DisplayTitle": display_title(s),
                 "IsTextSubtitleStream": s.is_text_sub(),
                 "SupportsExternalStream": s.is_text_sub(),
-                "IsHearingImpaired": false,
+                "IsHearingImpaired": s.hearing_impaired,
             });
             if let Some(l) = &s.language {
                 v["Language"] = l.clone().into();
@@ -948,14 +909,14 @@ fn sub_formats(codec: &str) -> &'static [&'static str] {
         "ass" => &["ass"],
         "ssa" => &["ssa"],
         "mov_text" => &["mov_text"],
-        "hdmv_pgs_subtitle" => &["pgssub", "pgs"],
-        "dvd_subtitle" => &["dvdsub", "vobsub"],
-        "dvb_subtitle" => &["dvbsub"],
+        "hdmv_pgs_subtitle" | "pgssub" => &["pgssub", "pgs"],
+        "dvd_subtitle" | "dvdsub" => &["dvdsub", "vobsub"],
+        "dvb_subtitle" | "dvbsub" => &["dvbsub"],
         _ => &[],
     }
 }
 
-fn sub_profile(p: &Value, fmt: &str, method: &str) -> bool {
+pub(crate) fn sub_profile(p: &Value, fmt: &str, method: &str) -> bool {
     p["SubtitleProfiles"]
         .as_array()
         .into_iter()
@@ -973,29 +934,20 @@ fn sub_profile(p: &Value, fmt: &str, method: &str) -> bool {
 /// Text subtitles always go out as files (converted as needed); image subtitles stay in the file when the client renders them from the container (direct play only) and are burned in otherwise.
 pub fn sub_method(p: &Value, s: &Stream, direct: bool) -> SubMethod {
     if s.is_text_sub() {
-        return SubMethod::External;
+        SubMethod::External
+    } else if direct && embeds(p, &s.codec) {
+        SubMethod::Embed
+    } else {
+        SubMethod::Encode
     }
-    if direct
-        && (p.is_null()
-            || sub_formats(&s.codec)
-                .iter()
-                .any(|f| sub_profile(p, f, "Embed")))
-    {
-        return SubMethod::Embed;
-    }
-    SubMethod::Encode
 }
 
-/// The format a text subtitle is served in: its own when the client takes that format as a file, else WebVTT.
-pub fn sub_format(p: &Value, s: &Stream) -> &'static str {
-    match s.codec.as_str() {
-        "ass" if sub_profile(p, "ass", "External") => "ass",
-        "ssa" if sub_profile(p, "ssa", "External") => "ssa",
-        "subrip" if !sub_profile(p, "vtt", "External") && sub_profile(p, "srt", "External") => {
-            "srt"
-        }
-        _ => "vtt",
-    }
+/// Whether the client renders `codec` (a name of ffprobe, or a lower-case one of Jellyfin) from the container.
+pub(crate) fn embeds(p: &Value, codec: &str) -> bool {
+    p.is_null()
+        || sub_formats(codec)
+            .iter()
+            .any(|f| sub_profile(p, f, "Embed"))
 }
 
 // ---------------------------------------------------------------- the decision
@@ -1223,7 +1175,7 @@ pub fn fit(w: u32, h: u32, mw: Option<u32>, mh: Option<u32>) -> (u32, u32) {
     }
 }
 
-/// DirectPlay / DirectStream / Transcode for `m` and the client's wishes. `can_transcode`: ffmpeg is there and transcoding is on.
+/// DirectPlay / DirectStream / Transcode for `m` and the client's wishes. `can_transcode` is [`crate::config::Config::can_transcode`], off unless the experimental switch is on: the answer is then always the file as it is, whatever the profile or the client's flags say, and the client decides whether it can play it.
 pub fn decide(m: &Media, w: &Want, can_transcode: bool) -> Decision {
     let p = &w.profile;
     let v = m.video();
@@ -1244,6 +1196,10 @@ pub fn decide(m: &Media, w: &Want, can_transcode: bool) -> Decision {
         sub: sub.map(|s| s.index),
         ..Default::default()
     };
+    if !can_transcode {
+        (d.direct_play, d.direct_stream) = (true, true);
+        return d;
+    }
     // No profile (an older client, the desktop app, a GET): the file as it is, as a server's default profile does.
     if p.is_null() || v.is_none() {
         d.direct_play = w.direct_play;
@@ -1305,7 +1261,7 @@ pub fn decide(m: &Media, w: &Want, can_transcode: bool) -> Decision {
     d.direct_play = compatible && w.direct_play;
     d.direct_stream = compatible && w.direct_stream;
     d.reasons = reasons;
-    if compatible || !w.transcoding || !can_transcode {
+    if compatible || !w.transcoding {
         return d;
     }
     // --- transcode: the first HLS video profile, else the first video profile (served as HLS anyway).
@@ -1540,13 +1496,16 @@ fn qs(pairs: &[(String, String)]) -> String {
     crate::lists::encode_query(pairs)
 }
 
-/// `TranscodingUrl` (and its protocol fields) and each text subtitle's `DeliveryUrl`, with gateway ids and the client's own token.
+/// The answer of `d` (the rewriter says direct play for everything), `TranscodingUrl` (and its protocol fields) and each text subtitle's `DeliveryUrl`, with gateway ids and the client's own token.
 pub fn add_urls(s: &mut Value, m: &Media, d: &Decision, p: &Value, u: &Urls) {
     let tok: Vec<(String, String)> = u
         .token
         .map(|t| ("ApiKey".to_string(), t.to_string()))
         .into_iter()
         .collect();
+    s["SupportsDirectPlay"] = d.direct_play.into();
+    s["SupportsDirectStream"] = d.direct_stream.into();
+    s["SupportsTranscoding"] = d.plan.is_some().into();
     if let Some(plan) = &d.plan {
         let mut pairs = vec![
             ("DeviceId".to_string(), u.device_id.to_string()),
@@ -1580,7 +1539,7 @@ pub fn add_urls(s: &mut Value, m: &Media, d: &Decision, p: &Value, u: &Urls) {
             u.item,
             u.msid,
             x.index,
-            sub_format(p, x)
+            crate::subtitles::format_for(p, &x.codec)
         )
         .into();
         st["IsExternalUrl"] = false.into();
@@ -2342,10 +2301,10 @@ pub async fn local_route(
             .and_then(|l| l.strip_prefix("stream."))
             .unwrap_or("")
             .to_string();
-        return subtitle(st, src, member, index, &fmt).await;
+        return crate::subtitles::serve(st, src, member, index, &fmt).await;
     }
-    if tools().is_none() || !st.cfg().transcode.enabled {
-        return err(503, "transcoding needs ffmpeg on the server");
+    if !st.cfg().can_transcode() {
+        return err(404, "");
     }
     let q = Query::parse(uri.query());
     let Some(plan) = Plan::parse(&q) else {
@@ -2458,143 +2417,6 @@ pub async fn local_route(
         }
         _ => err(404, ""),
     }
-}
-
-/// WebVTT cues as Jellyfin's subtitle track events (`Id`, `Text` with `\n` line breaks, start and end in ticks).
-fn vtt_events(vtt: &str) -> Vec<Value> {
-    fn ticks(t: &str) -> Option<i64> {
-        let (hms, ms) = t.split_once('.')?;
-        let secs = hms
-            .split(':')
-            .try_fold(0i64, |a, p| p.parse::<i64>().ok().map(|n| a * 60 + n))?;
-        Some((secs * 1000 + ms.parse::<i64>().ok()?) * 10_000)
-    }
-    let vtt = vtt.replace("\r\n", "\n");
-    let mut out = vec![];
-    for block in vtt.split("\n\n") {
-        let mut lines = block.lines().skip_while(|l| !l.contains("-->"));
-        let Some((a, b)) = lines.next().and_then(|l| l.split_once("-->")) else {
-            continue;
-        };
-        let end = b.split_whitespace().next().unwrap_or("");
-        let (Some(a), Some(b)) = (ticks(a.trim()), ticks(end)) else {
-            continue;
-        };
-        out.push(json!({
-            "Id": (out.len() + 1).to_string(),
-            "Text": lines.collect::<Vec<_>>().join("\n"),
-            "StartPositionTicks": a,
-            "EndPositionTicks": b,
-        }));
-    }
-    out
-}
-
-/// A text subtitle as `vtt`, `srt` or `ass`/`ssa`: a sidecar in that format as it is, anything else converted by ffmpeg once and kept in the cache.
-async fn subtitle(
-    st: &crate::state::State,
-    src: SourceId,
-    member: &str,
-    index: u32,
-    fmt: &str,
-) -> Response {
-    if fmt == "js" {
-        // jellyfin-web's own subtitle renderer asks for `Stream.js`: the WebVTT cues as Jellyfin's `TrackEvents` JSON.
-        let r = Box::pin(subtitle(st, src, member, index, "vtt")).await;
-        if !r.status().is_success() {
-            return r;
-        }
-        let Ok(b) = axum::body::to_bytes(r.into_body(), 16 << 20).await else {
-            return err(500, "subtitle too large");
-        };
-        return axum::Json(json!({"TrackEvents": vtt_events(&String::from_utf8_lossy(&b))}))
-            .into_response();
-    }
-    let (enc, mux, ctype) = match fmt {
-        "vtt" => ("webvtt", "webvtt", "text/vtt; charset=utf-8"),
-        "srt" => ("srt", "srt", "application/x-subrip; charset=utf-8"),
-        "ass" | "ssa" => ("ass", "ass", "text/x-ssa; charset=utf-8"),
-        _ => return err(404, ""),
-    };
-    let Some((path, media)) = resolve(st, src, member).await else {
-        return err(404, "");
-    };
-    let Some(s) = media.stream(index).filter(|s| s.is_text_sub()) else {
-        return err(404, "");
-    };
-    let typed = |mut r: Response| {
-        if r.status().is_success() {
-            r.headers_mut().insert(
-                header::CONTENT_TYPE,
-                header::HeaderValue::from_static(ctype),
-            );
-        }
-        r
-    };
-    fn own_fmt(e: &str) -> &str {
-        match e {
-            "subrip" => "srt",
-            "webvtt" => "vtt",
-            x => x,
-        }
-    }
-    if let Some(ext) = &s.external
-        && own_fmt(&s.codec) == fmt
-    {
-        return typed(crate::stream::serve_file(ext, &HeaderMap::new(), true).await);
-    }
-    let Some(t) = tools() else {
-        return err(503, "subtitle conversion needs ffmpeg on the server");
-    };
-    let (input, map) = match &s.external {
-        Some(p) => (p.clone(), "0:0".to_string()),
-        None => (path.clone(), format!("0:{index}")),
-    };
-    let stamp = std::fs::metadata(&input)
-        .and_then(|m| m.modified())
-        .ok()
-        .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
-        .map_or(0, |d| d.as_secs());
-    let key = {
-        use sha2::{Digest, Sha256};
-        let mut h = Sha256::new();
-        h.update(input.as_os_str().as_encoded_bytes());
-        h.update(format!("|{stamp}|{map}|{fmt}"));
-        h.finalize()[..12]
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect::<String>()
-    };
-    let dir = st.cfg().transcode.root().join("subs");
-    let out = dir.join(format!("{key}.{fmt}"));
-    if !out.exists() {
-        if crate::config::private_dir(&dir).is_err() {
-            return err(500, "transcode cache not writable");
-        }
-        let tmp = dir.join(format!("{key}.tmp.{fmt}"));
-        let run = tokio::process::Command::new(&t.ffmpeg)
-            .args(["-hide_banner", "-nostdin", "-loglevel", "error", "-y", "-i"])
-            .arg(file_arg(&input))
-            .args(["-map", &map, "-c:s", enc, "-f", mux])
-            .arg(&tmp)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .kill_on_drop(true)
-            .status();
-        match tokio::time::timeout(SUB_TIMEOUT, run).await {
-            Ok(Ok(s)) if s.success() => {
-                if std::fs::rename(&tmp, &out).is_err() {
-                    return err(500, "subtitle conversion failed");
-                }
-            }
-            _ => {
-                let _ = std::fs::remove_file(&tmp);
-                return err(500, "subtitle conversion failed");
-            }
-        }
-    }
-    typed(crate::stream::serve_file(&out, &HeaderMap::new(), true).await)
 }
 
 #[cfg(test)]

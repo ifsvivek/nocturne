@@ -4,7 +4,11 @@ All notable changes to the desktop app (`nocturne`, tags `app-vX.Y.Z`) are docum
 
 ## [Unreleased]
 
+### Changed
+- Playback is direct play only: the Quality menu (Q) and the automatic switch to a transcoded stream are gone. A file that cannot be played says so.
+
 ### Added
+- The player says "This subtitle version is not supported on this device" or "This audio format is not supported on this device" when it cannot decode the chosen (or, for audio, any) track, instead of staying silent.
 - Local folders: the `.nfo` reader keeps the full Kodi / Jellyfin-style record: cast with roles, order and photos (`.actors/<Name>.jpg` is linked, never copied), directors, writers, studios, networks, taglines, tags, premiered / aired / end dates, status, collection (`<set>`), original and sort titles, all ratings with votes and the critic score, more ids (`tvmaze`, ...), episode and display numbering; `tvshow.nfo` carries the same series-level data and a `season.nfo` in a season folder is read too. HTML in plots is dropped and paragraphs kept; a malformed, non-UTF-8 or over 2 MB `.nfo` is skipped with a warning and never fails the scan. An index is parsed again by the next scan.
 ### Changed
 - New brand: a new mark (a moon cut into an N by a beam of red light) for the app icon, the window icon, the header, the first run, the splash screens and About, and a new built-in look: black with one red accent in place of navy and blue, rounder panels, controls and posters, and Inter as the interface font where it is installed (Noto Sans otherwise). "Online" states are green now that the accent is red. Your own themes keep working. The rules are in docs/BRAND.md and the brand book in `brand/`.

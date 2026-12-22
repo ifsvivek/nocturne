@@ -1,6 +1,6 @@
 //! Media through the gateway (plan section 3): always proxied, never redirected, so a client holds only its gateway token.
-//! Direct play and direct stream (`/Videos/{id}/stream`, `/Audio/{id}/stream`, universal, download) pass the body through without buffering and honour `Range`; HLS playlists are buffered (capped) and rewritten, segments stream.
-//! Local files are served from the index with Range, read-only; their HLS transcodes and subtitles come from [`crate::transcode`]. No server token, server URL or file path ever reaches a client.
+//! Direct play and direct stream (`/Videos/{id}/stream`, `/Audio/{id}/stream`, universal, download) pass the body through without buffering and honour `Range`, always for the file itself: HLS routes answer 404 (with the experimental `[gateway] transcoding` switch, playlists are buffered, capped and rewritten, and segments stream).
+//! Local files are served from the index with Range, read-only; their subtitles come from [`crate::subtitles`]. No server token, server URL or file path ever reaches a client.
 //!
 //! ponytail: no per-server cap on concurrent streams (each client holds one upstream connection); add a semaphore per server when a server needs protecting.
 use crate::auth::AuthCtx;
@@ -186,6 +186,24 @@ fn upstream_pq(
     })
 }
 
+/// A stream request as one for the file itself: without `static=true` a Jellyfin server remuxes or transcodes, and `universal` may do either.
+fn static_pq(pq: &str) -> String {
+    let (path, query) = pq.split_once('?').unwrap_or((pq, ""));
+    let path = match path.rsplit_once('/') {
+        Some((p, l)) if l.eq_ignore_ascii_case("universal") => format!("{p}/stream"),
+        _ => path.to_string(),
+    };
+    let mut pairs: Vec<&str> = query
+        .split('&')
+        .filter(|p| {
+            let k = p.split('=').next().unwrap_or("");
+            !k.is_empty() && !k.eq_ignore_ascii_case("static")
+        })
+        .collect();
+    pairs.push("static=true");
+    format!("{path}?{}", pairs.join("&"))
+}
+
 /// Media requests served since start (`state.ext::<Stats>()`): how many, how many with a `Range`, and the body bytes announced (`Content-Length`). For tests and diagnosis; no per-client data.
 #[derive(Default)]
 pub struct Stats {
@@ -227,6 +245,18 @@ async fn media_inner(st: State, ctx: Option<AuthCtx>, headers: HeaderMap, uri: U
     let Some(item) = segs.get(2).copied() else {
         return StatusCode::NOT_FOUND.into_response();
     };
+    let direct = !st.cfg().can_transcode();
+    // HLS is a transcode or a remux, here or on the server behind us.
+    if direct
+        && segs.get(3).is_some_and(|s| {
+            matches!(
+                s.to_ascii_lowercase().as_str(),
+                "master.m3u8" | "main.m3u8" | "live.m3u8" | "hls" | "hls1"
+            )
+        })
+    {
+        return StatusCode::NOT_FOUND.into_response();
+    }
     let q = Query::parse(uri.query());
     let path_msid = (segs.len() > 4
         && matches!(
@@ -237,16 +267,16 @@ async fn media_inner(st: State, ctx: Option<AuthCtx>, headers: HeaderMap, uri: U
     let Some(dest) = pick(&st, item, path_msid.or(q.get("MediaSourceId"))) else {
         return StatusCode::NOT_FOUND.into_response();
     };
+    // `.../Subtitles/{i}/Stream.vtt` ends like a stream route too.
+    let last = segs.last().copied().unwrap_or("").to_ascii_lowercase();
+    let streamish = path_msid.is_none()
+        && (last == "stream"
+            || last.starts_with("stream.")
+            || last == "universal"
+            || last == "download");
     match dest {
         Dest::Local { src, member } => {
-            // The file itself on the stream routes; HLS and subtitles from the transcoder.
-            let last = segs.last().copied().unwrap_or("").to_ascii_lowercase();
-            // `.../Subtitles/{i}/Stream.vtt` ends like a stream route too.
-            let streamish = path_msid.is_none()
-                && (last == "stream"
-                    || last.starts_with("stream.")
-                    || last == "universal"
-                    || last == "download");
+            // The file itself on the stream routes; subtitles (and dormant HLS) below.
             if !streamish {
                 return crate::transcode::local_route(
                     &st,
@@ -268,6 +298,11 @@ async fn media_inner(st: State, ctx: Option<AuthCtx>, headers: HeaderMap, uri: U
         } => {
             let Some(pq) = upstream_pq(&st, &uri, &up_item, up_msid.as_deref(), &srv) else {
                 return StatusCode::NOT_FOUND.into_response();
+            };
+            let pq = if direct && streamish && last != "download" {
+                static_pq(&pq)
+            } else {
+                pq
             };
             let sent = tokio::time::timeout(HEADER_TIMEOUT, srv.raw.get(&pq, &fwd(&headers))).await;
             let Ok(Ok(resp)) = sent else {
@@ -566,6 +601,23 @@ mod tests {
         assert_eq!(r("bytes=abc"), Span::Full);
         assert_eq!(parse_range(None, 10), Span::Full);
         assert_eq!(parse_range(Some("bytes=0-1"), 0), Span::Full);
+    }
+
+    #[test]
+    fn a_server_is_only_asked_for_the_file_itself() {
+        for (a, b) in [
+            ("/Videos/x/stream", "/Videos/x/stream?static=true"),
+            (
+                "/Videos/x/stream.mp4?Static=false&VideoCodec=h264",
+                "/Videos/x/stream.mp4?VideoCodec=h264&static=true",
+            ),
+            (
+                "/Audio/x/universal?MediaSourceId=m",
+                "/Audio/x/stream?MediaSourceId=m&static=true",
+            ),
+        ] {
+            assert_eq!(static_pq(a), b);
+        }
     }
 
     #[test]

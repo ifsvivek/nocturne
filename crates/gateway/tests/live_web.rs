@@ -226,31 +226,6 @@ impl Client {
     }
 }
 
-fn resolve(dir: &str, line: &str) -> String {
-    if line.starts_with('/') {
-        line.to_string()
-    } else {
-        format!("{dir}/{line}")
-    }
-}
-
-fn dir(p: &str) -> String {
-    let p = p.split('?').next().unwrap();
-    p.rsplit_once('/')
-        .map_or(String::new(), |(d, _)| d.to_string())
-}
-
-/// The first URI of a playlist: an `EXT-X-MAP` init segment if there is one, else the first media line.
-fn first_uri(pl: &str) -> String {
-    if let Some(l) = pl.lines().find(|l| l.starts_with("#EXT-X-MAP:")) {
-        return l.split('"').nth(1).unwrap().to_string();
-    }
-    pl.lines()
-        .find(|l| !l.starts_with('#') && !l.is_empty())
-        .expect("a uri")
-        .to_string()
-}
-
 #[tokio::test]
 #[ignore = "needs two throwaway Jellyfin servers with a web client: NOCTURNE_JF_TEST_ENV and NOCTURNE_JF_TEST_ENV_2"]
 async fn the_web_client_works_through_the_gateway() {
@@ -451,7 +426,7 @@ async fn the_web_client_works_through_the_gateway() {
         .await;
     assert_eq!(dp["CustomPrefs"]["enableBackdrops"], "1");
 
-    // ---- playback: HLS transcode the way hls.js asks for it (fMP4 segments, an init segment behind EXT-X-MAP)
+    // ---- playback: a browser that asks for a transcode gets the file itself
     let (s, body) = c
         .call(
             reqwest::Method::POST,
@@ -463,24 +438,12 @@ async fn the_web_client_works_through_the_gateway() {
     assert_eq!(s, 200);
     let pi: Value = serde_json::from_slice(&body).unwrap();
     let ms = &pi["MediaSources"][0];
-    let tu = ms["TranscodingUrl"]
-        .as_str()
-        .expect("a transcoding url")
-        .to_string();
-    assert!(tu.contains("master.m3u8"));
-    let (s, master) = c.get(&tu).await;
+    assert!(ms.get("TranscodingUrl").is_none());
+    let (s, file) = c.get(ms["DirectStreamUrl"].as_str().unwrap()).await;
     assert_eq!(s, 200);
-    let master = String::from_utf8(master).unwrap();
-    let main = resolve(&dir(&tu), &first_uri(&master));
-    let (s, pl) = c.get(&main).await;
-    assert_eq!(s, 200, "variant playlist");
-    let pl = String::from_utf8(pl).unwrap();
-    let seg = resolve(&dir(&main), &first_uri(&pl));
-    let (s, bytes) = c.get(&seg).await;
-    assert_eq!(s, 200, "first segment");
-    assert!(bytes.len() > 100);
+    assert!(file.len() > 100);
     // Reports, then the stop point shows as resume (gateway overlay).
-    let rep = |t: i64| json!({"ItemId": clip, "MediaSourceId": ms["Id"], "PlaySessionId": pi["PlaySessionId"], "PositionTicks": t, "PlayMethod": "Transcode", "IsPaused": false});
+    let rep = |t: i64| json!({"ItemId": clip, "MediaSourceId": ms["Id"], "PlaySessionId": pi["PlaySessionId"], "PositionTicks": t, "PlayMethod": "DirectStream", "IsPaused": false});
     assert_eq!(c.post("/Sessions/Playing", rep(0)).await, 204);
     assert_eq!(
         c.post("/Sessions/Playing/Progress", rep(4_000_000)).await,

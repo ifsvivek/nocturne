@@ -603,7 +603,8 @@ fn file_dto(e: &Env, v: &View, full: bool) -> Value {
             if md.duration > 0.0 {
                 m.insert("RunTimeTicks".into(), ticks(md.duration).into());
             }
-            s["SupportsTranscoding"] = crate::transcode::tools().is_some().into();
+            // Direct play only (product decision): never offered, whatever tools are installed.
+            s["SupportsTranscoding"] = false.into();
             if md.bitrate > 0 {
                 s["Bitrate"] = md.bitrate.into();
             }

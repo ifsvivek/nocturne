@@ -1,7 +1,7 @@
 //! Rewriting what a server sends so that no server token, server address or file path reaches a client, and every id is a gateway id (plan sections 2 and 3, finding V5).
 //! Pure functions over `serde_json::Value` and strings; the callers own the I/O. JSON is rewritten by field name (an explicit list), never by regex over every 32-hex string, because image tags and ETags look the same.
 use crate::idmap::{Gid, IdMap, Member, key_media_source};
-use serde_json::Value;
+use serde_json::{Map, Value};
 use std::collections::HashMap;
 use std::sync::Mutex;
 
@@ -225,7 +225,7 @@ fn strip_deep(v: &mut Value) {
     }
 }
 
-/// One media source of an item: id mapped, name labelled, path and tokens stripped, URLs rewritten. `label` is the origin to put in front of the name (merged items).
+/// One media source of an item: id mapped, name labelled, path and tokens stripped, URLs rewritten, direct play only. `label` is the origin to put in front of the name (merged items).
 pub fn rewrite_source(s: &mut Value, c: &UrlCtx, label: Option<&str>) {
     strip_deep(s);
     let Some(m) = s.as_object_mut() else { return };
@@ -250,7 +250,70 @@ pub fn rewrite_source(s: &mut Value, c: &UrlCtx, label: Option<&str>) {
         };
         m.insert("Name".into(), name.into());
     }
+    direct_only(m);
     rewrite_urls_in(s, c);
+}
+
+/// Direct play only: whatever the server decided for this client, the file itself is offered and no transcode. Properties the OpenAPI schema calls non-nullable keep Jellyfin's neutral values, because strict clients (the Kotlin SDK) refuse a source without them.
+fn direct_only(m: &mut Map<String, Value>) {
+    for k in ["TranscodingUrl", "TranscodingContainer", "TranscodeReasons"] {
+        m.remove(k);
+    }
+    for (k, v) in [
+        ("SupportsDirectPlay", true),
+        ("SupportsDirectStream", true),
+        ("SupportsTranscoding", false),
+    ] {
+        m.insert(k.into(), v.into());
+    }
+    m.insert("TranscodingSubProtocol".into(), "http".into());
+    fill(m, "Protocol", "File");
+    fill(m, "Type", "Default");
+    fill(m, "SupportsProbing", true);
+    for k in [
+        "IsRemote",
+        "ReadAtNativeFramerate",
+        "IgnoreDts",
+        "IgnoreIndex",
+        "GenPtsInput",
+        "IsInfiniteStream",
+        "UseMostCompatibleTranscodingProfile",
+        "RequiresOpening",
+        "RequiresClosing",
+        "RequiresLooping",
+        "HasSegments",
+    ] {
+        fill(m, k, false);
+    }
+    let streams = m.get_mut("MediaStreams").and_then(Value::as_array_mut);
+    for s in streams
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_object_mut)
+    {
+        fill(s, "VideoRange", "Unknown");
+        fill(s, "VideoRangeType", "Unknown");
+        fill(s, "AudioSpatialFormat", "None");
+        for k in [
+            "IsInterlaced",
+            "IsDefault",
+            "IsForced",
+            "IsHearingImpaired",
+            "IsOriginal",
+            "IsExternal",
+            "IsTextSubtitleStream",
+            "SupportsExternalStream",
+        ] {
+            fill(s, k, false);
+        }
+    }
+}
+
+/// `v` for a property that is missing or null.
+fn fill(m: &mut Map<String, Value>, k: &str, v: impl Into<Value>) {
+    if m.get(k).is_none_or(Value::is_null) {
+        m.insert(k.into(), v.into());
+    }
 }
 
 /// Rewrite the URL fields ([`URL_FIELDS`]) anywhere below `v` (a media source holds them in itself and in its streams).
@@ -402,6 +465,7 @@ mod tests {
         assert_eq!(v["ServerId"], "GWSERVER");
         assert_eq!(v["MediaSources"][0]["Name"], "Server A · v");
         assert_eq!(v["MediaSources"][0]["ItemId"], g.to_string());
+        assert!(v["MediaSources"][0].get("TranscodingUrl").is_none());
         // The subtitle URL: item first, then the (distinct) media source.
         let d = v["MediaSources"][0]["MediaStreams"][0]["DeliveryUrl"]
             .as_str()

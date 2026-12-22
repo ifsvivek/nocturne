@@ -148,6 +148,8 @@ async fn start() -> Gw {
             port: 0,
             ..Default::default()
         },
+        // Dormant and off by default; this test keeps it working.
+        transcoding: true,
         transcode: transcode::Settings {
             cache_dir: Some(tmp.path().join("cache")),
             ..Default::default()

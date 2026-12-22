@@ -46,7 +46,9 @@ pub struct Config {
     pub allow_server_writes: bool,
     pub sync_progress: bool,
     pub sync_watched: bool,
-    /// Transcoding of local files (`[gateway.transcode]` in the server).
+    /// Experimental and unsupported, off by default and in no UI: NOCTURNE plays directly only (`[gateway] transcoding` in the server).
+    pub transcoding: bool,
+    /// How the dormant transcoder works (`[gateway.transcode]` in the server); its `cache_dir` also keeps converted subtitles.
     pub transcode: crate::transcode::Settings,
     /// The local copy of jellyfin-web `/web` serves; None: passed through from a Jellyfin source.
     pub web: Option<crate::web::WebDir>,
@@ -63,9 +65,15 @@ impl Config {
             allow_server_writes: s.allow_server_writes,
             sync_progress: s.sync_progress,
             sync_watched: s.sync_watched,
+            transcoding: false,
             transcode: Default::default(),
             web: crate::web::find(None, None),
         }
+    }
+
+    /// The one switch of [`crate::transcode`]: whether anything may be transcoded, here or by a server behind the gateway.
+    pub fn can_transcode(&self) -> bool {
+        self.transcoding && self.transcode.enabled && crate::transcode::tools().is_some()
     }
 
     /// Progress reports may be forwarded to a server (WRITES.md: needs both switches).

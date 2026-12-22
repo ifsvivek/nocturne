@@ -121,6 +121,20 @@ fn check(
     }
 }
 
+/// Strict clients (the Kotlin SDK) refuse an object without a property the schema calls non-nullable, although OpenAPI marks none of them required.
+fn check_complete(
+    sh: &BTreeMap<String, Props>,
+    schema: &str,
+    v: &Value,
+    out: &mut BTreeSet<String>,
+) {
+    for (k, t, _, nul) in &sh[schema] {
+        if !nul && v.get(k).is_none() {
+            out.insert(format!("{schema}.{k}: non-nullable property missing ({t})"));
+        }
+    }
+}
+
 fn have(bin: &str) -> bool {
     Command::new(bin)
         .arg("-version")
@@ -886,6 +900,30 @@ async fn parity_report() {
                 .map(|m| (schema.to_string(), route.clone(), m)),
         );
     }
+    // PlaybackInfo is the one answer without which nothing plays: complete for strict clients, and never a transcode.
+    let mut sources = 0;
+    for (schema, route, v) in &samples {
+        if *schema != "PlaybackInfoResponse" {
+            continue;
+        }
+        let mut out = BTreeSet::new();
+        for s in v["MediaSources"].as_array().into_iter().flatten() {
+            sources += 1;
+            check_complete(&sh, "MediaSourceInfo", s, &mut out);
+            for m in s["MediaStreams"].as_array().into_iter().flatten() {
+                check_complete(&sh, "MediaStream", m, &mut out);
+            }
+            assert_eq!(s["SupportsTranscoding"], false);
+            for k in ["TranscodingUrl", "TranscodingContainer"] {
+                assert!(s.get(k).is_none(), "PlaybackInfo offers {k}");
+            }
+        }
+        viol.extend(
+            out.into_iter()
+                .map(|m| (schema.to_string(), route.clone(), m)),
+        );
+    }
+    assert!(sources > 0, "no PlaybackInfo was checked");
     let mut per: BTreeMap<&str, usize> = BTreeMap::new();
     for (s, _, _) in &viol {
         *per.entry(s).or_default() += 1;

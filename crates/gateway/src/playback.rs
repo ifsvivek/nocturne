@@ -1,5 +1,5 @@
 //! `PlaybackInfo` and playback reporting from clients.
-//! PlaybackInfo is answered per copy (each server decides direct play or transcode for its own file), the media sources of every copy are unioned and labelled by origin, and `TranscodingUrl` is rewritten so the client's own token replaces the server's (finding V5). Local files are decided here against the client's `DeviceProfile` ([`crate::transcode::decide`]).
+//! PlaybackInfo is answered per copy, the media sources of every copy are unioned and labelled by origin. Every source is offered as direct play and direct stream of the file, never as a transcode, whatever a server decided or the client's `DeviceProfile` says ([`crate::rewrite::rewrite_source`], [`crate::transcode::decide`]); subtitles as [`crate::subtitles`] describes.
 //! Reports (`/Sessions/Playing[/Progress|/Stopped|/Ping]`) are always recorded (in-memory now-playing table for the session routes, the overlay for position and watched, the local `state.json` for local items) and forwarded to the item's own server only as WRITES.md allows: `allow_server_writes` and `sync_progress`.
 use crate::auth::{AuthCtx, iso, unix_now};
 use crate::idmap::Gid;
@@ -156,6 +156,7 @@ async fn playback_info(
         };
         for mut src in v["MediaSources"].as_array().cloned().unwrap_or_default() {
             rewrite_source(&mut src, &c, multi.then_some(s.label.as_str()));
+            direct_urls(&mut src, gid, tok.as_deref(), &want_local.profile, true);
             sources.push(src);
         }
     }
@@ -208,6 +209,27 @@ fn upstream_body(v: &Value, raw: &[u8], user_id: &str, msid: Option<&str>) -> Ve
     serde_json::to_vec(&o).unwrap_or_else(|_| raw.to_vec())
 }
 
+/// The URL of the file itself, and how each subtitle is delivered.
+fn direct_urls(s: &mut Value, item: Gid, tok: Option<&str>, profile: &Value, extract: bool) {
+    let has = |t: &str| {
+        s["MediaStreams"]
+            .as_array()
+            .is_some_and(|m| m.iter().any(|x| x["Type"] == t))
+    };
+    let kind = if has("Audio") && !has("Video") {
+        "Audio"
+    } else {
+        "Videos"
+    };
+    let tok_q = tok.map(|t| format!("&ApiKey={t}")).unwrap_or_default();
+    s["DirectStreamUrl"] = format!(
+        "/{kind}/{item}/stream?Static=true&MediaSourceId={}{tok_q}",
+        s["Id"].as_str().unwrap_or("")
+    )
+    .into();
+    crate::subtitles::deliver(s, item, tok, profile, extract);
+}
+
 /// What the client asked of a local copy.
 struct LocalCall<'a> {
     want: &'a crate::transcode::Want,
@@ -215,7 +237,7 @@ struct LocalCall<'a> {
     device_id: &'a str,
 }
 
-/// A local copy's media source: probed and decided against the client's profile when ffprobe is there, else the file as it is (direct play).
+/// A local copy's media source: with its probed streams when ffprobe is there.
 async fn local_sources(
     st: &State,
     rwv: &Rw,
@@ -245,7 +267,7 @@ async fn local_sources(
         token: tok,
     };
     if let Some((_, media)) = tc::resolve(st, src, member).await {
-        let can = tc::tools().is_some() && st.cfg().transcode.enabled;
+        let can = st.cfg().can_transcode();
         let d = tc::decide(&media, lc.want, can);
         // No name: the file name is not for clients (a merged item gets the source label).
         let mut s = tc::source_json(member, "", &media, &d, &lc.want.profile);
@@ -265,6 +287,10 @@ async fn local_sources(
                 token: tok,
             },
         );
+        if !can {
+            let ffmpeg = tc::tools().is_some();
+            direct_urls(&mut s, gid, tok, &lc.want.profile, ffmpeg);
+        }
         return vec![s];
     }
     let (st2, id, server_id) = (st.clone(), member.to_string(), rwv.server_id.clone());
@@ -290,6 +316,8 @@ async fn local_sources(
         .into_iter()
         .map(|mut s| {
             rewrite_source(&mut s, &c, multi.then_some(label.as_str()));
+            // Not probed here, so the subtitle route cannot serve its streams either.
+            direct_urls(&mut s, gid, tok, &lc.want.profile, false);
             s
         })
         .collect()

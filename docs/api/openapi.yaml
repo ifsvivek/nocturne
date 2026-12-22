@@ -1282,6 +1282,13 @@ components:
             max_active_downloads: {type: integer, default: 0, description: "0 = no limit"}
             max_active_seeds: {type: integer, default: 0, description: "0 = no limit"}
         requests: {type: object, properties: {enabled: {type: boolean}, auto_approve: {type: boolean, default: true}}}
+        gateway:
+          type: object
+          description: "only the keys described here are listed; the section has more"
+          additionalProperties: true
+          properties:
+            enabled: {type: boolean}
+            transcoding: {type: boolean, default: false, description: "experimental, unsupported: let the gateway transcode. NOCTURNE plays files directly only; no user interface shows this key"}
       additionalProperties:
         type: object
         description: "the section of another module (`gateway`, `tunnel`, `discovery`, `storage`, ...): at least `enabled`, the rest defined by that module"
