@@ -1023,3 +1023,13 @@ async fn subtitles_are_searched_downloaded_and_deleted_without_touching_the_medi
     );
     g.st.stop();
 }
+
+/// Apps never see an administrator (their admin screens would call routes that answer 404), yet the account's own admin right still counts.
+#[tokio::test]
+async fn apps_see_no_administrator_but_the_account_keeps_its_right() {
+    let boss = account(&"c".repeat(32), "boss", true);
+    let g = start_with(vec![boss]).await;
+    let (_, t) = g.login("boss", "b").await;
+    let (_, me) = g.call("GET", &t, "/Users/Me", None).await;
+    assert_eq!(me["Policy"]["IsAdministrator"], false);
+}

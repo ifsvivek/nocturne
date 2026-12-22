@@ -37,6 +37,8 @@ fn media(d: &Path) {
         write(d.join(dir).join(format!("{dir}.mkv")), "not a video");
         write(d.join(dir).join(format!("{dir}.nfo")), nfo);
     }
+    write(d.join("Beta (2022)/Featurettes/Making of.mkv"), "x");
+    write(d.join("Beta (2022)/Beta (2022)-trailer.mkv"), "x");
     let saga = d.join("Saga (2019)");
     write(
         saga.join("tvshow.nfo"),
@@ -699,4 +701,50 @@ fn a_season_list_does_not_walk_the_library_per_season() {
     let v = query(&lib, &filtered, &c);
     assert_eq!(v.len(), 5000);
     assert!(nocturne_local::walks() - before <= 3);
+}
+
+/// E2E finding: Next Up was always empty for a standalone (local only) library.
+#[tokio::test]
+async fn next_up_lists_local_series() {
+    let g = start().await;
+    async fn next(g: &Gw) -> Vec<String> {
+        names_of(
+            g.get("/Shows/NextUp?Limit=24").await["Items"]
+                .as_array()
+                .unwrap(),
+        )
+    }
+    assert!(next(&g).await.is_empty(), "nothing watched yet");
+    let start_ = g.id_of("IncludeItemTypes=Episode", "Start").await;
+    g.post(&format!("/UserPlayedItems/{start_}")).await;
+    assert_eq!(next(&g).await, ["Middle"]);
+    let mid = g.id_of("IncludeItemTypes=Episode", "Middle").await;
+    g.post(&format!("/UserPlayedItems/{mid}")).await;
+    assert_eq!(
+        next(&g).await,
+        ["Later"],
+        "the next season, not the specials"
+    );
+}
+
+/// E2E finding: a film's extras folder and `-trailer` file never reached the apps (counts missing, both routes empty).
+#[tokio::test]
+async fn local_extras_and_trailers_are_served() {
+    let g = start().await;
+    let id = g.id_of(MOVIES, "Beta").await;
+    let d = g.get(&format!("/Items/{id}")).await;
+    assert_eq!(
+        (
+            d["SpecialFeatureCount"].as_u64(),
+            d["LocalTrailerCount"].as_u64()
+        ),
+        (Some(1), Some(1))
+    );
+    let f = g.get(&format!("/Items/{id}/SpecialFeatures")).await;
+    assert_eq!(names_of(f.as_array().unwrap()), ["Making of"]);
+    assert_eq!(f[0]["ExtraType"], "Featurette");
+    let t = g.get(&format!("/Items/{id}/LocalTrailers")).await;
+    assert_eq!(t.as_array().unwrap().len(), 1);
+    assert_eq!(t[0]["Type"], "Trailer");
+    assert_eq!(g.names(MOVIES).await.len(), 3, "extras are not films");
 }

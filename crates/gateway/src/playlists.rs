@@ -311,6 +311,11 @@ fn page_of(items: Vec<Value>, total: usize, start: usize) -> Value {
 
 // ---------------------------------------------------------------- hooks in the item routes
 
+/// Is `id` a playlist or collection of the gateway?
+pub fn exists(st: &State, id: &str) -> bool {
+    lookup(st, id).is_some()
+}
+
 /// `GET /Items/{id}` of a playlist or collection.
 pub async fn item(st: &State, gid: Gid, tok: Option<&str>) -> Option<Value> {
     let (kind, l) = lookup(st, &gid.to_string())?;
@@ -603,8 +608,30 @@ async fn move_item(St(st): St<State>, Path(p): Path<HashMap<String, String>>) ->
     }
 }
 
+/// `GET /Playlists/{id}/Users` and `/Users/{userId}`: every playlist is its owner's alone, so nobody else is listed (jellyfin-web asks on every playlist page).
+async fn playlist_users(St(st): St<State>, Path(p): Path<HashMap<String, String>>) -> Response {
+    let id = Gid::parse(arg(&p, "playlistId")).map(|g| g.to_string());
+    if !id.is_some_and(|id| lookup(&st, &id).is_some_and(|(k, _)| k == Kind::Playlist)) {
+        return not_found();
+    }
+    match p.get("userId") {
+        Some(u) => json_out(&st, &json!({"UserId": u, "CanEdit": true})),
+        None => json_out(&st, &json!([])),
+    }
+}
+
 pub fn routes(r: Routes) -> Routes {
     r.add("/Playlists", Access::Auth, post(create_playlist))
+        .add(
+            "/Playlists/{playlistId}/Users",
+            Access::Auth,
+            get(playlist_users),
+        )
+        .add(
+            "/Playlists/{playlistId}/Users/{userId}",
+            Access::Auth,
+            get(playlist_users),
+        )
         .add(
             "/Playlists/{playlistId}",
             Access::Auth,

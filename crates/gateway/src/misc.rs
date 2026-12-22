@@ -94,6 +94,12 @@ pub fn routes(r: Routes) -> Routes {
             Access::Auth,
             get(|| async { Json(json!([])) }),
         )
+        // No Live TV: jellyfin-web's Home still asks for programs and throws on a 404.
+        .add(
+            "/LiveTv/Programs",
+            Access::Auth,
+            get(|| async { Json(json!({"Items": [], "TotalRecordCount": 0, "StartIndex": 0})) }),
+        )
         // Library grouping on the home settings page: the merged views are never grouped.
         .add(
             "/UserViews/GroupingOptions",

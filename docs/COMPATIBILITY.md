@@ -35,7 +35,7 @@ NOCTURNE's server (`nocturne-server`, gateway module, port 8099) answers the Jel
 - **Transcoding.** NOCTURNE plays every file directly: no transcoding, no remuxing, no burned-in subtitles. A device that cannot decode a file cannot play it, and the HLS addresses answer 404. This is the most common reason for a failed playback on a phone or TV: re-encode the file or use a player that decodes it. Image-based subtitles (PGS, VobSub, DVB) are shown only by players that decode them from the video.
 - **SyncPlay through the gateway** (the apps' watch-together groups). The NOCTURNE desktop app can join SyncPlay groups on Jellyfin servers.
 - **Live TV and DVR, DLNA, plugins, remote administration of a Jellyfin server from an app.** Not part of the gateway.
-- Administration screens of the Jellyfin apps (metadata editor, plugin catalog, scheduled tasks and so on) answer 404; use the NOCTURNE dashboard.
+- Administration screens of the Jellyfin apps (metadata editor, plugin catalog, scheduled tasks and so on) answer 404; use the NOCTURNE dashboard. To keep the apps from showing those entries, the gateway reports every account as a non-administrator (`IsAdministrator: false`) to apps; the trade-off is that an app's own admin-only buttons stay hidden even for an owner, while what the account may do on the NOCTURNE server is unchanged.
 
 ## Known gaps (measured)
 

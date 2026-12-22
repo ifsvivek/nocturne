@@ -1235,7 +1235,7 @@ async fn resume(St(st): St<State>, headers: HeaderMap, uri: Uri) -> Response {
 async fn next_up(St(st): St<State>, headers: HeaderMap, uri: Uri) -> Response {
     let (q, tok) = (q_of(&uri), client_token(&headers, &uri));
     let w = Window::of(&q);
-    let c = collect(
+    let mut c = collect(
         &st,
         &Spec {
             path: "/Shows/NextUp",
@@ -1246,6 +1246,32 @@ async fn next_up(St(st): St<State>, headers: HeaderMap, uri: Uri) -> Response {
         },
     )
     .await;
+    // The local library is no upstream of `collect`: its series answer here (a query about one remote series skips them).
+    if non_empty(&q, "SeriesId").is_none() {
+        let (n, rw) = (w.fetch(), Arc::new(rw(&st)));
+        for l in locals(&st) {
+            let (st2, rw2, id) = (st.clone(), rw.clone(), l.id);
+            let got = tokio::task::spawn_blocking(move || {
+                let h = hub(&st2);
+                local_dto::with_lib(&st2, id, |lib| {
+                    let cx = local_dto::Ctx {
+                        ids: &st2.ids,
+                        alias: &h.alias,
+                        server_id: &rw2.server_id,
+                        src: id,
+                    };
+                    local_dto::next_up(lib, n, &cx)
+                })
+            })
+            .await
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+            c.sum += got.len() as u64;
+            c.entries
+                .extend(got.into_iter().filter_map(|d| local_entry(&l, d)));
+        }
+    }
     json_out(&st, &page(&st, c, &Order::Interleave, w, tok.as_deref()))
 }
 
@@ -1431,6 +1457,18 @@ async fn seasons_episodes(
     )
 }
 
+/// The empty answer in the shape the item route `tail` has.
+fn empty_for(tail: &str) -> Value {
+    let empty = list_json(vec![], 0, 0);
+    match tail {
+        "Ancestors" | "SpecialFeatures" | "LocalTrailers" => json!([]),
+        "ThemeMedia" => json!({
+            "ThemeVideosResult": empty, "ThemeSongsResult": empty, "SoundtrackSongsResult": empty
+        }),
+        _ => empty,
+    }
+}
+
 /// Item-scoped reads answered by the item's own (first) server with ids rewritten: similar items, ancestors, extras, trailers, intros, theme media.
 async fn item_proxy(
     st: State,
@@ -1442,6 +1480,10 @@ async fn item_proxy(
 ) -> Response {
     let (q, tok) = (q_of(&uri), client_token(&headers, &uri));
     let Some((gid, members)) = st.ids.resolve_str(item_arg(&p)) else {
+        // A playlist or collection of the gateway has no source: the pages of one ask the same questions and take the empty answers.
+        if crate::playlists::exists(&st, item_arg(&p)) {
+            return json_out(&st, &empty_for(tail));
+        }
         return not_found();
     };
     let Some((s, up)) = servers(&st).into_iter().find_map(|s| {
@@ -1455,17 +1497,7 @@ async fn item_proxy(
             return json_out(&st, &v);
         }
         // A local item: the empty answer in the shape the route has (the web client calls `.find` on Ancestors).
-        let empty = list_json(vec![], 0, 0);
-        return json_out(
-            &st,
-            &match tail {
-                "Ancestors" | "SpecialFeatures" | "LocalTrailers" => json!([]),
-                "ThemeMedia" => json!({
-                    "ThemeVideosResult": empty, "ThemeSongsResult": empty, "SoundtrackSongsResult": empty
-                }),
-                _ => empty,
-            },
-        );
+        return json_out(&st, &empty_for(tail));
     };
     let Some(mut pairs) = translate(&st.ids, &q, &s.key) else {
         return not_found();

@@ -186,6 +186,10 @@ async fn small_routes_names_and_session_fields() {
     let t = gw.login("alice").await;
 
     // ---- time, folders, root, fonts, user picture
+    let (s, v) = gw
+        .call("GET", &t, "/LiveTv/Programs?UserId=x&Limit=50", None)
+        .await;
+    assert_eq!((s, v["TotalRecordCount"].as_u64()), (200, Some(0)));
     let (s, v) = gw.call("GET", &t, "/GetUtcTime", None).await;
     assert_eq!(s, 200);
     assert!(v["RequestReceptionTime"].as_str().unwrap().ends_with('Z'));
