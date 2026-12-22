@@ -500,6 +500,43 @@ paths:
       parameters: [{$ref: "#/components/parameters/Id"}]
       responses:
         "200": {description: ok, content: {application/json: {schema: {$ref: "#/components/schemas/Caps"}}}}
+  /api/v1/library/prowlarr:
+    get:
+      x-permission: indexers.manage
+      summary: The connection to Prowlarr (address, version, whether it answers with the stored key; the key is never returned)
+      responses:
+        "200": {description: ok, content: {application/json: {schema: {$ref: "#/components/schemas/ProwlarrStatus"}}}}
+    post:
+      x-permission: indexers.manage
+      summary: Connect Prowlarr. Checks the key against `/api/v1/system/status`, then keeps address and key in the keyring. Only loopback, private and single-label hosts unless `allow_public` is true
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [url, api_key], properties: {url: {type: string}, api_key: {type: string}, allow_public: {type: boolean}}}}}}
+      responses:
+        "200": {description: connected, content: {application/json: {schema: {$ref: "#/components/schemas/ProwlarrStatus"}}}}
+        "400": {description: refused address, unreachable, or wrong key}
+    delete:
+      x-permission: indexers.manage
+      summary: Forget the address and key (imported indexers stay, each with its own copy of the key)
+      responses:
+        "200": {description: ok}
+  /api/v1/library/prowlarr/detect:
+    get:
+      x-permission: indexers.manage
+      summary: Look for Prowlarr on 127.0.0.1, localhost and `prowlarr` (port 9696) and on the address set before; recognised by its public `/ping` and `/initialize.json`
+      responses:
+        "200": {description: ok, content: {application/json: {schema: {type: object, properties: {found: {type: array, items: {type: object, properties: {url: {type: string}, version: {type: string, nullable: true}}}}}}}}}
+  /api/v1/library/prowlarr/indexers:
+    get:
+      x-permission: indexers.manage
+      summary: Prowlarr's indexers, marking those already in NOCTURNE (and imported ones Prowlarr dropped, `present` false)
+      responses:
+        "200": {description: ok, content: {application/json: {schema: {type: array, items: {$ref: "#/components/schemas/ProwlarrIndexer"}}}}}
+  /api/v1/library/prowlarr/import:
+    post:
+      x-permission: indexers.manage
+      summary: Create one indexer per chosen Prowlarr indexer (`ids` or `all`; feed `{prowlarr}/{id}/api`, Prowlarr's key kept per indexer in the keyring; duplicates and indexers without a movie, TV, music or book category are skipped). `sync` also disables imported indexers Prowlarr no longer has; it never adds on its own
+      requestBody: {required: true, content: {application/json: {schema: {type: object, properties: {ids: {type: array, items: {type: integer}}, all: {type: boolean}, sync: {type: boolean}}}}}}
+      responses:
+        "200": {description: ok, content: {application/json: {schema: {type: object, properties: {added: {type: array, items: {type: string}}, skipped: {type: array, items: {type: string}}, disabled: {type: array, items: {type: string}}}}}}}
 
   /api/v1/library/titles:
     get:
@@ -1062,6 +1099,12 @@ components:
     FoundServer:
       type: object
       properties: {kind: {type: string, enum: [jellyfin, nocturne]}, id: {type: string}, name: {type: string}, address: {type: string}}
+    ProwlarrStatus:
+      type: object
+      properties: {url: {type: string, nullable: true}, connected: {type: boolean}, version: {type: string, nullable: true}, error: {type: string, nullable: true}}
+    ProwlarrIndexer:
+      type: object
+      properties: {id: {type: integer}, name: {type: string}, protocol: {type: string, enum: [torrent, usenet]}, enabled: {type: boolean}, kinds: {type: array, items: {type: string}}, imported: {type: boolean}, present: {type: boolean}}
     Saved:
       type: object
       properties: {id: {type: integer}}

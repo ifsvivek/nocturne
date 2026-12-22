@@ -1,4 +1,4 @@
-import { h, clear, table, KINDS, kindLabel, act, confirm, dialog, field, select, sw } from "../ui.js";
+import { h, clear, table, KINDS, kindLabel, act, confirm, dialog, field, select, sw, toast } from "../ui.js";
 import { get, post, put, del } from "../api.js";
 
 async function editDialog(def) {
@@ -52,13 +52,81 @@ function capsView(c) {
   ];
 }
 
+// Prowlarr: find it, connect with its API key, tick the indexers to take over. Nothing is imported without a click.
+async function prowlarrCard(onImported) {
+  const card = h("section.card.stack", h("h3", "Prowlarr"), h("p.muted", "Looking for Prowlarr…"));
+  const draw = async () => {
+    const st = await get("/library/prowlarr").catch(() => ({ connected: false }));
+    if (st.connected) return drawConnected(st);
+    const found = st.url ? [] : (await get("/library/prowlarr/detect").catch(() => ({ found: [] }))).found;
+    const url = h("input", { type: "url", name: "prowlarr-url", value: st.url || (found[0] && found[0].url) || "", placeholder: "http://127.0.0.1:9696" });
+    const key = h("input", { type: "password", name: "prowlarr-key", autocomplete: "off", placeholder: "API key" });
+    const go = h("button.btn.primary", { type: "button" }, "Connect");
+    const connect = async (allow_public) => {
+      try {
+        await post("/library/prowlarr", { url: url.value.trim(), api_key: key.value, allow_public });
+        draw();
+      } catch (e) {
+        if (!allow_public && /public address/.test(e.message) && (await confirm("Public address", `${url.value.trim()} is not on your network. Send Prowlarr's API key there?`, "Connect", false))) return connect(true);
+        throw e;
+      }
+    };
+    go.addEventListener("click", () => act(go, () => connect(false)));
+    clear(card, h("h3", "Prowlarr"),
+      found.length ? h("p", `Found Prowlarr${found[0].version ? " " + found[0].version : ""} at `, h("strong", found[0].url), ".") : null,
+      st.error ? h("p.note", `Prowlarr at ${st.url}: ${st.error}`) : null,
+      found.length || st.url ? null : h("p.muted", "Prowlarr was not found on this machine. Enter its address (a container name such as http://prowlarr:9696 works on a shared network)."),
+      h("div.form-grid", field("Address", url), field("API key", key, "Prowlarr > Settings > General > API key; kept in the system keyring")),
+      h("div", go));
+  };
+  const drawConnected = async (st) => {
+    let list = [];
+    try { list = await get("/library/prowlarr/indexers"); } catch (e) { toast(e.message, true); }
+    const boxes = list.filter((e) => e.present).map((e) => {
+      const usable = e.kinds.length > 0;
+      const cb = h("input", { type: "checkbox", value: e.id, disabled: e.imported || !usable });
+      const meta = e.imported ? "Imported" : usable ? e.kinds.map(kindLabel).join(", ") : "No movie, TV, music or book category";
+      return h("li", h("label.main", cb, " ", e.name, " ", h("span.badge", e.protocol === "usenet" ? "Newznab" : "Torznab")), h("span.faint", meta));
+    });
+    const lost = list.filter((e) => !e.present);
+    const imp = h("button.btn.primary", { type: "button" }, "Import selected");
+    const sync = h("button.btn", { type: "button" }, "Sync");
+    const off = h("button.btn.danger", { type: "button" }, "Disconnect");
+    const run = (btn, body, label) => act(btn, async () => {
+      const r = await post("/library/prowlarr/import", body);
+      toast(`${label}: ${r.added.length} added, ${r.skipped.length} skipped, ${r.disabled.length} disabled`);
+      await onImported();
+      draw();
+    });
+    imp.addEventListener("click", () => {
+      const ids = [...card.querySelectorAll("input[type=checkbox]:checked")].map((i) => Number(i.value));
+      if (ids.length) run(imp, { ids }, "Imported"); else toast("Tick the indexers to import");
+    });
+    sync.addEventListener("click", () => run(sync, { sync: true }, "Synced"));
+    off.addEventListener("click", async () => {
+      if (!(await confirm("Disconnect Prowlarr", "Forget the address and key? Indexers already imported stay.", "Disconnect"))) return;
+      await act(off, () => del("/library/prowlarr"), "Disconnected");
+      draw();
+    });
+    clear(card, h("h3", "Prowlarr"),
+      h("p", `Connected to ${st.url}${st.version ? " (" + st.version + ")" : ""}. ${list.filter((e) => e.imported && e.present).length} of ${list.filter((e) => e.present).length} indexers imported.`),
+      lost.length ? h("p.note", `No longer in Prowlarr: ${lost.map((e) => e.name).join(", ")}. Sync turns them off.`) : null,
+      boxes.length ? h("ul.list", boxes) : h("p.muted", "Prowlarr has no indexers yet."),
+      h("div.row", imp, " ", sync, " ", off));
+  };
+  draw(); // not awaited: probing the usual addresses must not hold up the table
+  return card;
+}
+
 export async function render(view) {
   view.title("Indexers");
   const add = h("button.btn.primary", { type: "button" }, "Add indexer");
   view.actions.append(add);
   add.addEventListener("click", async () => { if (await editDialog(null)) load(); });
 
+  let prowlarr = null;
   async function load() {
+    prowlarr = prowlarr || (await prowlarrCard(load));
     const list = await get("/library/indexers");
     list.sort((a, b) => (a.priority - b.priority) || a.name.localeCompare(b.name));
     const rows = list.map((d) => {
@@ -83,10 +151,11 @@ export async function render(view) {
         h("td", d.enabled ? h("span.badge.accent", "On") : h("span.badge", "Off")),
         h("td.actions", test, " ", edit, " ", rm));
     });
-    clear(view.body,
+    clear(view.body, h("div.stack",
+      prowlarr,
       list.some((d) => d.protocol === "usenet") ? h("p.note", "Usenet results are shown but can only be grabbed through a Usenet download client.") : null,
       table(["Name", "Type", ["Kinds", "hide-narrow"], ["Priority", "num hide-narrow"], "Enabled", ""], rows,
-        "No indexers yet. Add the Torznab or Newznab feed of Prowlarr, Jackett or a site you use."));
+        "No indexers yet. Add the Torznab or Newznab feed of Prowlarr, Jackett or a site you use.")));
   }
   await load();
 }
