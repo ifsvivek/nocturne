@@ -100,6 +100,8 @@ main { min-width: 0; padding-bottom: var(--s24); }
 /* A picture and everything on it stays dark in both modes; in light mode it ends in a clean edge. */
 .hero, .auth { color-scheme: dark; color: var(--text); background: var(--frame); }
 .hero { position: relative; isolation: isolate; display: flex; align-items: flex-end; min-height: min(78vh, 860px); overflow: hidden; }
+/* No picture to show: a short header instead of a tall dark one. */
+.hero:has(> .no-img) { min-height: 0; }
 .hero.scene { background: var(--frame) url("/scene.svg") center / cover no-repeat; }
 .hero > .art { position: absolute; inset: 0; z-index: -2; font-size: 0; background: var(--raised); }
 .hero > .art img { object-position: center 30%; }

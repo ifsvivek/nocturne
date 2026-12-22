@@ -230,7 +230,7 @@ export function art(titleId, name, cls = "", kind = "poster", fallback = null) {
       src = await picture(`/library/titles/${titleId}/${fallback}`);
       if (src) box.classList.add("is-fallback");
     }
-    if (!src) return;
+    if (!src) return void box.classList.add("no-img");
     const img = h("img", { src, alt: "", decoding: "async" });
     await img.decode().catch(() => {});
     box.append(img);
