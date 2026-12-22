@@ -57,6 +57,30 @@ pub fn segments(raw: &[jf::Segment]) -> Vec<Seg> {
     v
 }
 
+/// Segments read from chapter names (`Intro`, `Credits`, ...) for files no server gave segments for, such as local files. `ch` is `(start seconds, title)` as mpv lists them.
+pub fn chapter_segments(ch: &[(f64, String)], dur: f64) -> Vec<Seg> {
+    use nocturne_local::chapters::{Kind, segments};
+    let ch: Vec<_> = ch
+        .iter()
+        .map(|(t, n)| nocturne_local::probe::Chapter {
+            title: n.clone(),
+            start_secs: *t,
+        })
+        .collect();
+    segments(&ch, dur)
+        .into_iter()
+        .map(|s| Seg {
+            kind: match s.kind {
+                Kind::Intro => SegKind::Intro,
+                Kind::Recap => SegKind::Recap,
+                Kind::Outro => SegKind::Credits,
+            },
+            start: s.start,
+            end: s.end,
+        })
+        .collect()
+}
+
 /// The segment playing at `pos` (its last second is not offered: nothing left to skip).
 pub fn active_seg(segs: &[Seg], pos: f64) -> Option<Seg> {
     segs.iter()
@@ -664,6 +688,24 @@ mod tests {
         assert_eq!(countdown_left(0.2), Some(10));
         assert_eq!(countdown_left(9.5), Some(1));
         assert_eq!(countdown_left(10.0), None);
+    }
+
+    #[test]
+    fn chapter_names_give_skippable_segments() {
+        let ch = vec![
+            (0.0, "Intro".to_string()),
+            (85.0, "Chapter 2".to_string()),
+            (1300.0, "Credits".to_string()),
+        ];
+        let s = chapter_segments(&ch, 1400.0);
+        assert_eq!(s.len(), 2);
+        assert_eq!(
+            (s[0].kind, s[0].start, s[0].end),
+            (SegKind::Intro, 0.0, 85.0)
+        );
+        assert_eq!(active_seg(&s, 10.0).unwrap().label(), "Skip Intro");
+        assert_eq!(active_seg(&s, 1310.0).unwrap().label(), "Skip Credits");
+        assert!(chapter_segments(&[], 100.0).is_empty());
     }
 
     #[test]
