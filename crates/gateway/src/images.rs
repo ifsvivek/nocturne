@@ -140,6 +140,28 @@ async fn from_server(
     }
 }
 
+/// A 2:3 poster for a title with no artwork: a colour from a hash of the name, the title's initial and its name. SVG, so clients that cannot draw it keep showing nothing, as before.
+pub fn placeholder_svg(title: &str) -> String {
+    let hue = nocturne_core::source::title_hue(title);
+    let initial = title
+        .chars()
+        .find(|c| c.is_alphanumeric())
+        .map_or('?', |c| c.to_ascii_uppercase());
+    let esc = |s: &str| {
+        s.replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+            .replace('"', "&quot;")
+    };
+    let name: String = title.chars().take(28).collect();
+    format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 600" width="400" height="600"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="hsl({hue},45%,32%)"/><stop offset="1" stop-color="hsl({},50%,12%)"/></linearGradient></defs><rect width="400" height="600" fill="url(#g)"/><text x="200" y="330" font-family="sans-serif" font-size="220" font-weight="700" text-anchor="middle" fill="#fff" fill-opacity="0.85">{}</text><text x="200" y="540" font-family="sans-serif" font-size="26" text-anchor="middle" fill="#fff" fill-opacity="0.7">{}</text></svg>"##,
+        (hue + 40) % 360,
+        esc(&initial.to_string()),
+        esc(&name)
+    )
+}
+
 /// `p`, canonical, if it is a picture the index downloaded itself (`online-art/` of the source's index directory).
 fn online_art(
     st: &State,
@@ -178,6 +200,8 @@ async fn image(St(st): St<State>, headers: HeaderMap, uri: Uri) -> Response {
             })
             .collect();
         order.sort_by_key(|(i, _)| *i);
+        // Set when a local copy has no picture of this kind: the answer if no copy has one.
+        let mut placeholder: Option<String> = None;
         for (_, m) in order {
             if m.source == local_dto::SRC {
                 let Some(src) = local_dto::parse_member(&m.id).map(|t| local_dto::src_of(&t))
@@ -202,12 +226,29 @@ async fn image(St(st): St<State>, headers: HeaderMap, uri: Uri) -> Response {
                 {
                     return crate::stream::serve_file(&p, &headers, false).await;
                 }
+                if kind.eq_ignore_ascii_case("Primary") && placeholder.is_none() {
+                    let (st2, id) = (st.clone(), m.id.clone());
+                    placeholder = tokio::task::spawn_blocking(move || {
+                        local_dto::with_lib(&st2, src, |lib| local_dto::poster_title(lib, &id))
+                    })
+                    .await
+                    .ok()
+                    .flatten()
+                    .flatten();
+                }
             } else if let Some(s) = all.iter().find(|s| s.key == m.source) {
                 let path = format!("/Items/{}/{}", enc(&m.id), prefix(&rest));
                 if let Some(r) = from_server(&st, &headers, s, &path, &q).await {
                     return r;
                 }
             }
+        }
+        if let Some(t) = placeholder {
+            return image_resp(
+                "image/svg+xml",
+                placeholder_svg(&t).into_bytes(),
+                "private, max-age=3600",
+            );
         }
         return StatusCode::NOT_FOUND.into_response();
     }
@@ -249,6 +290,19 @@ pub fn routes(r: Routes) -> Routes {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn placeholder_has_initial_stable_colour_and_escapes() {
+        let a = placeholder_svg("Ready <Player> One");
+        assert_eq!(a, placeholder_svg("Ready <Player> One"), "stable");
+        assert!(a.contains(">R</text>") && a.contains("Ready &lt;Player&gt; One"));
+        assert!(!a.contains("<Player>"));
+        assert_ne!(
+            a.split("hsl(").nth(1),
+            placeholder_svg("Zodiac").split("hsl(").nth(1)
+        );
+        assert!(placeholder_svg("").contains(">?</text>"));
+    }
 
     #[test]
     fn cache_entries_round_trip() {

@@ -15,6 +15,12 @@ Changes to `nocturne-server`, released under tags `server-vX.Y.Z`. The desktop a
 
 ### Changed
 - Library folders are checked every 10 minutes and at server start by the names and times of their directories only; a library is scanned when that changed since its last complete scan. `POST /api/v1/library/libraries/{id}/scan` does the same (and scans anyway while folders wait in Unmatched, so a new name or provider key is tried again); `POST /api/v1/library/jobs/library_scan/run` and the 6-hourly job still scan everything.
+- Settings > Metadata: save your free TMDB key (themoviedb.org > Settings > API) for movie posters, backdrops and details, with a Test button. The key lives only in the keyring and is never shown again; saving it scans the libraries for artwork (`GET`/`PUT /api/v1/library/metadata`, `POST .../metadata/test`).
+- The Dashboard and Library pages say when titles have no artwork and no TMDB key is set.
+- Gateway: local movies, shows and seasons without artwork get a generated placeholder poster (a colour from the title and its initial) for Jellyfin apps that draw SVG.
+
+### Fixed
+- Gateway: `/Items/Latest` groups new episodes under their show (one `Series` per show, newest first, `UserData.UnplayedItemCount` = episodes that arrived) as Jellyfin does, instead of listing single episodes.
 
 ## [0.8.0] - 2026-11-30
 

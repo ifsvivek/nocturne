@@ -51,6 +51,14 @@ pub fn episode_line(m: &Media, fmt: Option<EpisodeFormat>) -> String {
         .join(sep)
 }
 
+/// The line under a show on Home's Latest row when several episodes arrived at once ("3 new episodes"), else the usual caption.
+pub fn latest_caption(m: &Media) -> String {
+    match (m.kind, m.unplayed) {
+        (Kind::Series, Some(n)) if n > 1 => format!("{n} new episodes"),
+        _ => caption(m),
+    }
+}
+
 /// Unwatched count badge for shows and seasons.
 pub fn badge(m: &Media) -> Option<String> {
     m.unplayed.filter(|n| *n > 0).map(|n| n.to_string())
@@ -86,6 +94,11 @@ mod tests {
             episode_line(&m, Some(EpisodeFormat::Long)),
             "Season 1, Episode 2 - Pilot"
         );
+        m.kind = Kind::Series;
+        m.unplayed = Some(3);
+        assert_eq!(latest_caption(&m), "3 new episodes");
+        m.unplayed = Some(1);
+        assert_eq!(latest_caption(&m), caption(&m));
         m.kind = Kind::Movie;
         m.unplayed = Some(3);
         assert_eq!(badge(&m).as_deref(), Some("3"));

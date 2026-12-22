@@ -95,6 +95,10 @@ impl Module for Library {
             .get("/calendar", LibraryManage, calendar)
             // Searching for a title to ask for.
             .get("/lookup", RequestsCreate, lookup)
+            // The TMDB key for movie artwork and details (kept in the keyring, never returned).
+            .get("/metadata", LibraryManage, metadata)
+            .put("/metadata", ServerSettings, put_metadata)
+            .post("/metadata/test", ServerSettings, test_metadata)
             .get("/jobs", TasksRun, jobs)
             .post("/jobs/{job}/run", TasksRun, run_job)
     }
@@ -115,6 +119,7 @@ impl Module for Library {
             }
             let (tx, rx) = tokio::sync::watch::channel(false);
             *self.stop.lock().unwrap() = Some(tx);
+            self.engine.meta.set_tmdb_key(sh.secrets.get(TMDB_KEY));
             *sh.ext::<LibSlot>().0.write().unwrap() = Some(self.engine.clone());
             *sh.ext::<crate::api::JobSlot>().0.lock().unwrap() = self.engine.jobs(sh);
             self.engine.spawn_loops(sh, rx.clone());
@@ -136,6 +141,101 @@ impl Module for Library {
     fn reload<'a>(&'a self, _: &'a Shared) -> BoxFut<'a, Result<(), String>> {
         Box::pin(async { Ok(()) })
     }
+}
+
+/// Name of the TMDB key in the server's secrets.
+const TMDB_KEY: &str = "tmdb";
+
+#[derive(serde::Serialize)]
+struct MetaState {
+    tmdb_configured: bool,
+    /// Movies and shows with no poster (only counted while no key is set, else 0).
+    missing_art: u64,
+}
+
+fn count_missing_art(sh: &Shared) -> u64 {
+    let Ok(libs) = sh.db.all::<Lib>() else {
+        return 0;
+    };
+    libs.iter()
+        .filter_map(|l| nocturne_local::Library::open(crate::scan::index_dir(sh, l.id)).ok())
+        .map(|lib| {
+            let movies = lib
+                .items(nocturne_local::Kind::Movie)
+                .iter()
+                .filter(|v| v.art.poster.is_none())
+                .count();
+            let shows = lib
+                .series()
+                .iter()
+                .filter(|s| s.art.poster.is_none())
+                .count();
+            (movies + shows) as u64
+        })
+        .sum()
+}
+
+async fn metadata(State(sh): State<Shared>) -> ApiResult<MetaState> {
+    let e = eng(&sh)?;
+    let sh2 = sh.clone();
+    let st = tokio::task::spawn_blocking(move || {
+        let configured = e.meta.tmdb_key().is_some();
+        MetaState {
+            tmdb_configured: configured,
+            missing_art: if configured {
+                0
+            } else {
+                count_missing_art(&sh2)
+            },
+        }
+    })
+    .await
+    .map_err(|e| ApiErr::bad(e.to_string()))?;
+    Ok(Json(st))
+}
+
+#[derive(Deserialize)]
+struct MetaPut {
+    /// Blank removes the key.
+    tmdb_key: String,
+}
+
+/// Save (or remove) the key, then scan every library so titles get their details and artwork.
+async fn put_metadata(State(sh): State<Shared>, Json(b): Json<MetaPut>) -> ApiResult<Value> {
+    let e = eng(&sh)?;
+    let key = b.tmdb_key.trim().to_string();
+    let k = (!key.is_empty()).then_some(key);
+    sh.secrets.set(TMDB_KEY, k.as_deref())?;
+    e.meta.set_tmdb_key(k.clone());
+    if k.is_some() {
+        tokio::spawn(async move {
+            let _ = e.run_job(&sh, Job::LibraryScan).await;
+        });
+    }
+    ok()
+}
+
+#[derive(Deserialize, Default)]
+struct MetaTest {
+    /// Test this key instead of the saved one.
+    tmdb_key: Option<String>,
+}
+
+async fn test_metadata(State(sh): State<Shared>, b: Option<Json<MetaTest>>) -> ApiResult<Value> {
+    let e = eng(&sh)?;
+    let given = b
+        .and_then(|b| b.0.tmdb_key)
+        .filter(|k| !k.trim().is_empty());
+    let e2 = e.clone();
+    let key = match given {
+        Some(k) => Some(k.trim().to_string()),
+        None => tokio::task::spawn_blocking(move || e2.meta.tmdb_key())
+            .await
+            .map_err(|e| ApiErr::bad(e.to_string()))?,
+    };
+    let key = key.ok_or_else(|| ApiErr::bad("no TMDB key to test"))?;
+    e.meta.check_tmdb(&key).await.map_err(ApiErr::bad)?;
+    ok()
 }
 
 fn eng(sh: &Shared) -> Result<Arc<Engine>, ApiErr> {
