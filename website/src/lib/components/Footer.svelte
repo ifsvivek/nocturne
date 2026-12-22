@@ -6,42 +6,49 @@
     ["Interface", ...UI],
     ["Playback", "mpv and libmpv", "https://mpv.io"],
     ["Language", "Rust", "https://www.rust-lang.org"],
-    ["Typeface", "Geist", ""],
+    ["Typeface", "Inter", ""],
     ["License", "GPL-3.0-or-later", ""],
   ];
   const link = "text-ink no-underline hover:text-accent-ink";
 </script>
 
-<footer class="rule bg-black pt-[clamp(96px,12vw,180px)] pb-14">
+<footer class="rule bg-frame pt-[clamp(96px,12vw,180px)] pb-14">
   <div class="wrap text-center">
     <p class="role">End credits</p>
     <dl class="stagger mx-auto mt-12 grid max-w-[640px] gap-y-5">
       {#each credits as [role, name, href]}
         <div class="grid grid-cols-2 gap-6">
-          <dt class="text-right text-[0.72rem] leading-7 font-medium tracking-[0.3em] text-ink-3 uppercase">{role}</dt>
-          <dd class="m-0 text-left text-[1.02rem] leading-7 tracking-[0.06em]">{#if href}<a class={link} {href} rel="noopener">{name}</a>{:else}{name}{/if}</dd>
+          <dt class="text-right text-[0.94rem] leading-7 text-ink-3">{role}</dt>
+          <dd class="m-0 text-left text-[1.02rem] leading-7 font-semibold">{#if href}<a class={link} {href} rel="noopener">{name}</a>{:else}{name}{/if}</dd>
         </div>
       {/each}
     </dl>
 
-    <p class="m-0 mt-[clamp(72px,9vw,120px)] text-[clamp(1.2rem,0.9rem+1.5vw,2rem)] font-medium tracking-[0.32em] mr-[-0.32em]">NOCTURNE</p>
-    <p class="m-0 mt-3 text-[0.72rem] font-medium tracking-[0.42em] mr-[-0.42em] text-ink-2">YOUR MEDIA. YOUR NIGHT.</p>
+    <p class="m-0 mt-[clamp(72px,9vw,120px)] flex items-center justify-center gap-4 text-[clamp(1.6rem,1.2rem+1.8vw,2.6rem)] font-extrabold tracking-[0.02em]"><span class="mark mark-lg" aria-hidden="true"></span>NOCTURNE</p>
+    <p class="m-0 mt-3 text-[0.72rem] font-medium tracking-[0.13em] text-ink-2">YOUR MEDIA. YOUR NIGHT.</p>
 
-    <nav class="mt-12 flex flex-wrap justify-center gap-x-8 gap-y-3 text-[0.72rem] font-medium tracking-[0.26em] uppercase" aria-label="Footer">
+    <nav class="mt-12 flex flex-wrap justify-center gap-x-8 gap-y-3 text-[0.94rem] font-medium" aria-label="Footer">
       {#if RELEASED}
-        <a class="text-ink-2 no-underline hover:text-white" href="/repo">Download</a>
-        <a class="text-ink-2 no-underline hover:text-white" href="/repo">Package repository</a>
-        <a class="text-ink-2 no-underline hover:text-white" href={REPO} rel="noopener">Source</a>
-        <a class="text-ink-2 no-underline hover:text-white" href="{REPO}/tree/main/docs" rel="noopener">Documentation</a>
+        <a class="text-ink-2 no-underline hover:text-accent-ink" href="/repo">Download</a>
+        <a class="text-ink-2 no-underline hover:text-accent-ink" href="/repo">Package repository</a>
+        <a class="text-ink-2 no-underline hover:text-accent-ink" href={REPO} rel="noopener">Source</a>
+        <a class="text-ink-2 no-underline hover:text-accent-ink" href="{REPO}/tree/main/docs" rel="noopener">Documentation</a>
       {/if}
-      <a class="text-ink-2 no-underline hover:text-white" href="/#faq">FAQ</a>
-      <a class="text-ink-2 no-underline hover:text-white" href="/#limits">Limitations</a>
-      <a class="text-ink-2 no-underline hover:text-white" href="/privacy">Privacy</a>
+      <a class="text-ink-2 no-underline hover:text-accent-ink" href="/#faq">FAQ</a>
+      <a class="text-ink-2 no-underline hover:text-accent-ink" href="/#limits">Limitations</a>
+      <a class="text-ink-2 no-underline hover:text-accent-ink" href="/privacy">Privacy</a>
     </nav>
+
+    <!-- Works with /look.js; without it the site follows the system and this stays hidden. -->
+    <div class="look mx-auto mt-12 w-[204px] text-left">
+      <div class="look-modes" role="group" aria-label="Mode">{#each ["System", "Light", "Dark"] as m}<button type="button" data-look="theme" value={m.toLowerCase()}>{m}</button>{/each}</div>
+      <div class="look-accents" role="group" aria-label="Accent colour">{#each ["Red", "Blue", "Violet", "Teal", "Green", "Amber", "Rose", "Graphite"] as a}<button type="button" data-look="accent" value={a.toLowerCase()} data-accent={a.toLowerCase()} aria-label={a} title={a}></button>{/each}</div>
+      <button type="button" class="look-glass" data-look="glass">Glass</button>
+    </div>
 
     <div class="mx-auto mt-12 grid max-w-[72ch] gap-2 text-[0.8rem] text-ink-3">
       <p class="m-0">NOCTURNE is an independent, unofficial project, not affiliated with or endorsed by Jellyfin. Other names belong to their owners. Screenshots show a generated demo library.</p>
-      <p class="m-0">Free software under the GNU General Public License, version 3 or (at your option) any later version (GPL-3.0-or-later), with no warranty. Geist is under the SIL Open Font License.</p>
+      <p class="m-0">Free software under the GNU General Public License, version 3 or (at your option) any later version (GPL-3.0-or-later), with no warranty. Inter is under the SIL Open Font License.</p>
       <p class="m-0">Copyright (C) 2026 ifsvivek</p>
     </div>
   </div>

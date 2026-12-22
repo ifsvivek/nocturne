@@ -228,6 +228,7 @@ def raster():
     icons[48].save(os.path.join(HERE, "favicon.ico"), sizes=[(s, s) for s in (16, 32, 48)], append_images=[icons[16], icons[32]])
     # 256 colours keep the grain and stay well under the 300 kB some link previews allow.
     grain(render(svg("social-card"), 1200, 630)).quantize(256).save(os.path.join(HERE, "social-card-1200x630.png"), optimize=True)
+    grain(render(svg("social-card"), 1200, 630)).save(os.path.join(ROOT, "website/static/og.jpg"), quality=86, optimize=True, progressive=True, subsampling=0)
     grain(render(svg("banner"), 1600, 400)).quantize(256).save(os.path.join(HERE, "banner-1600x400.png"), optimize=True)
     for px in (48, 128, 256, 512): shutil.copy(os.path.join(PNG, f"nocturne-{px}.png"), os.path.join(ROOT, f"packaging/icons/nocturne-{px}.png"))
     for src, dst in (("png/nocturne-256.png", "icon-256.png"), ("png/nocturne-48.png", "favicon-48.png"), ("favicon.ico", "favicon.ico")): shutil.copy(os.path.join(HERE, src), os.path.join(ROOT, "website/static", dst))

@@ -1,6 +1,6 @@
 <script>
   import "../app.css";
-  import font from "../lib/fonts/geist-latin.woff2?url";
+  import font from "../lib/fonts/inter-latin.woff2?url";
   import Header from "#lib/components/Header.svelte";
   import Footer from "#lib/components/Footer.svelte";
   let { children } = $props();

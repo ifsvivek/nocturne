@@ -3,7 +3,7 @@
 </script>
 
 <Seo title="Not found: NOCTURNE" description="This page does not exist." robots="noindex" />
-<section class="grid min-h-[100svh] grid-rows-[auto_1fr_auto] bg-black">
+<section class="grid min-h-[100svh] grid-rows-[auto_1fr_auto] bg-frame">
   <div class="h-[clamp(64px,11vh,104px)]"></div>
   <div class="screen grid place-items-center bg-surface px-5 text-center">
     <div>

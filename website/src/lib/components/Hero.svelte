@@ -5,15 +5,15 @@
 </script>
 
 <!-- The opening: black letterbox bars, and between them the app playing a film. -->
-<section class="grid min-h-[100svh] grid-rows-[auto_minmax(52svh,1fr)_auto] bg-black">
+<section class="grid min-h-[100svh] grid-rows-[auto_minmax(52svh,1fr)_auto] bg-frame">
   <div class="h-[clamp(64px,11vh,104px)]"></div>
-  <div class="screen relative overflow-hidden">
+  <div class="screen always-dark relative overflow-hidden">
     <img class="absolute inset-0 size-full object-cover object-[50%_78%]" src={s.src} srcset={s.srcset} sizes="100vw" alt={s.alt} width={s.width} height={s.height} fetchpriority="high" loading="eager" decoding="async">
-    <div class="absolute inset-0 bg-[radial-gradient(ellipse_70%_60%_at_50%_45%,rgb(4_4_5/0.15),rgb(4_4_5/0.75))]" aria-hidden="true"></div>
+    <div class="absolute inset-0 hero-scrim" aria-hidden="true"></div>
     <div class="relative grid h-full place-items-center px-5 py-16 text-center">
       <div>
-        <h1 class="title-in m-0 mr-[-0.32em] text-[clamp(2.1rem,1rem+6.2vw,7.5rem)] font-medium leading-none tracking-[0.32em] text-ink">NOCTURNE<span class="sr-only">: a native cinematic media center for Linux</span></h1>
-        <p class="fade-in m-0 mt-6 mr-[-0.42em] text-[clamp(0.72rem,0.64rem+0.35vw,0.95rem)] font-medium tracking-[0.42em] text-ink">YOUR MEDIA. YOUR NIGHT.</p>
+        <h1 class="title-in m-0 text-[clamp(3rem,1rem+11vw,12rem)] font-extrabold leading-[0.95] tracking-[-0.035em] text-ink">NOCTURNE<span class="sr-only">: a native cinematic media center for Linux</span></h1>
+        <p class="fade-in m-0 mt-6 text-[clamp(0.8rem,0.7rem+0.45vw,1.15rem)] font-medium tracking-[0.13em] text-ink">YOUR MEDIA. YOUR NIGHT.</p>
       </div>
     </div>
   </div>
