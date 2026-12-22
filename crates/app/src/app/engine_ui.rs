@@ -802,6 +802,7 @@ impl App {
                         {
                             Some("fav") => chip = Some(CellAct::Fav),
                             Some("played") => chip = Some(CellAct::Played),
+                            Some("list") => chip = Some(CellAct::List),
                             _ => {}
                         }
                         if node.virtual_item

@@ -50,6 +50,7 @@ impl App {
             CellAct::Play => self.play_item(m),
             CellAct::Fav => self.toggle_fav(&m),
             CellAct::Played => self.toggle_played(&m),
+            CellAct::List => self.open_plpick(m),
             CellAct::Hover => Task::none(),
         }
     }

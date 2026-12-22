@@ -203,6 +203,7 @@ impl App {
             Outcome::Download(m) => {
                 Task::done(Message::Downloads(super::downloads::Msg::Ask(Box::new(m))))
             }
+            Outcome::Playlist(m) => self.open_plpick(m),
             Outcome::OpenUrl(u) => {
                 if u.starts_with("http://") || u.starts_with("https://") {
                     let _ = std::process::Command::new("xdg-open").arg(u).spawn();

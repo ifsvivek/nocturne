@@ -46,6 +46,8 @@ pub enum CellAct {
     Hover,
     Fav,
     Played,
+    /// Add to a playlist.
+    List,
 }
 
 /// Account menu entries.
@@ -253,6 +255,8 @@ pub enum Message {
     ServerName(SourceId, Option<String>),
     ToggleLibMenu,
     RefreshResume,
+    /// The add-to-playlist picker.
+    Playlist(super::playlists::PlMsg),
     /// What one server's live socket reported.
     Live(SourceId, super::live::LiveIn),
     /// The debounce of `LiveState` ran out (its epoch).

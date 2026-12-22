@@ -733,6 +733,7 @@ impl Detail {
                 "favourite",
                 Msg::ListFav(idx),
             ),
+            ("+", false, !writes, "add to playlist", Msg::ListList(idx)),
         ] {
             let mut class = String::from("a.round");
             if on {
