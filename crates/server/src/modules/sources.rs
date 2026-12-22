@@ -1008,6 +1008,7 @@ mod tests {
             library: 0,
             monitored: true,
             added: 0,
+            candidates: vec![],
         };
         let unit = |season, episode| Unit {
             id: 1,
