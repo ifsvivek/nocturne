@@ -154,6 +154,8 @@ pub fn build(state: &State) -> (Router, Vec<RouteInfo>) {
     let r = crate::stream::routes(r);
     let r = crate::playback::routes(r);
     let r = crate::userdata::routes(r);
+    let r = crate::playlists::routes(r);
+    let r = crate::collections::routes(r);
     let r = crate::sessions::routes(r);
     let r = crate::ws::routes(r);
     let r = crate::web::routes(r);
