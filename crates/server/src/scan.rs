@@ -2,7 +2,6 @@
 //!
 //! One scan of a library: walk its folder read-only with `nocturne_local` (the app's scanner, naming rules and `.nfo`/sidecar reader) into the server's own index (`<data>/library-index/<library id>/`, never anything in the media folder), add details and artwork from the metadata providers ([`crate::meta::Metadata::enrich`]), ffprobe new files, then match each title folder to a title (ids from `.nfo` or the providers first, then a lookup by name and year) and record its files as found (`FileRecord::found`: never replaced, moved or deleted; an upgrade imports next to them). Folders that match nothing are kept as [`Unmatched`] for a manual match. Music and book libraries are indexed (the gateway serves them) but not matched to titles.
 use crate::db::Res;
-use crate::decide::norm;
 use crate::library::Engine;
 use crate::state::{Shared, now};
 use nocturne_arr_types::{Ids, MediaKind, Quality};
@@ -252,8 +251,17 @@ fn merge_same(found: Vec<Found>) -> Vec<Found> {
     out
 }
 
-/// The provider hit for a folder's name and year: one hit of that name (and year, when both know it; a year off by one is fine).
-pub fn pick(name: &str, year: Option<u16>, hits: &[LookupHit]) -> Result<LookupHit, String> {
+/// What two spellings of a name share: case, diacritics, punctuation and spacing do not matter (`[Oshi no Ko]` is `Oshi no Ko`).
+fn norm(s: &str) -> String {
+    crate::decide::norm(&nocturne_local::fold(s))
+}
+
+/// The provider hit for a folder's name and year: one hit of that name (and year, when both know it; a year off by one is fine). Several series of one name: the dated one, the earliest, else the provider's first; the others come back as alternates.
+pub fn pick(
+    name: &str,
+    year: Option<u16>,
+    hits: &[LookupHit],
+) -> Result<(LookupHit, Vec<LookupHit>), String> {
     // `Show: The Subtitle` at the provider for a folder called `Show`: used only when no hit has the name itself.
     let short = |n: &str| norm(n.split([':', '\u{ff1a}']).next().unwrap_or(n));
     let mut named: Vec<&LookupHit> = hits
@@ -287,12 +295,19 @@ pub fn pick(name: &str, year: Option<u16>, hits: &[LookupHit]) -> Result<LookupH
     if c.is_empty() {
         c = fits(false);
     }
+    // ponytail: the provider's order stands for popularity (TVmaze sorts by score); no weight is carried in the hit.
+    if c.len() > 1 && c.iter().all(|h| h.kind == MediaKind::Series) {
+        c.sort_by_key(|h| (h.year.is_none(), h.year));
+    }
     match c.as_slice() {
-        [h] => Ok((*h).clone()),
+        [h] => Ok(((*h).clone(), vec![])),
         [] => Err(format!(
             "no title called {name}{} found",
             year.map(|y| format!(" ({y})")).unwrap_or_default()
         )),
+        [h, rest @ ..] if h.kind == MediaKind::Series => {
+            Ok(((*h).clone(), rest.iter().map(|x| (*x).clone()).collect()))
+        }
         _ => Err(format!(
             "several titles are called {name}; match it by hand"
         )),
@@ -613,17 +628,19 @@ impl Engine {
         if let Some(why) = &f.hopeless {
             return Err(why.clone());
         }
-        let (name, year, ids) = if has_ids(&f.ids) {
-            (f.name.clone(), f.year, f.ids.clone())
+        let ((name, year, ids), alternates) = if has_ids(&f.ids) {
+            ((f.name.clone(), f.year, f.ids.clone()), vec![])
         } else {
             // The name as the folder spells it, then the other spellings (no `Season 2`, roman numerals, romaji) until one finds a title.
             let mut first_err = None;
             let mut found = None;
+            let mut alternates = vec![];
             for q in nocturne_local::naming::name_variants(&f.name) {
                 match self.meta.lookup(lib.kind, &q).await {
                     Ok(hits) => match pick(&q, f.year, &hits) {
-                        Ok(h) => {
+                        Ok((h, alts)) => {
                             found = Some((h.name, h.year.or(f.year), h.ids));
+                            alternates = alts;
                             break;
                         }
                         Err(e) => {
@@ -639,13 +656,18 @@ impl Engine {
                 }
             }
             match found {
-                Some(x) => x,
+                Some(x) => (x, alternates),
                 None => return Err(first_err.unwrap_or_else(|| "no title found".into())),
             }
         };
         let (added, n, t) = self
             .adopt(sh, lib, (name, year, ids), &f.files, have)
             .await?;
+        if added && !alternates.is_empty() {
+            let mut title = sh.db.get::<Title>(t)?.ok_or("the new title is gone")?;
+            title.candidates = alternates;
+            sh.db.put(&mut title)?;
+        }
         Ok((added, n, t))
     }
 
@@ -796,8 +818,22 @@ impl Engine {
         if hit.kind != lib.kind {
             return Err("the match is not the library's kind of media".into());
         }
-        if lib.kind == MediaKind::Series && um.files.iter().all(|f| f.episode.is_none()) {
-            return Err("no file of this folder names a season and episode".into());
+        let mut files = um.files.clone();
+        if lib.kind == MediaKind::Series {
+            // Files that name only an episode number (`Show - E01`) are absolute numbering: season 1.
+            for f in files.iter_mut().filter(|f| f.episode.is_none()) {
+                let stem = f
+                    .path
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or_default();
+                if let Some(n) = nocturne_local::naming::absolute_number(stem) {
+                    (f.season, f.episode) = (Some(1), Some(n));
+                }
+            }
+            if files.iter().all(|f| f.episode.is_none()) {
+                return Err("no file of this folder names a season and episode".into());
+            }
         }
         let name = hit.name.trim().to_string();
         if name.is_empty() {
@@ -808,7 +844,7 @@ impl Engine {
                 sh,
                 &lib,
                 (name.clone(), hit.year, hit.ids),
-                &um.files,
+                &files,
                 &mut Have::load(sh)?,
             )
             .await?;
@@ -893,8 +929,8 @@ mod tests {
             hit("Heat", Some(1986)),
             hit("Heat Wave", Some(1995)),
         ];
-        assert_eq!(pick("Heat", Some(1995), &hits).unwrap().year, Some(1995));
-        assert_eq!(pick("heat", Some(1996), &hits).unwrap().year, Some(1995));
+        assert_eq!(pick("Heat", Some(1995), &hits).unwrap().0.year, Some(1995));
+        assert_eq!(pick("heat", Some(1996), &hits).unwrap().0.year, Some(1995));
         assert!(pick("Heat", None, &hits).unwrap_err().contains("several"));
         assert!(
             pick("Heat", Some(2010), &hits)
@@ -902,7 +938,7 @@ mod tests {
                 .contains("no title")
         );
         assert!(pick("Cold", None, &hits).is_err());
-        assert_eq!(pick("Heat Wave", None, &hits).unwrap().year, Some(1995));
+        assert_eq!(pick("Heat Wave", None, &hits).unwrap().0.year, Some(1995));
     }
 
     #[test]
@@ -911,13 +947,70 @@ mod tests {
         h.kind = MediaKind::Series;
         let hits = [h.clone()];
         assert_eq!(
-            pick("Mushoku Tensei", None, &hits).unwrap().year,
+            pick("Mushoku Tensei", None, &hits).unwrap().0.year,
             Some(2021)
         );
         // Not for a movie: `Heat: Something` is another film.
         let mut m = h;
         m.kind = MediaKind::Movie;
         assert!(pick("Mushoku Tensei", None, &[m]).is_err());
+    }
+
+    fn show(name: &str, year: Option<u16>, tvmaze: u64) -> LookupHit {
+        let mut h = hit(name, year);
+        h.kind = MediaKind::Series;
+        h.ids.tvmaze = Some(tvmaze);
+        h
+    }
+
+    #[test]
+    fn names_compare_without_punctuation_or_diacritics() {
+        for (a, b) in [
+            ("Oshi no Ko", "[Oshi no Ko]"),
+            (
+                "Horimiya - The Missing Pieces",
+                "Horimiya: The Missing Pieces",
+            ),
+            (
+                "Frieren: Beyond Journey's End",
+                "Frieren Beyond Journeys End",
+            ),
+            ("Pokémon", "POKEMON"),
+            ("Re:Zero  ", "re zero"),
+        ] {
+            assert_eq!(norm(a), norm(b), "{a} / {b}");
+        }
+        let hits = [show("[Oshi no Ko]", Some(2023), 1)];
+        assert_eq!(
+            pick("Oshi no Ko", None, &hits).unwrap().0.ids.tvmaze,
+            Some(1)
+        );
+        let hits = [show("Horimiya: The Missing Pieces", Some(2023), 3)];
+        let p = pick("Horimiya - The Missing Pieces", None, &hits).unwrap();
+        assert_eq!(p.0.ids.tvmaze, Some(3));
+    }
+
+    #[test]
+    fn same_named_series_prefer_year_then_dated_then_first() {
+        let hits = [
+            show("Horimiya: The Missing Pieces", Some(2023), 9),
+            show("Horimiya", Some(2021), 1),
+            show("Horimiya", Some(2021), 2),
+        ];
+        let (h, alts) = pick("Horimiya", None, &hits).unwrap();
+        assert_eq!(h.ids.tvmaze, Some(1));
+        assert_eq!(alts.len(), 1);
+        assert_eq!(alts[0].ids.tvmaze, Some(2));
+        assert_eq!(
+            pick("Horimiya", Some(2021), &hits).unwrap().0.ids.tvmaze,
+            Some(1)
+        );
+        let hits = [
+            show("Solo Leveling", None, 5),
+            show("Solo Leveling", Some(2024), 6),
+        ];
+        let (h, alts) = pick("Solo Leveling", None, &hits).unwrap();
+        assert_eq!((h.ids.tvmaze, alts.len()), (Some(6), 1));
     }
 
     #[test]

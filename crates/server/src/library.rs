@@ -262,6 +262,7 @@ impl Engine {
             library: n.library,
             monitored: n.monitor != Monitor::None,
             added: now(),
+            candidates: vec![],
         };
         let (ids, mut units) = self.fetch_units(&t).await?;
         t.ids = ids;
