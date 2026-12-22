@@ -6,7 +6,7 @@ NOCTURNE is a native media center written in Rust, in two parts. The desktop app
 
 ## Direction
 
-- **UI framework: Iced 0.14** (wgpu, winit). The GPUI UI of 0.2.0 is gone. Iced APIs:
+- **UI framework: Iced 0.14** (wgpu, winit). Iced APIs:
   [docs/dev/ICED_NOTES.md](docs/dev/ICED_NOTES.md) (verified against 0.14 sources; never use older Iced APIs from memory).
 - **Sources**: local library + several Jellyfin servers aggregated into one catalog ([docs/SOURCES.md](docs/SOURCES.md)).
 - **Platforms**: Linux (Arch first) is primary and the only one built today; other Linux formats, macOS and Windows follow ([docs/PLATFORMS.md](docs/PLATFORMS.md)). Keep OS-specific code inside the platform seams listed there, `#[cfg(target_os = ...)]` only within them. Do not add macOS/Windows implementations before that phase starts.
@@ -29,7 +29,7 @@ NOCTURNE is a native media center written in Rust, in two parts. The desktop app
 | `crates/indexer` (`nocturne-indexer`) | Torznab / Newznab client for the user's own indexer URLs, release-name parser, quality profiles, SABnzbd / NZBGet clients. No site definitions, no scraping. |
 | `crates/storage` (`nocturne-storage`) | The server's storage roots: local folders, SMB/NFS mounts (detected, or mounted in user space through GVfs, no root), remote storage agents; free space, health, path safety. |
 | `crates/seerr` (`nocturne-seerr`), `crates/arr` (`nocturne-arr`) | The app's Seerr client and Radarr / Sonarr client: reads plus request and add calls only after the user's confirmation; test against throwaway services only. |
-| `crates/style` (`nocturne-style`) | The theme engine: CSS cascade and Taffy layout for the element-tree screens. |
+| `crates/style` (`nocturne-style`) | The internal renderer of the built-in stylesheet (no user themes): CSS cascade and Taffy layout for the element-tree screens. |
 | `crates/app` (`nocturne-app`, bin `nocturne`) | The Iced UI. Only crate with UI code. |
 
 Other directories: `docs/` (see below), `packaging/` (PKGBUILD, desktop/AppStream files, `install.sh`), `scripts/`, `website/` (SvelteKit static site, own README).

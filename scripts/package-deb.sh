@@ -48,9 +48,9 @@ Priority: optional
 Homepage: https://nocturne.ifsvivek.in
 Depends: $shl, nocturne-server, libmpv2, libvulkan1, mesa-vulkan-drivers | vulkan-icd, libwayland-client0, libwayland-egl1, libxkbcommon0
 Recommends: mpv, gnome-keyring | kwalletmanager | keepassxc, xdg-desktop-portal, fonts-noto-core
-Description: Native media center for local folders and Jellyfin servers
- One cinematic, searchable library over local media and any number of
- Jellyfin servers, playing video inside the app window through libmpv.
+Description: Native media center for local folders, Jellyfin and NOCTURNE servers
+ One cinematic, searchable library over local media, any number of
+ Jellyfin and NOCTURNE servers, playing video inside the app window through libmpv.
  Not affiliated with the Jellyfin project.
 CTL
   out=/out/nocturne_${VER}_amd64.deb

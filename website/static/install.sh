@@ -230,7 +230,7 @@ extras() {
   say ""
   say "Optional extras for the server (each is installed with your package manager, after you agree):"
   list=""
-  for e in "ffmpeg|ffmpeg, for transcoding" "jellyfin-web|jellyfin-web, so Jellyfin phone apps work without a Jellyfin server" \
+  for e in "ffmpeg|ffmpeg, for thumbnails and previews" "jellyfin-web|jellyfin-web, so Jellyfin phone apps work without a Jellyfin server" \
     "cloudflared|cloudflared, for the tunnel module" "gvfs|SMB share support (gvfs), to mount network shares without root"; do
     n=${e%%|*}
     p=$(extra_pkg "$n")

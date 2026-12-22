@@ -2,11 +2,11 @@
 Type=Application
 Name=NOCTURNE
 GenericName=Media Player
-Comment=Native Jellyfin desktop client
+Comment=Native media center for local, Jellyfin and NOCTURNE libraries
 Exec=nocturne
 Icon=nocturne
 Terminal=false
 Categories=AudioVideo;Video;Player;
-Keywords=jellyfin;media;movies;shows;music;
+Keywords=nocturne;jellyfin;media;movies;shows;music;
 StartupWMClass=nocturne
 StartupNotify=false

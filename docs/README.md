@@ -3,6 +3,7 @@
 ## Using NOCTURNE
 
 - [Features](FEATURES.md): what the app does, by area.
+- [Jellyfin app compatibility](COMPATIBILITY.md): which Jellyfin apps work with the server, what does not, how to report a problem.
 - [Sources](SOURCES.md): how local folders and several servers become one catalog.
 - [Platforms](PLATFORMS.md): supported systems, package formats and what each platform lacks.
 - [Writes](WRITES.md): which actions change data on a server, and the switches that gate them.

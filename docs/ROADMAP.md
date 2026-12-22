@@ -1,6 +1,6 @@
 # Roadmap
 
-Everything NOCTURNE does not do yet, in the order it is likely to be built (as of 0.7.5), plus what is intentionally out of scope. What already works is in [FEATURES.md](FEATURES.md); verification status is in [QA_REPORT.md](QA_REPORT.md). No dates are promised. Priorities can change with user feedback and with what upstream Jellyfin changes.
+Everything NOCTURNE does not do yet, in the order it is likely to be built (as of app 2.0.0 and server 1.0.0), plus what is intentionally out of scope. What already works is in [FEATURES.md](FEATURES.md); verification status is in [QA_REPORT.md](QA_REPORT.md). No dates are promised. Priorities can change with user feedback and with what upstream Jellyfin changes.
 
 ## 0.2.x (earlier release; GPUI interface)
 
@@ -73,16 +73,29 @@ Not in 0.7.5: the server on Windows and macOS, a Usenet download client (Newznab
 
 From here the app and the server have their own versions and releases (tags `app-vX.Y.Z` and `server-vX.Y.Z`, [PACKAGING.md](PACKAGING.md#versions)); the app checks the server's API generation.
 
-- **A media server with no Jellyfin anywhere** (server): library folders scanned read-only with details, artwork, cast, logos and episode stills; transcoding with the system ffmpeg (HDR tone mapping, subtitles, seeking, opt-in hardware encoding); the Jellyfin web client served from a local copy, so the official phone apps work without a Jellyfin server.
+- **A media server with no Jellyfin anywhere** (server): library folders scanned read-only with details, artwork, cast, logos and episode stills; transcoding with the system ffmpeg (replaced by direct play only in 2.0 and 1.0); the Jellyfin web client served from a local copy, so the official phone apps work without a Jellyfin server.
 - **Users and roles** (server): Owner, Administrator, Library manager, Member, Restricted / Kids, Guest and custom roles, invites, per-user library access and parental limits; each person signs in to Jellyfin apps with their own account and has their own watched state. Dashboard pages for users, roles, devices, activity, scheduled tasks, backup and restore, logs, notifications, server info and a profile page for everyone.
 - `nocturne-server update` installs per-user updates itself; any-of required terms in quality profiles.
 - **The app browses the server** ("Media from <server>"), a first-run "A NOCTURNE server" choice with address detection, Home empty states instead of endless loading, and Settings > Gateway driving the server's gateway.
 
-Not in this release: hardware decoding for transcodes (only encoding), correct colours for Dolby Vision profile 5, burned-in text subtitles, the server on Windows and macOS, a Usenet download client, display preferences per user in the gateway.
+Not in this release: the server on Windows and macOS, a Usenet download client, display preferences per user in the gateway.
 
-## Next: the dashboard's Glass theme
+## Shipped in app 2.0.0 and server 1.0.0
 
-The server's web dashboard in the look of the app's Glass theme, so the two read as one product.
+Direction (maintainer, 2026-12): NOCTURNE is a media server that Jellyfin's own phone, TV and web apps can use, and a desktop app with one cinematic look. How each client was checked: [COMPATIBILITY.md](COMPATIBILITY.md); the measured gaps are in [dev/PARITY.md](dev/PARITY.md).
+
+- **Direct play only.** No transcoding, no remuxing and no burned-in subtitles, in the app and in the gateway, also for titles of a Jellyfin server behind it. A subtitle or audio format the player cannot decode says so. The old transcoder is dormant behind an unsupported `[gateway] transcoding` key.
+- **One built-in look and a new brand.** The mark (a moon cut into an N by a red beam), black with one red accent, Inter when installed, and a [brand book](../brand/NOCTURNE-Brand-Book.pdf) ([BRAND.md](BRAND.md)). Settings > Appearance: System, Light or Dark, eight accent colours, glass on or off. Custom themes, Theme Studio, the gallery and custom CSS are gone. The dashboard has the same modes, accents and glass switch.
+- **A fuller media server**: Prowlarr import for indexers, an after-download setting (seed, stop or remove), season packs and absolute numbering on import, Refresh artwork and a TMDB key setting, generated episode thumbnails and backdrops, live folder watching with scan events, richer `.nfo` details (cast, studios, tags, collections), image resizing, and playlists and collections for Jellyfin apps.
+- **Requests made in the app reach the server's library manager.**
+- **Jellyfin conformance is measured**, not guessed: a test rig compares the gateway with Jellyfin's published API ([dev/PARITY.md](dev/PARITY.md)) and the gaps are ratcheted down.
+
+## Not planned for 2.0 and 1.0
+
+- **SyncPlay through the gateway.** The app still joins SyncPlay groups on Jellyfin servers ([syncplay.md](syncplay.md)); the gateway does not host groups.
+- **Live TV and DVR, DLNA (browse and renderer), being a cast target, Jellyfin plugins.** Explicitly out of scope for these releases.
+- **Transcoding of any kind, including hardware transcoding.** Direct play only.
+- **The server on Windows and macOS.** Only the Linux server is built; the Windows and macOS previews are the app.
 
 ## Then: add-ons
 
@@ -94,14 +107,11 @@ Add-ons speaking a subset of the Stremio add-on protocol (maintainer, 2026-11-27
 - The spec, a small SDK, examples and the catalog index live in this repository (`addons/`): pull requests welcome, the maintainer merges. Only add-ons for sources the user is entitled to (own media, public-domain catalogs, trailers, subtitles) are listed. The catalog is a curated list, not a gate: "Add by URL" installs any add-on, listed or not (including one running on the same machine), marked "not reviewed".
 - Only http(s) streams play; torrent streams (`infoHash`, magnet links) are ignored. The server's torrent engine downloads only for the library manager and does not stream add-on torrents; a torrent-streaming program the user runs can be played like any other http stream.
 
-## Then: 0.9, living room
+## Later: music
 
-Brought back from the old "dropped" list (maintainer, 2026-11-20).
-
-- **Live TV and DVR** from Jellyfin: channels, guide, live playback with time-shift where the server allows it, recordings as a library; scheduling and cancelling recordings are server writes, behind `allow_server_writes`.
-- **DLNA**: browse DLNA/UPnP media servers on the local network as another source (read-only), and act as a DLNA renderer so a phone or another app can send media to NOCTURNE.
-- **Cast target**: besides the Jellyfin remote control NOCTURNE already supports and the DLNA renderer above, be listed as a playback target for the official Jellyfin apps on the network. Google Cast receiving stays out unless an open, licence-compatible path exists.
 - **Gapless music playback** (mpv's gapless audio with the next track prefetched), together with the music depth under "Later".
+
+Live TV and DVR, DLNA and a cast target are not planned (see "Not planned for 2.0 and 1.0").
 
 ## Then: compatibility and correctness
 
@@ -156,7 +166,7 @@ A review of the Jellyfin ecosystem (server, web and other official clients: issu
 
 Nothing is dropped for good. Earlier decisions to revisit when users ask for them:
 
-- **Theme effects without a native equivalent yet**: conic gradients, `filter: blur()`, `saturate()` and `contrast()`, `backdrop-filter` blur (now a translucent fill), masks, animations on virtualised library cards, and native versions of what popular themes do with JavaScript.
+- **Theme effects without a native equivalent yet** (moot since 2.0 removed custom themes): conic gradients, `filter: blur()`, `saturate()` and `contrast()`, `backdrop-filter` blur (now a translucent fill), masks, animations on virtualised library cards, and native versions of what popular themes do with JavaScript.
 - **Server UI**: plugin pages and custom tabs of the web client, shown natively where a plugin's data is readable.
 
 ## Dropped (will not be built)

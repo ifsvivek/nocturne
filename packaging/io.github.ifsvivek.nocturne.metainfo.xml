@@ -2,11 +2,11 @@
 <component type="desktop-application">
   <id>io.github.ifsvivek.nocturne</id>
   <name>NOCTURNE</name>
-  <summary>Native Jellyfin desktop client with libmpv playback</summary>
+  <summary>Native media center for local folders, Jellyfin and NOCTURNE servers</summary>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>GPL-3.0-or-later</project_license>
   <description>
-    <p>NOCTURNE is a native desktop client for Jellyfin media servers that plays video through libmpv. It targets Linux, Wayland only on Linux.</p>
+    <p>NOCTURNE is a native media center: one searchable library over local folders, Jellyfin servers and NOCTURNE servers, with video playing inside the app window through libmpv. Files are played as they are, never transcoded. It targets Linux (Wayland only on Linux).</p>
     <p>NOCTURNE is an independent project and is not affiliated with or endorsed by the Jellyfin project.</p>
   </description>
   <url type="homepage">https://github.com/ifsvivek/nocturne</url>
