@@ -116,8 +116,9 @@ impl Window {
 
 // ---------------------------------------------------------------- sorting
 
+/// The keys and directions, and the seed that makes `Random` differ from one request to the next.
 #[derive(Clone, Debug, Default)]
-pub struct Sort(Vec<(String, bool)>);
+pub struct Sort(Vec<(String, bool)>, u64);
 
 impl Sort {
     /// From `SortBy` (comma list) and `SortOrder` (one value for all keys or one per key). No `SortBy`: by `SortName`.
@@ -127,6 +128,9 @@ impl Sort {
             keys.push("SortName".into());
         }
         let orders = q.csv("SortOrder");
+        let seed = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos() as u64);
         Self(
             keys.into_iter()
                 .enumerate()
@@ -135,6 +139,7 @@ impl Sort {
                     (k, o.is_some_and(|o| o.eq_ignore_ascii_case("Descending")))
                 })
                 .collect(),
+            seed,
         )
     }
     pub fn is_random(&self) -> bool {
@@ -159,13 +164,22 @@ fn text(v: &Value, f: &str) -> Key {
     Key::Text(v.get(f).and_then(Value::as_str).unwrap_or("").to_string())
 }
 
-fn key_of(v: &Value, k: &str) -> Key {
+fn key_of(v: &Value, k: &str, seed: u64) -> Key {
     let ud = |f: &str| {
         v.get("UserData")
             .map_or(Value::Null, |u| u.get(f).cloned().unwrap_or(Value::Null))
     };
     match k.to_ascii_lowercase().as_str() {
-        "sortname" | "name" | "seriessortname" => Key::Text(
+        // An episode or season sorts under its show first.
+        "seriessortname" => Key::Text(
+            [v.get("SeriesName"), v.get("SortName"), v.get("Name")]
+                .into_iter()
+                .flatten()
+                .find_map(|s| s.as_str().filter(|s| !s.is_empty()))
+                .unwrap_or("")
+                .to_lowercase(),
+        ),
+        "sortname" | "name" => Key::Text(
             v.get("SortName")
                 .and_then(Value::as_str)
                 .filter(|s| !s.is_empty())
@@ -182,10 +196,18 @@ fn key_of(v: &Value, k: &str) -> Key {
         "runtime" | "runtimeticks" => num(v, "RunTimeTicks"),
         "playcount" => Key::Num(ud("PlayCount").as_f64().unwrap_or(0.0)),
         "indexnumber" => num(v, "IndexNumber"),
+        "isfolder" => Key::Num(f64::from(v["IsFolder"] == true)),
+        "album" => text(v, "Album"),
+        "albumartist" | "artist" => Key::Text(
+            v.get("AlbumArtist")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_lowercase(),
+        ),
         "parentindexnumber" => num(v, "ParentIndexNumber"),
         "random" => {
             let id = v.get("Id").and_then(Value::as_str).unwrap_or("");
-            let h = id.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
+            let h = id.bytes().fold(0xcbf2_9ce4_8422_2325u64 ^ seed, |h, b| {
                 (h ^ b as u64).wrapping_mul(0x100_0000_01b3)
             });
             Key::Num((h % 1_000_003) as f64)
@@ -196,7 +218,7 @@ fn key_of(v: &Value, k: &str) -> Key {
 
 pub fn compare(a: &Value, b: &Value, s: &Sort) -> Ordering {
     for (k, desc) in &s.0 {
-        let o = match (key_of(a, k), key_of(b, k)) {
+        let o = match (key_of(a, k, s.1), key_of(b, k, s.1)) {
             (Key::Text(x), Key::Text(y)) => x.cmp(&y),
             (Key::Num(x), Key::Num(y)) => x.total_cmp(&y),
             _ => Ordering::Equal,

@@ -14,6 +14,7 @@ use serde_json::{Map, Value, json};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
+use std::slice::from_ref;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::SystemTime;
 
@@ -32,8 +33,8 @@ struct Loaded {
 struct Cache {
     series: OnceLock<(Vec<Series>, HashMap<String, usize>)>,
     sets: OnceLock<Vec<BoxSet>>,
-    /// `season.nfo` by folded show name and season.
-    seasons: Mutex<HashMap<(String, u32), Arc<Meta>>>,
+    /// Every season of every show, from one walk ([`nocturne_local::Library::season_rows`]).
+    rows: OnceLock<HashMap<(String, u32), nocturne_local::SeasonRow>>,
     photos: Mutex<HashMap<String, Option<PathBuf>>>,
 }
 
@@ -70,15 +71,8 @@ impl<'a> Env<'a> {
         self.cache.show(self.lib, show)
     }
 
-    /// `season.nfo`. Walks the library the first time: only for the seasons of one show.
-    fn season_nfo(&self, show: &str, n: u32) -> Arc<Meta> {
-        let k = (fold(show), n);
-        if let Some(m) = self.cache.seasons.lock().unwrap().get(&k) {
-            return m.clone();
-        }
-        let m = Arc::new(self.lib.season_nfo(show, n).cloned().unwrap_or_default());
-        self.cache.seasons.lock().unwrap().insert(k, m.clone());
-        m
+    fn season(&self, show: &str, n: u32) -> Option<&nocturne_local::SeasonRow> {
+        self.cache.rows(self.lib).get(&(fold(show), n))
     }
 }
 
@@ -98,6 +92,10 @@ impl Cache {
     fn show(&self, lib: &Library, show: &str) -> Option<&Series> {
         let (v, by) = self.series(lib);
         by.get(&fold(show)).map(|i| &v[*i])
+    }
+
+    fn rows(&self, lib: &Library) -> &HashMap<(String, u32), nocturne_local::SeasonRow> {
+        self.rows.get_or_init(|| lib.season_rows())
     }
 
     fn sets(&self, lib: &Library) -> &[BoxSet] {
@@ -236,6 +234,7 @@ pub fn parse_member(s: &str) -> Option<Target> {
         ("cast:", "Person"),
         ("genre:", "Genre"),
         ("studio:", "Studio"),
+        ("artist:", "MusicArtist"),
     ] {
         if let Some(r) = s.strip_prefix(p) {
             let (a, name) = r.split_once(':')?;
@@ -530,6 +529,11 @@ fn file_dto(e: &Env, v: &View, full: bool) -> Value {
         }
         if let Some(n) = v.episode {
             m.insert("IndexNumber".into(), n.into());
+            // A season's episodes sort by number, not by title.
+            if nfo.sort_title.is_none() {
+                let sort = format!("{:04} - {n:04} - {}", v.season.unwrap_or(0), fold(&v.title));
+                m.insert("SortName".into(), sort.into());
+            }
         }
         if let Some(n) = v.episode_end {
             m.insert("IndexNumberEnd".into(), n.into());
@@ -549,7 +553,12 @@ fn file_dto(e: &Env, v: &View, full: bool) -> Value {
         }
         if let Some(a) = &v.artist {
             m.insert("Artists".into(), json!([a]));
+            m.insert("ArtistItems".into(), extra::pairs(c, "artist", from_ref(a)));
             m.insert("AlbumArtist".into(), a.clone().into());
+            m.insert(
+                "AlbumArtists".into(),
+                extra::pairs(c, "artist", from_ref(a)),
+            );
         }
         if let Some(t) = v.track {
             m.insert("IndexNumber".into(), t.into());
@@ -713,6 +722,11 @@ fn series_dto(e: &Env, s: &Series, full: bool) -> Value {
         m["ProviderIds"]["TvMaze"] = i.clone().into();
     }
     meta_fields(&mut m, nfo, c);
+    // The newest episode, as for a folder that changes when something is added.
+    let newest = s.seasons.iter().filter_map(|n| e.season(&s.show, *n));
+    if let Some(a) = newest.map(|r| r.added).max().filter(|a| *a > 0) {
+        m.insert("DateCreated".into(), iso(a).into());
+    }
     if let Some(d) = nfo.end_date.as_deref().and_then(extra::date) {
         m.insert("EndDate".into(), d.into());
     }
@@ -791,9 +805,10 @@ fn set_art(lib: &Library, b: &BoxSet) -> nocturne_local::Art {
 }
 
 fn season_dto(e: &Env, show: &str, n: u32) -> Value {
-    let (lib, c) = (e.lib, e.c);
+    let c = e.c;
     let member = format!("season:{}:{show}:{n}", c.src.0);
-    let nfo = e.season_nfo(show, n);
+    let row = e.season(show, n);
+    let nfo = row.and_then(|r| r.meta.clone()).unwrap_or_default();
     let name = nfo.title.clone().unwrap_or_else(|| season_name(n));
     let mut m = base(c, &member, &name, "Season");
     if let Some(y) = nfo.year {
@@ -806,19 +821,24 @@ fn season_dto(e: &Env, show: &str, n: u32) -> Value {
         m.insert("OfficialRating".into(), r.clone().into());
     }
     meta_fields(&mut m, &nfo, c);
+    // Seasons sort by number, however they are named.
+    m.insert("SortName".into(), format!("{n:04}").into());
+    if let Some(r) = row.filter(|r| r.added > 0) {
+        m.insert("DateCreated".into(), iso(r.added).into());
+    }
     m.insert("IsFolder".into(), true.into());
     m.insert("IndexNumber".into(), n.into());
     m.insert("SeriesName".into(), show.into());
     let sg = c.gid(&format!("series:{}:{show}", c.src.0));
     m.insert("SeriesId".into(), sg.to_string().into());
     m.insert("ParentId".into(), sg.to_string().into());
-    m.insert("ChildCount".into(), lib.episodes(show, n).len().into());
+    m.insert("ChildCount".into(), row.map_or(0, |r| r.episodes).into());
     m.insert(
         "UserData".into(),
         json!({"PlaybackPositionTicks": 0, "PlayCount": 0, "IsFavorite": false, "Played": false, "Key": member}),
     );
     let own = nocturne_local::Art {
-        poster: lib.season_poster(show, n),
+        poster: row.and_then(|r| r.poster.clone()),
         ..Default::default()
     };
     art(&mut m, &own);
@@ -875,6 +895,82 @@ pub struct Filter {
     pub recursive: bool,
     /// `/Items/Latest` grouping: episodes appear as their series, once, at the newest episode.
     pub group_series: bool,
+    /// Every local member of the `ParentId` (one per local source it merges), for the source it belongs to.
+    pub parent_alts: Vec<String>,
+    pub exclude_ids: Vec<String>,
+    /// Lowercase `ExcludeItemTypes`.
+    pub exclude_types: Vec<String>,
+    /// All of these must hold: the item has one of the names in this field. A facet with no names matches nothing (an id that is not a local name).
+    pub facets: Vec<(Facet, Vec<String>)>,
+    /// Names from `PersonIds` and `Person` (`Some(empty)`: ids that name nobody here, so nothing matches) and the `PersonTypes` (lowercase) they must appear as.
+    pub persons: Option<Vec<String>>,
+    pub person_types: Vec<String>,
+    pub has_overview: Option<bool>,
+    pub has_subtitles: Option<bool>,
+    pub is_hd: Option<bool>,
+    pub is_folder: Option<bool>,
+    pub resumable: Option<bool>,
+    /// `VideoTypes` and `MediaTypes`, lowercase.
+    pub video_types: Vec<String>,
+    pub media_types: Vec<String>,
+    pub min_rating: Option<f64>,
+    /// ISO prefixes: compared with the start of the item's `PremiereDate`.
+    pub premiered_min: Option<String>,
+    pub premiered_max: Option<String>,
+    /// `NameStartsWithOrGreater` and `NameLessThan`.
+    pub name_from: Option<String>,
+    pub name_below: Option<String>,
+}
+
+/// A list field a filter names values of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Facet {
+    Genre,
+    Studio,
+    Tag,
+    Artist,
+    Rating,
+}
+
+impl Facet {
+    fn values(self, d: &Value) -> Vec<&str> {
+        let strs = |k: &str| {
+            d[k].as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>()
+        };
+        match self {
+            Facet::Genre => strs("Genres"),
+            Facet::Tag => strs("Tags"),
+            Facet::Studio => d["Studios"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|x| x["Name"].as_str())
+                .collect(),
+            Facet::Artist => {
+                let mut v = strs("Artists");
+                v.extend(d["AlbumArtist"].as_str());
+                v
+            }
+            Facet::Rating => d["OfficialRating"].as_str().into_iter().collect(),
+        }
+    }
+}
+
+/// Does the item credit one of `want` (folded names) as one of `types` (any when empty)?
+fn credits(f: &Filter, nfo: &Meta, online: &[nocturne_local::Person]) -> bool {
+    let Some(want) = &f.persons else { return true };
+    let hit = |n: &str, kind: &str| {
+        (f.person_types.is_empty() || f.person_types.iter().any(|t| t == kind))
+            && want.iter().any(|w| fold(w) == fold(n))
+    };
+    nfo.cast.iter().any(|p| hit(&p.name, "actor"))
+        || online.iter().any(|p| hit(&p.name, "actor"))
+        || nfo.directors.iter().any(|n| hit(n, "director"))
+        || nfo.writers.iter().any(|n| hit(n, "writer"))
 }
 
 /// The items of one local source matching `f`, as DTOs, unsorted.
@@ -943,11 +1039,23 @@ pub fn query(lib: &Library, f: &Filter, c: &Ctx) -> Vec<Value> {
             eps = true;
         }
     }
+    // Seasons of every show: asked for by type and recursively, from no parent or a shows library.
+    let all_seasons = f.recursive
+        && f.types.iter().any(|t| t == "season")
+        && show_scope.is_none()
+        && matches!(
+            f.parent
+                .as_ref()
+                .map(|p| p.as_deref().and_then(parse_member)),
+            None | Some(Some(Target::View(_, LibraryKind::Shows)))
+        );
+    let no_nfo = Meta::default();
+    let credited = |v: &View| credits(f, lib.nfo(v.id).unwrap_or(&no_nfo), &v.people);
     if movies {
         out.extend(
             lib.items(Kind::Movie)
                 .iter()
-                .filter(|v| set.is_none_or(|s| s.movies.contains(&v.id)))
+                .filter(|v| set.is_none_or(|s| s.movies.contains(&v.id)) && credited(v))
                 .map(|v| file_dto(e, v, false)),
         );
     }
@@ -956,34 +1064,49 @@ pub fn query(lib: &Library, f: &Filter, c: &Ctx) -> Vec<Value> {
     }
     if shows {
         let all = &e.cache.series(lib).0;
-        out.extend(all.iter().map(|s| series_dto(e, s, false)));
+        out.extend(
+            all.iter()
+                .filter(|s| credits(f, s.meta.as_ref().unwrap_or(&no_nfo), &s.people))
+                .map(|s| series_dto(e, s, false)),
+        );
+    }
+    if all_seasons && f.persons.is_none() {
+        for s in &e.cache.series(lib).0 {
+            out.extend(s.seasons.iter().map(|n| season_dto(e, &s.show, *n)));
+        }
     }
     if seasons && let Some((show, _)) = &show_scope {
-        out.extend(
-            lib.seasons(show)
-                .into_iter()
-                .map(|n| season_dto(e, show, n)),
-        );
+        let of = e.show(show).map(|s| s.seasons.clone()).unwrap_or_default();
+        out.extend(of.into_iter().map(|n| season_dto(e, show, n)));
     }
     if eps {
         match &show_scope {
-            Some((show, Some(n))) => {
-                out.extend(lib.episodes(show, *n).iter().map(|v| file_dto(e, v, false)))
-            }
+            Some((show, Some(n))) => out.extend(
+                lib.episodes(show, *n)
+                    .iter()
+                    .filter(|v| credited(v))
+                    .map(|v| file_dto(e, v, false)),
+            ),
             Some((show, None)) => {
                 for n in lib.seasons(show) {
-                    out.extend(lib.episodes(show, n).iter().map(|v| file_dto(e, v, false)));
+                    out.extend(
+                        lib.episodes(show, n)
+                            .iter()
+                            .filter(|v| credited(v))
+                            .map(|v| file_dto(e, v, false)),
+                    );
                 }
             }
             None if f.group_series => out.extend(latest_series(e)),
             None => out.extend(
                 lib.items(Kind::Episode)
                     .iter()
+                    .filter(|v| credited(v))
                     .map(|v| file_dto(e, v, false)),
             ),
         }
     }
-    if tracks {
+    if tracks && f.persons.is_none() {
         out.extend(lib.items(Kind::Track).iter().map(|v| file_dto(e, v, false)));
     }
     filter_rest(out, f)
@@ -1029,31 +1152,92 @@ fn latest_series(e: &Env) -> Vec<Value> {
 
 fn filter_rest(v: Vec<Value>, f: &Filter) -> Vec<Value> {
     let q = f.search.as_deref().map(fold);
+    let facets: Vec<(Facet, Vec<String>)> = f
+        .facets
+        .iter()
+        .map(|(k, n)| (*k, n.iter().map(|n| fold(n)).collect()))
+        .collect();
+    let genres: Vec<String> = f.genres.iter().map(|g| fold(g)).collect();
+    let low = |l: &[String], d: &Value, k: &str| {
+        l.is_empty()
+            || d[k]
+                .as_str()
+                .is_some_and(|x| l.iter().any(|t| t.eq_ignore_ascii_case(x)))
+    };
+    let flag = |want: Option<bool>, got: bool| want.is_none_or(|w| w == got);
+    // `PremiereDate` against a bound that may be shorter (`2020-05`).
+    let date = |d: &Value, b: &Option<String>, min: bool| {
+        b.as_deref().is_none_or(|b| {
+            d["PremiereDate"].as_str().is_some_and(|x| {
+                let x = &x[..x.len().min(b.len())];
+                if min { x >= b } else { x <= b }
+            })
+        })
+    };
     v.into_iter()
         .filter(|d| {
             let name = d["Name"].as_str().unwrap_or("");
+            let folded = fold(name);
+            let ud = &d["UserData"];
             q.as_ref().is_none_or(|q| {
-                fold(name).contains(q)
-                    || d["SeriesName"]
-                        .as_str()
-                        .is_some_and(|s| fold(s).contains(q))
-                    || d["Album"].as_str().is_some_and(|s| fold(s).contains(q))
+                let hit = |k: &str| d[k].as_str().is_some_and(|s| fold(s).contains(q));
+                folded.contains(q)
+                    || hit("SeriesName")
+                    || hit("Album")
+                    || hit("OriginalTitle")
+                    || d["Artists"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(Value::as_str)
+                        .any(|a| fold(a).contains(q))
+                    || d["People"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|p| p["Name"].as_str())
+                        .any(|p| fold(p).contains(q))
             }) && f
                 .name_starts
                 .as_deref()
-                .is_none_or(|p| fold(name).starts_with(&fold(p)))
+                .is_none_or(|p| folded.starts_with(&fold(p)))
+                && f.name_from.as_deref().is_none_or(|p| folded >= fold(p))
+                && f.name_below.as_deref().is_none_or(|p| folded < fold(p))
                 && (f.years.is_empty()
                     || d["ProductionYear"]
                         .as_u64()
                         .is_some_and(|y| f.years.iter().any(|x| u64::from(*x) == y)))
-                && (f.genres.is_empty()
-                    || d["Genres"].as_array().is_some_and(|g| {
-                        g.iter()
-                            .filter_map(Value::as_str)
-                            .any(|g| f.genres.iter().any(|x| x.eq_ignore_ascii_case(g)))
-                    }))
+                && (genres.is_empty()
+                    || Facet::Genre
+                        .values(d)
+                        .iter()
+                        .any(|g| genres.contains(&fold(g))))
+                && facets
+                    .iter()
+                    .all(|(k, want)| k.values(d).iter().any(|x| want.contains(&fold(x))))
                 && f.played
-                    .is_none_or(|p| d["UserData"]["Played"].as_bool().unwrap_or(false) == p)
+                    .is_none_or(|p| ud["Played"].as_bool().unwrap_or(false) == p)
+                && flag(
+                    f.resumable,
+                    ud["PlaybackPositionTicks"].as_i64().unwrap_or(0) > 0,
+                )
+                && !f.exclude_ids.iter().any(|i| d["Id"] == i.as_str())
+                && !d["Type"]
+                    .as_str()
+                    .is_some_and(|t| f.exclude_types.iter().any(|x| x.eq_ignore_ascii_case(t)))
+                && flag(
+                    f.has_overview,
+                    d["Overview"].as_str().is_some_and(|o| !o.is_empty()),
+                )
+                && flag(f.has_subtitles, d["HasSubtitles"] == true)
+                && flag(f.is_hd, d["IsHD"] == true)
+                && flag(f.is_folder, d["IsFolder"] == true)
+                && low(&f.video_types, d, "VideoType")
+                && low(&f.media_types, d, "MediaType")
+                && f.min_rating
+                    .is_none_or(|m| d["CommunityRating"].as_f64().is_some_and(|r| r >= m))
+                && date(d, &f.premiered_min, true)
+                && date(d, &f.premiered_max, false)
         })
         .collect()
 }
