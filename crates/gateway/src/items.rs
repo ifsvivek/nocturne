@@ -896,6 +896,9 @@ fn q_of(uri: &Uri) -> Query {
 /// `GET /Items` and `/Users/{id}/Items`.
 async fn items_list(St(st): St<State>, headers: HeaderMap, uri: Uri) -> Response {
     let (q, tok) = (q_of(&uri), client_token(&headers, &uri));
+    if let Some(v) = crate::playlists::children(&st, &q, tok.as_deref()).await {
+        return json_out(&st, &v);
+    }
     let w = Window::of(&q);
     let sort = Sort::of(&q);
     let sp = Spec {
@@ -911,6 +914,7 @@ async fn items_list(St(st): St<State>, headers: HeaderMap, uri: Uri) -> Response
         c.entries.reverse();
     }
     let mut v = page(&st, c, &Order::Sort(sort.clone()), w, tok.as_deref());
+    crate::playlists::merge_into(&st, &q, tok.as_deref(), &mut v).await;
     let favs = q.flag("IsFavorite") == Some(true)
         || q.csv("Filters")
             .iter()
@@ -974,10 +978,16 @@ async fn item_detail(
     headers: HeaderMap,
     uri: Uri,
 ) -> Response {
+    let tok = client_token(&headers, &uri);
+    if let Some(g) = Gid::parse(item_arg(&p))
+        && let Some(d) = crate::playlists::item(&st, g, tok.as_deref()).await
+    {
+        return json_out(&st, &d);
+    }
     let Some((gid, _)) = st.ids.resolve_str(item_arg(&p)) else {
         return not_found();
     };
-    match detail(&st, gid, client_token(&headers, &uri).as_deref()).await {
+    match detail(&st, gid, tok.as_deref()).await {
         Some(d) => json_out(&st, &d),
         None => not_found(),
     }
@@ -1618,7 +1628,11 @@ pub fn routes(r: Routes) -> Routes {
         .add("/Items/Filters2", Access::Auth, get(filters2))
         .add("/Items/Counts", Access::Auth, get(counts))
         .add("/Search/Hints", Access::Auth, get(search_hints))
-        .add("/Items/{itemId}", Access::Auth, get(item_detail))
+        .add(
+            "/Items/{itemId}",
+            Access::Auth,
+            get(item_detail).delete(crate::playlists::delete_item),
+        )
         .add(
             "/Users/{userId}/Items/{itemId}",
             Access::Auth,

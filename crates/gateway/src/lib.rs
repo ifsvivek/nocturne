@@ -21,6 +21,7 @@
 //! * **Never**: write to `crates/jellyfin` (GET only), forward a client header or token to a server, put a server token or URL into a response, log through anything but [`glog!`], mint `Confirmed` / `UserConfirmed`.
 #![recursion_limit = "256"] // the big json! literals of the sign-in result
 pub mod auth;
+pub mod collections;
 pub mod config;
 pub mod control;
 pub mod discovery;
@@ -35,6 +36,7 @@ pub mod local_dto;
 pub mod log;
 pub mod misc;
 pub mod playback;
+pub mod playlists;
 pub mod policy;
 pub mod rewrite;
 pub mod server;

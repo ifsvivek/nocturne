@@ -18,7 +18,7 @@ use std::process::Command;
 use std::time::Duration;
 
 /// Operations real clients use (class `client`) that the gateway still answers 404 or 405 for. Lower when a route is added.
-const MAX_MISSING_CLIENT_OPS: usize = 60;
+const MAX_MISSING_CLIENT_OPS: usize = 50;
 /// BaseItemDto fields the code never mentions. Lower when a field is added.
 /// GET operations that are routed but answer 4xx or 5xx for the fixture. Lower when fixed.
 const MAX_FAILING_GETS: usize = 10; // 8 with ffmpeg (media segments and embedded subtitles need ffprobe)
