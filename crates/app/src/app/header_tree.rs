@@ -1,7 +1,7 @@
 //! The shared header as an element tree for the element-tree renderer (`nocturne-style`): the same pieces as `header.rs`, emitted with classes (`.header`, `.header-brand`, `.header-nav`, `.header-link`, `.header-icons`, `.header-search`). Controls that carry their own widget behaviour (history buttons with tooltips, the library menus with their pop-overs, the avatar, the icon buttons) are slots: real Iced elements hosted at the rectangle of their node.
 use super::home::HRow;
 use super::message::Message;
-use super::{App, GLOBALS};
+use super::{App, in_my_stuff};
 use crate::theme as t;
 use nocturne_core::unified::Link;
 use nocturne_style::{Doc, Id};
@@ -226,16 +226,6 @@ impl App {
                     on(Some((libs[i].origin, libs[i].id.as_str())) == cur),
                     Some(Message::OpenLibrary(i)),
                 ),
-                Link::Global(gi) => (
-                    GLOBALS[gi].1.into(),
-                    on(cur.is_some_and(|c| c.1 == GLOBALS[gi].0)),
-                    Some(Message::OpenGlobal(gi)),
-                ),
-                Link::Calendar => (
-                    "Calendar".into(),
-                    on(cur.is_some_and(|c| c.1 == "calendar")),
-                    Some(Message::Calendar(super::calendar::Msg::Open)),
-                ),
                 Link::Admin => ("Admin".into(), self.admin_open, Some(Message::OpenAdmin)),
                 Link::Libraries | Link::Smart => (String::new(), false, None),
             };
@@ -257,10 +247,10 @@ impl App {
                     a,
                     &format!("height: {}; width: {}; padding: 0", px(hh), px(w)),
                 );
-                // As the hand-written links: Libraries lights for one of the libraries, Smart only for a smart collection.
+                // As the hand-written links: Libraries lights for one of the libraries, My stuff for one of its pages.
                 let act = on(cur.is_some_and(|c| match which {
                     Link::Libraries => libs.iter().any(|l| (l.origin, l.id.as_str()) == c),
-                    _ => c.1.starts_with("smart-"),
+                    _ => in_my_stuff(c.1),
                 }));
                 let slot = match which {
                     Link::Libraries => Slot::Libraries {

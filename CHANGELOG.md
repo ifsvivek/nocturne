@@ -9,9 +9,13 @@ All notable changes to the desktop app (`nocturne`, tags `app-vX.Y.Z`) are docum
 - Playback is direct play only: there is no transcoding, no quality menu and no burned-in subtitles, in the app and in the server's gateway. A file a device cannot decode does not play, and the player says so. ffmpeg is used only for thumbnails and previews, stream details and subtitle conversion.
 
 ### Changed
+- The header is shorter: Home, your libraries (or Movies, Shows and Music with several sources), a "My stuff" menu, Search and, where they exist, Requests, Server and Admin. "My stuff" holds Collections, Playlists, Favourites, the Calendar and your smart collections, which used to be four separate links.
+- Settings: Privacy & Data and Updates are part of General (disk cache and the update check), and "Sources & Servers" is now just Sources. The buffer's "Refill below" and "Max RAM buffer" rows are gone; the refill mark follows "Buffer ahead" and the RAM cap is fixed at 1.5 GiB. Your old settings file still loads.
+- With nothing to browse, Home and the library pages say so and offer one button, "Add a server or a folder". The first-run text no longer talks only about Jellyfin.
 - Playback is direct play only: the Quality menu (Q) and the automatic switch to a transcoded stream are gone. A file that cannot be played says so.
 
 ### Added
+- Search: type chips (All, Movies, Shows, Episodes, ...) above the results narrow them to one type.
 - The player says "This subtitle version is not supported on this device" or "This audio format is not supported on this device" when it cannot decode the chosen (or, for audio, any) track, instead of staying silent.
 - Player: "Skip Intro" and "Skip Credits" also appear for files with no server segments (local folders), read from chapter names such as Intro, Opening, Recap, Credits and Ending. Scrub previews and server segments of a NOCTURNE server (chapters, trickplay) work through the existing player code.
 - Settings > Appearance: Mode (System, Light or Dark; System follows your desktop's colour scheme and changes with it), Accent colour (eight colours) and Glass effect (off draws solid surfaces in the same places). They change the open window at once. Light mode covers every screen; pictures, what sits on them and the player stay dark.

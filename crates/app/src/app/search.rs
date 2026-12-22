@@ -42,6 +42,8 @@ pub enum SMsg {
     Enter,
     Pick(usize),
     Recent(usize),
+    /// A type chip: one group, or `None` for all.
+    Only(Option<nocturne_core::search::Group>),
     Close,
 }
 
@@ -93,6 +95,12 @@ impl App {
         match m {
             SMsg::Close => {
                 self.search = None;
+                Task::none()
+            }
+            SMsg::Only(g) => {
+                if let Some(ui) = self.search.as_mut() {
+                    ui.s.set_only(g);
+                }
                 Task::none()
             }
             SMsg::Input(q) => {
@@ -405,12 +413,43 @@ impl App {
         .height(56)
         .padding([0.0, t::S4])
         .center_y(56);
+        let kinds = s.kinds();
+        let chips: El = if kinds.len() > 1 {
+            let chip = |label: &str, g: Option<search::Group>| {
+                let on = s.only == g;
+                Press::new(text(label.to_string()).size(t::CAPTION))
+                    .padding([3.0, t::S3])
+                    .on_press(Message::Search(SMsg::Only(g)))
+                    .style(move |st| Style {
+                        text_color: if on { t::text() } else { t::text_secondary() },
+                        background: on.then(|| t::accent_tint().into()),
+                        border: border(
+                            if on || matches!(st, Status::Hovered | Status::Pressed) {
+                                t::accent()
+                            } else {
+                                t::edge()
+                            },
+                            1.0,
+                            12.0,
+                        ),
+                        ..Default::default()
+                    })
+            };
+            let mut r = row![chip("All", None)].spacing(t::S2);
+            for g in &kinds {
+                r = r.push(chip(g.label(), Some(*g)));
+            }
+            container(r).padding([t::S2, t::S4]).into()
+        } else {
+            space().height(0).into()
+        };
         let panel = opaque(
             container(column![
                 head,
                 container(space().height(1))
                     .width(Length::Fill)
                     .style(style::rule),
+                chips,
                 scrollable::Scrollable::new(list.width(Length::Fill))
                     .id(Id::from(LIST_ID))
                     .on_scroll(|v| Message::SearchScrolled(v.absolute_offset().y))

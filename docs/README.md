@@ -49,7 +49,7 @@
 - **"No system keyring found".** No Secret Service provider is running, so you sign in again next time. Start gnome-keyring, KWallet or KeePassXC with Secret Service enabled.
 - **A source shows "Signed out".** That server rejected the login. Use Sign in again in Settings > Sources. Other sources are not affected. A server that does not answer shows "Offline" and is retried with backoff.
 - **A local folder shows as unavailable.** Its drive is probably not mounted. Items return when it is, and nothing is removed while a folder is away.
-- **The update banner offers a download instead of installing.** Package-managed installs update through the package manager, and a per-user install whose directory you cannot write only offers the download. Settings > Updates turns the daily check off.
+- **The update banner offers a download instead of installing.** Package-managed installs update through the package manager, and a per-user install whose directory you cannot write only offers the download. Settings > General turns the daily check off.
 - **Progress, watched or favourite changes do nothing.** They are off by default. Enable server changes in Settings; see [Writes](WRITES.md).
 - **The video looks washed out in a floating window.** Some compositors apply a window opacity rule to every window. Exempt the app id `nocturne` ([Video embedding](video-embedding.md)).
 - **Pacman says "target not found: nocturne".** The `[nocturne]` section is missing from `/etc/pacman.conf`. Repeat step 2 of the install. gpg's note about rejected SHA1 third-party key signatures concerns Arch's own keyring and is harmless.

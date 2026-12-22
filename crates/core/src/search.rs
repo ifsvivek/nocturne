@@ -68,7 +68,12 @@ pub fn group(items: Vec<Media>) -> Vec<(Group, Vec<Media>)> {
 #[derive(Default)]
 pub struct Search {
     pub query: String,
+    /// What the list shows: `all`, or only the group chosen with [`Search::only`].
     pub results: Vec<(Group, Vec<Media>)>,
+    /// Every group of the last answer; the type chips come from it.
+    all: Vec<(Group, Vec<Media>)>,
+    /// The type chip that is on (`None`: every type).
+    pub only: Option<Group>,
     pub sel: usize,
     pub loading: bool,
     /// The last request failed (not the same as "no results").
@@ -85,6 +90,7 @@ impl Search {
         self.sel = 0;
         if self.query.trim().is_empty() {
             self.results.clear();
+            self.all.clear();
             self.answered.clear();
             self.loading = false;
         }
@@ -107,7 +113,8 @@ impl Search {
         if epoch != self.epoch {
             return false;
         }
-        self.results = group(items);
+        self.all = group(items);
+        self.apply_only();
         self.answered = q.to_string();
         self.loading = false;
         self.sel = 0;
@@ -120,8 +127,34 @@ impl Search {
             self.loading = false;
             self.failed = true;
             self.results.clear();
+            self.all.clear();
             self.answered.clear();
         }
+    }
+
+    /// The types the last answer has, in display order (the chips); a chip row only helps with two or more.
+    pub fn kinds(&self) -> Vec<Group> {
+        self.all.iter().map(|(g, _)| *g).collect()
+    }
+
+    /// Turn a type chip on (or, with `None`, off); a type the answer does not have shows everything.
+    pub fn set_only(&mut self, g: Option<Group>) {
+        self.only = g;
+        self.apply_only();
+        self.sel = 0;
+    }
+
+    fn apply_only(&mut self) {
+        if self
+            .only
+            .is_some_and(|g| !self.all.iter().any(|(k, _)| *k == g))
+        {
+            self.only = None;
+        }
+        self.results = match self.only {
+            Some(g) => self.all.iter().filter(|(k, _)| *k == g).cloned().collect(),
+            None => self.all.clone(),
+        };
     }
 
     /// Results in display order, for keyboard selection.
@@ -196,6 +229,36 @@ mod tests {
         let movies: Vec<_> = g[0].1.iter().map(|x| x.title.as_str()).collect();
         assert_eq!(movies, ["m1", "m2"]);
         assert_eq!(g.iter().map(|(_, v)| v.len()).sum::<usize>(), 8);
+    }
+
+    #[test]
+    fn a_type_chip_narrows_the_list_and_a_missing_type_clears_it() {
+        let mut s = Search {
+            query: "q".into(),
+            ..Default::default()
+        };
+        let e = s.edited();
+        s.due(e);
+        s.arrived(
+            e,
+            "q",
+            vec![m("Movie", "a"), m("Series", "b"), m("Movie", "c")],
+        );
+        assert_eq!(s.kinds(), [Group::Movies, Group::Shows]);
+        s.set_only(Some(Group::Shows));
+        assert_eq!(s.flat().len(), 1);
+        s.set_only(None);
+        assert_eq!(s.flat().len(), 3);
+        s.set_only(Some(Group::Shows));
+        s.query = "r".into();
+        let e = s.edited();
+        s.due(e);
+        s.arrived(e, "r", vec![m("Movie", "x")]);
+        assert_eq!(
+            (s.only, s.flat().len()),
+            (None, 1),
+            "no shows in this answer: all types again"
+        );
     }
 
     #[test]

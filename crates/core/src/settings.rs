@@ -11,8 +11,9 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// 2: server writes became opt-in (`allow_server_writes`); the old sync default is reset.
+/// 4: the buffer's refill mark and RAM cap are derived, not settings (their keys are ignored).
 /// 3: the look is mode, accent and glass; custom themes and `remote_css` are gone (an old file's keys are ignored).
-pub const VERSION: u32 = 3;
+pub const VERSION: u32 = 4;
 /// Revision of the first-run walkthrough. `Settings::onboarding` below this means it is due.
 pub const ONBOARDING: u32 = 1;
 
@@ -191,11 +192,8 @@ pub struct Settings {
     pub hdr: HdrMode,
     /// Where video is shown: in the window, or in VLC / mpv's own window (installed ones only).
     pub player: PlayerPref,
-    /// Network read-ahead: fill to `buffer_ahead_secs`, refill once below `buffer_refill_secs`,
-    /// never hold more than `buffer_max_mb` MiB in RAM.
+    /// Network read-ahead: fill to `buffer_ahead_secs`; the refill mark and the RAM cap follow it (`buffering`).
     pub buffer_ahead_secs: u32,
-    pub buffer_refill_secs: u32,
-    pub buffer_max_mb: u32,
     pub home_resume: bool,
     pub home_next_up: bool,
     pub home_latest: bool,
@@ -282,8 +280,6 @@ impl Default for Settings {
             hdr: HdrMode::Ask,
             player: PlayerPref::InWindow,
             buffer_ahead_secs: 300,
-            buffer_refill_secs: 120,
-            buffer_max_mb: 1536,
             home_resume: true,
             home_next_up: true,
             home_latest: true,
@@ -362,71 +358,72 @@ pub struct Row {
 }
 
 /// Number of rows in the Settings screen (`rows()` / `choices()` / `cycle()` index them).
-pub const ROWS: usize = 46;
+pub const ROWS: usize = 44;
 
 /// The "Default profile" row; the app applies its changes (they live in `accounts.toml`).
-pub const PROFILE_ROW: usize = 22;
+pub const PROFILE_ROW: usize = 20;
 
 /// The "Couch mode" row.
-pub const COUCH_ROW: usize = 23;
+pub const COUCH_ROW: usize = 21;
 
 /// The "Check for updates" row.
-pub const UPDATES_ROW: usize = 24;
+pub const UPDATES_ROW: usize = 22;
 
 /// The three choices about the look: "Mode", "Accent colour" (drawn as swatches) and "Glass effect".
-pub const MODE_ROW: usize = 25;
-pub const ACCENT_ROW: usize = 26;
-pub const GLASS_ROW: usize = 27;
+pub const MODE_ROW: usize = 23;
+pub const ACCENT_ROW: usize = 24;
+pub const GLASS_ROW: usize = 25;
 
 /// The "Rotate the home banner" row.
-pub const HERO_AUTOPLAY_ROW: usize = 28;
+pub const HERO_AUTOPLAY_ROW: usize = 26;
 
 /// The "Banner interval" row.
-pub const HERO_INTERVAL_ROW: usize = 29;
+pub const HERO_INTERVAL_ROW: usize = 27;
 
 /// The "Video player" row.
-pub const PLAYER_ROW: usize = 30;
+pub const PLAYER_ROW: usize = 28;
 /// The "Coming this week" Home row switch.
-pub const COMING_ROW: usize = 31;
+pub const COMING_ROW: usize = 29;
 /// The "Seerr server" row: not a toggle, it opens the sign-in dialog.
-pub const SEERR_ROW: usize = 32;
+pub const SEERR_ROW: usize = 30;
 
 /// The "Allow requests" row.
-pub const SEERR_ALLOW_ROW: usize = 33;
+pub const SEERR_ALLOW_ROW: usize = 31;
 
 /// "Requests without a Seerr server".
-pub const NATIVE_ROW: usize = 34;
+pub const NATIVE_ROW: usize = 32;
 /// The "Radarr" / "Sonarr" rows: not toggles, they open the connect dialog.
-pub const RADARR_ROW: usize = 35;
-pub const SONARR_ROW: usize = 36;
+pub const RADARR_ROW: usize = 33;
+pub const SONARR_ROW: usize = 34;
 /// "Add requests to Radarr and Sonarr".
-pub const ARR_ALLOW_ROW: usize = 37;
+pub const ARR_ALLOW_ROW: usize = 35;
 /// The Settings > Gateway rows (docs/dev/GATEWAY_PLAN.md section 6), last in the list.
-pub const GATEWAY_ROW: usize = 38;
-pub const GATEWAY_BINDING_ROW: usize = 39;
-pub const GATEWAY_PORT_ROW: usize = 40;
-pub const GATEWAY_CACHE_ROW: usize = 41;
-pub const GATEWAY_KEEP_ROW: usize = 42;
-pub const GATEWAY_REMOTE_ROW: usize = 43;
-pub const GATEWAY_VIEWS_ROW: usize = 44;
-pub const GATEWAY_ANNOUNCE_ROW: usize = 45;
+pub const GATEWAY_ROW: usize = 36;
+pub const GATEWAY_BINDING_ROW: usize = 37;
+pub const GATEWAY_PORT_ROW: usize = 38;
+pub const GATEWAY_CACHE_ROW: usize = 39;
+pub const GATEWAY_KEEP_ROW: usize = 40;
+pub const GATEWAY_REMOTE_ROW: usize = 41;
+pub const GATEWAY_VIEWS_ROW: usize = 42;
+pub const GATEWAY_ANNOUNCE_ROW: usize = 43;
 
 /// The "Trakt account" row: not a toggle, it opens the connect dialog.
-pub const TRAKT_ROW: usize = 19;
+pub const TRAKT_ROW: usize = 17;
 
 /// Section title shown above row `i`, if a section starts there.
 pub fn head(i: usize) -> Option<&'static str> {
     match i {
         0 => Some("Server changes"),
         2 => Some("Playback"),
-        11 => Some("Home"),
-        14 => Some("Size and motion"),
-        17 => Some("Other devices"),
-        18 => Some("Watched state"),
-        19 => Some("Trakt"),
-        22 => Some("Profiles"),
-        23 => Some("Living room"),
-        24 => Some("Updates"),
+        9 => Some("Home"),
+        12 => Some("Size and motion"),
+        15 => Some("Other devices"),
+        16 => Some("Watched state"),
+        17 => Some("Trakt"),
+        13 => Some("Data"),
+        20 => Some("Profiles"),
+        21 => Some("Living room"),
+        22 => Some("Updates"),
         MODE_ROW => Some("Look"),
         HERO_AUTOPLAY_ROW => Some("Home banner"),
         PLAYER_ROW => Some("Video player"),
@@ -451,14 +448,12 @@ pub enum Section {
     Requests,
     Gateway,
     Servers,
-    Privacy,
-    Updates,
     About,
 }
 
 impl Section {
     /// Sidebar order.
-    pub const ALL: [Section; 12] = [
+    pub const ALL: [Section; 10] = [
         Section::General,
         Section::Appearance,
         Section::Home,
@@ -468,8 +463,6 @@ impl Section {
         Section::Requests,
         Section::Gateway,
         Section::Servers,
-        Section::Privacy,
-        Section::Updates,
         Section::About,
     ];
 
@@ -479,13 +472,11 @@ impl Section {
             Section::Appearance => "Appearance",
             Section::Home => "Home",
             Section::Playback => "Playback",
-            Section::Sources => "Sources & Servers",
+            Section::Sources => "Sources",
             Section::Sync => "Sync & Trakt",
             Section::Requests => "Requests",
             Section::Gateway => "Gateway",
             Section::Servers => "NOCTURNE Servers",
-            Section::Privacy => "Privacy & Data",
-            Section::Updates => "Updates",
             Section::About => "About",
         }
     }
@@ -493,7 +484,9 @@ impl Section {
     /// One sentence under the section title.
     pub fn blurb(self) -> &'static str {
         match self {
-            Section::General => "Who opens at launch and how NOCTURNE fits the room.",
+            Section::General => {
+                "Who opens at launch, how NOCTURNE fits the room, disk space and updates."
+            }
             Section::Appearance => {
                 "Light or dark, the accent colour, glass, poster size and how much the interface moves."
             }
@@ -506,8 +499,6 @@ impl Section {
             Section::Servers => {
                 "This computer's server and others you sign in to: downloads, library and requests."
             }
-            Section::Privacy => "What NOCTURNE keeps on this computer and what it may download.",
-            Section::Updates => "Whether NOCTURNE looks for a newer version.",
             Section::About => "Version, licence and where NOCTURNE comes from.",
         }
     }
@@ -515,12 +506,12 @@ impl Section {
     /// The rows of this section in display order.
     pub fn rows(self) -> &'static [usize] {
         match self {
-            Section::General => &[PROFILE_ROW, COUCH_ROW],
-            Section::Appearance => &[MODE_ROW, ACCENT_ROW, GLASS_ROW, 14, 16],
-            Section::Home => &[11, 12, 13, HERO_AUTOPLAY_ROW, HERO_INTERVAL_ROW, COMING_ROW],
-            Section::Playback => &[2, 3, 4, 5, 6, 7, PLAYER_ROW, 8, 9, 10],
-            Section::Sources => &[0, 17],
-            Section::Sync => &[1, 18, TRAKT_ROW, 20, 21],
+            Section::General => &[PROFILE_ROW, COUCH_ROW, 13, UPDATES_ROW],
+            Section::Appearance => &[MODE_ROW, ACCENT_ROW, GLASS_ROW, 12, 14],
+            Section::Home => &[9, 10, 11, HERO_AUTOPLAY_ROW, HERO_INTERVAL_ROW, COMING_ROW],
+            Section::Playback => &[2, 3, 4, 5, 6, 7, PLAYER_ROW, 8],
+            Section::Sources => &[0, 15],
+            Section::Sync => &[1, 16, TRAKT_ROW, 18, 19],
             Section::Requests => &[
                 SEERR_ROW,
                 SEERR_ALLOW_ROW,
@@ -540,8 +531,6 @@ impl Section {
                 GATEWAY_ANNOUNCE_ROW,
             ],
             Section::Servers => &[],
-            Section::Privacy => &[15],
-            Section::Updates => &[UPDATES_ROW],
             Section::About => &[],
         }
     }
@@ -636,8 +625,8 @@ const CACHE_MB: [u32; 5] = [128, 256, 512, 1024, 2048];
 /// Choices for the banner interval, seconds.
 pub const HERO_S: [u32; 5] = [5, 8, 10, 15, 30];
 const AHEAD_S: [u32; 6] = [60, 120, 180, 300, 600, 900];
-const REFILL_S: [u32; 5] = [30, 60, 120, 180, 300];
-const BUF_MB: [u32; 7] = [256, 512, 1024, 1536, 2048, 3072, 4096];
+/// The RAM cap of the read-ahead; a 4K remux reaches it before the seconds above.
+const BUFFER_MAX_MB: u64 = 1536;
 
 const SUB_MODES: [(SubPref, &str); 3] = [
     (SubPref::Off, "Off"),
@@ -674,9 +663,6 @@ const DENSITIES: [Density; 3] = [Density::Compact, Density::Comfortable, Density
 
 fn fmt_secs(v: u32) -> String {
     format!("{v} s")
-}
-fn fmt_gib(mb: u32) -> String {
-    format!("{:.1} GiB", mb as f64 / 1024.0)
 }
 fn fmt_mb(v: u32) -> String {
     format!("{v} MiB")
@@ -740,16 +726,6 @@ impl Settings {
                 "Buffer ahead",
                 "How much video to download ahead while playing.",
                 fmt_secs(self.buffer_ahead_secs),
-            ),
-            r(
-                "Refill below",
-                "Start downloading again once the buffer drops under this.",
-                fmt_secs(self.buffer_refill_secs),
-            ),
-            r(
-                "Max RAM buffer",
-                "Memory cap for the buffer. A 4K remux hits this cap before the seconds above.",
-                fmt_gib(self.buffer_max_mb),
             ),
             r(
                 "Continue watching",
@@ -981,14 +957,12 @@ impl Settings {
                 HdrMode::ALL.iter().position(|m| *m == self.hdr)?,
             ),
             8 => nums(&AHEAD_S, self.buffer_ahead_secs, fmt_secs),
-            9 => nums(&REFILL_S, self.buffer_refill_secs, fmt_secs),
-            10 => nums(&BUF_MB, self.buffer_max_mb, fmt_gib),
-            14 => (
+            12 => (
                 DENSITIES.iter().map(|d| format!("{d:?}")).collect(),
                 DENSITIES.iter().position(|d| *d == self.density)?,
             ),
-            15 => nums(&CACHE_MB, self.image_cache_mb, fmt_mb),
-            16 => (
+            13 => nums(&CACHE_MB, self.image_cache_mb, fmt_mb),
+            14 => (
                 MOTION.iter().map(|(_, n)| n.to_string()).collect(),
                 MOTION.iter().position(|(m, _)| *m == self.reduce_motion)?,
             ),
@@ -1036,16 +1010,9 @@ impl Settings {
             8 => {
                 self.buffer_ahead_secs = AHEAD_S.get(idx).copied().unwrap_or(self.buffer_ahead_secs)
             }
-            9 => {
-                self.buffer_refill_secs = REFILL_S
-                    .get(idx)
-                    .copied()
-                    .unwrap_or(self.buffer_refill_secs)
-            }
-            10 => self.buffer_max_mb = BUF_MB.get(idx).copied().unwrap_or(self.buffer_max_mb),
-            14 => self.density = DENSITIES.get(idx).copied().unwrap_or(self.density),
-            15 => self.image_cache_mb = CACHE_MB.get(idx).copied().unwrap_or(self.image_cache_mb),
-            16 => self.reduce_motion = MOTION.get(idx).map_or(self.reduce_motion, |(m, _)| *m),
+            12 => self.density = DENSITIES.get(idx).copied().unwrap_or(self.density),
+            13 => self.image_cache_mb = CACHE_MB.get(idx).copied().unwrap_or(self.image_cache_mb),
+            14 => self.reduce_motion = MOTION.get(idx).map_or(self.reduce_motion, |(m, _)| *m),
             MODE_ROW => self.mode = MODES.get(idx).map_or(self.mode, |(m, _)| *m),
             ACCENT_ROW => {
                 if let Some((name, _)) = ACCENTS.get(idx) {
@@ -1107,12 +1074,10 @@ impl Settings {
                 self.hdr = HdrMode::ALL[i];
             }
             8 => self.buffer_ahead_secs = step(&AHEAD_S, self.buffer_ahead_secs, 3, d),
-            9 => self.buffer_refill_secs = step(&REFILL_S, self.buffer_refill_secs, 2, d),
-            10 => self.buffer_max_mb = step(&BUF_MB, self.buffer_max_mb, 3, d),
-            11 => self.home_resume ^= true,
-            12 => self.home_next_up ^= true,
-            13 => self.home_latest ^= true,
-            14 => {
+            9 => self.home_resume ^= true,
+            10 => self.home_next_up ^= true,
+            11 => self.home_latest ^= true,
+            12 => {
                 use Density::*;
                 self.density = match (self.density, d) {
                     (Compact, 1) | (Spacious, -1) => Comfortable,
@@ -1120,17 +1085,17 @@ impl Settings {
                     _ => Compact,
                 }
             }
-            15 => self.image_cache_mb = step(&CACHE_MB, self.image_cache_mb, 2, d),
-            16 => {
+            13 => self.image_cache_mb = step(&CACHE_MB, self.image_cache_mb, 2, d),
+            14 => {
                 let i = MOTION.iter().position(|(m, _)| *m == self.reduce_motion);
                 let i = (i.unwrap_or(0) as i32 + d).rem_euclid(MOTION.len() as i32) as usize;
                 self.reduce_motion = MOTION[i].0;
             }
-            17 => self.remote_control ^= true,
-            18 => self.sync_watched ^= true,
-            19 => {} // opens the Trakt dialog (the app handles it)
-            20 => self.trakt_scrobble ^= true,
-            21 => self.trakt_history ^= true,
+            15 => self.remote_control ^= true,
+            16 => self.sync_watched ^= true,
+            17 => {} // opens the Trakt dialog (the app handles it)
+            18 => self.trakt_scrobble ^= true,
+            19 => self.trakt_history ^= true,
             UPDATES_ROW => self.check_updates ^= true,
             MODE_ROW => {
                 let i = MODES.iter().position(|(m, _)| *m == self.mode);
@@ -1231,8 +1196,9 @@ impl Settings {
     pub fn buffering(&self) -> Buffering {
         Buffering {
             high_secs: self.buffer_ahead_secs as f64,
-            low_secs: self.buffer_refill_secs as f64,
-            max_bytes: (self.buffer_max_mb as u64) << 20,
+            // Refill at two fifths of the read-ahead (the old default pair: 120 s of 300 s).
+            low_secs: (self.buffer_ahead_secs * 2 / 5) as f64,
+            max_bytes: BUFFER_MAX_MB << 20,
             ..Default::default()
         }
     }
@@ -1524,7 +1490,7 @@ mod tests {
         let (s, note) = Settings::load_report(&p);
         assert!(note.is_none(), "removed keys are not an error");
         assert!(s.allow_server_writes && !s.autoplay_next);
-        assert_eq!((s.version, s.mode, s.glass), (3, Mode::System, None));
+        assert_eq!((s.version, s.mode, s.glass), (VERSION, Mode::System, None));
         s.save_to(&p).unwrap();
         let text = std::fs::read_to_string(&p).unwrap();
         assert!(!text.contains("remote_css") && !text.contains("system_reduced"));
@@ -1547,9 +1513,9 @@ mod tests {
         let before = s.clone();
         s.cycle(TRAKT_ROW, 1); // opens a dialog, changes nothing
         assert_eq!(s, before);
+        s.cycle(16, 1);
         s.cycle(18, 1);
-        s.cycle(20, 1);
-        s.cycle(21, 1);
+        s.cycle(19, 1);
         assert!(s.sync_watched && s.trakt_scrobble && s.trakt_history);
         assert_eq!(s.rows()[PROFILE_ROW].label, "Default profile");
         assert_eq!(s.rows()[TRAKT_ROW].label, "Trakt account");
@@ -1649,7 +1615,7 @@ mod tests {
         s.cycle(1, 1);
         s.choose(2, 6); // English
         s.cycle(4, 1);
-        s.cycle(14, -1);
+        s.cycle(12, -1);
         s.cycle(8, 1);
         s.save_to(&p).unwrap();
         assert_eq!(Settings::load_from(&p), s);
@@ -1709,6 +1675,16 @@ mod tests {
     }
 
     #[test]
+    fn a_file_with_the_removed_buffer_keys_still_loads() {
+        let s: Settings = toml::from_str(
+            "version = 3\nbuffer_ahead_secs = 600\nbuffer_refill_secs = 30\nbuffer_max_mb = 4096\n",
+        )
+        .unwrap();
+        assert_eq!(s.buffer_ahead_secs, 600);
+        assert_eq!(s.buffering().low_secs, 240.0);
+    }
+
+    #[test]
     fn buffering_defaults_and_cycling() {
         let mut s = Settings::default();
         let b = s.buffering();
@@ -1717,9 +1693,11 @@ mod tests {
             (300.0, 120.0, 3 << 29)
         );
         s.cycle(8, 1);
-        s.cycle(10, -1);
         let b = s.buffering();
-        assert_eq!((b.high_secs, b.max_bytes), (600.0, 1024 << 20));
+        assert_eq!(
+            (b.high_secs, b.low_secs, b.max_bytes),
+            (600.0, 240.0, 3 << 29)
+        );
         s.buffer_ahead_secs = 77; // unknown value (hand-edited file) starts from the default slot
         s.cycle(8, 1);
         assert_eq!(s.buffer_ahead_secs, 600);
@@ -1741,22 +1719,22 @@ mod tests {
             s.cycle(4, 1);
         }
         assert_eq!(s.sub_mode, SubPref::Off);
-        s.cycle(14, 1);
+        s.cycle(12, 1);
         assert_eq!(s.density, Density::Spacious);
-        s.cycle(14, 1);
+        s.cycle(12, 1);
         assert_eq!(s.density, Density::Compact);
         s.cycle(99, 1); // out of range is a no-op
-        s.cycle(15, 1);
+        s.cycle(13, 1);
         assert_eq!(s.image_cache_mb, 1024);
-        s.cycle(15, -1);
-        s.cycle(15, -1);
+        s.cycle(13, -1);
+        s.cycle(13, -1);
         assert_eq!(s.image_cache_mb, 256);
     }
 
     #[test]
     fn choices_list_every_option_and_mark_the_current_one() {
         let mut s = Settings::default();
-        assert!(s.choices(0).is_none() && s.choices(13).is_none() && s.choices(99).is_none());
+        assert!(s.choices(0).is_none() && s.choices(11).is_none() && s.choices(99).is_none());
         let (l, at) = s.choices(2).unwrap();
         assert_eq!((l[0].as_str(), at, l.len()), ("Automatic", 0, 29));
         assert!(
@@ -1778,13 +1756,11 @@ mod tests {
         assert_eq!((l.len(), at), (3, 0));
         s.choose(4, 1);
         assert_eq!(s.sub_mode, SubPref::ForeignOnly);
-        s.choose(14, 2);
+        s.choose(12, 2);
         assert_eq!(s.density, Density::Spacious);
-        let (l, at) = s.choices(10).unwrap();
-        assert_eq!((l[at].as_str(), l.len()), ("1.5 GiB", 7));
         s.choose(8, 5);
         assert_eq!(s.buffer_ahead_secs, 900);
-        s.choose(15, 99); // out of range: no change
+        s.choose(13, 99); // out of range: no change
         assert_eq!(s.image_cache_mb, 512);
     }
 
@@ -1851,15 +1827,15 @@ mod tests {
         let mut s = Settings::default();
         assert_eq!(s.reduce_motion, ReduceMotion::System);
         assert!(s.reduce_motion.reduced(true) && !s.reduce_motion.reduced(false));
-        s.cycle(16, 1);
+        s.cycle(14, 1);
         assert!(s.reduce_motion.reduced(false), "On forces it");
-        s.cycle(16, 1);
+        s.cycle(14, 1);
         assert!(!s.reduce_motion.reduced(true), "Off forces motion");
-        s.cycle(16, 1);
+        s.cycle(14, 1);
         assert_eq!(s.reduce_motion, ReduceMotion::System);
-        s.choose(16, 1);
-        assert_eq!(s.rows()[16].value, "On");
-        assert_eq!(s.choices(16).unwrap().1, 1);
+        s.choose(14, 1);
+        assert_eq!(s.rows()[14].value, "On");
+        assert_eq!(s.choices(14).unwrap().1, 1);
         // Older files without the field load as System.
         let old: Settings = toml::from_str("version = 2\n").unwrap();
         assert_eq!(old.reduce_motion, ReduceMotion::System);
