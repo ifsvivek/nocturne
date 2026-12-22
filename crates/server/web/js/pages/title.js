@@ -1,13 +1,8 @@
-import { h, clear, kindLabel, art, table, act, confirm, dialog, qualityName, bytes, when, dateTime, toast } from "../ui.js";
+import { h, clear, kindLabel, art, table, act, confirm, dialog, qualityName, bytes, when, dateTime, toast, hero, shelf, wideCard, menu, empty } from "../ui.js";
 import { get, getOr, post, put, del, onEvent } from "../api.js";
+import { facts, episodeCode } from "./dashboard.js";
 
-function unitLabel(u, kind) {
-  if (kind === "series") {
-    if (u.season === null || u.season === undefined) return u.name;
-    return `S${String(u.season).padStart(2, "0")}E${String(u.episode ?? 0).padStart(2, "0")}`;
-  }
-  return u.year ? String(u.year) : "";
-}
+const seasonName = (s) => (s === 0 ? "Specials" : s < 0 ? "Other" : `Season ${s}`);
 
 /** Interactive search: every release with its decision, and a grab button. */
 async function releasesDialog(title, units) {
@@ -48,81 +43,97 @@ async function releasesDialog(title, units) {
 }
 
 export async function render(view, id) {
-  let detail;
-  let profiles = [];
-  let libraries = [];
+  let season = null;
 
   async function load() {
-    [detail, profiles, libraries] = await Promise.all([get(`/library/titles/${id}`), getOr("/library/profiles", []), getOr("/library/libraries", [])]);
+    const [detail, profiles, libraries] = await Promise.all([get(`/library/titles/${id}`), getOr("/library/profiles", []), getOr("/library/libraries", [])]);
     const t = detail.title;
     view.title(t.name);
     const profile = profiles.find((p) => p.id === t.profile);
     const library = libraries.find((l) => l.id === t.library);
     const have = detail.units.filter((u) => u.file).length;
+    const wanted = detail.units.filter((u) => u.monitored && !u.file).length;
     const size = detail.units.reduce((n, u) => n + (u.file ? u.file.size : 0), 0);
 
-    const btn = (label, fn, cls = "") => {
-      const b = h("button.btn", { type: "button", class: cls }, label);
+    const btn = (label, fn, spec = "button") => {
+      const b = h(spec, { type: "button" }, label);
       b.addEventListener("click", () => fn(b));
       return b;
     };
-    clear(view.actions,
-      btn("Search releases", () => releasesDialog(t, [])),
-      btn("Search wanted", (b) => act(b, () => post(`/library/titles/${id}/search`, { units: [] }), "Search started")),
-      btn("Refresh", (b) => act(b, async () => { await post(`/library/titles/${id}/refresh`); await load(); }, "Refreshed")),
-      btn("Refresh artwork", (b) => act(b, () => post(`/library/refresh?library=${t.library}`), "Refreshing artwork in the background")),
-      btn(t.monitored ? "Unmonitor" : "Monitor", (b) => act(b, async () => { await put(`/library/titles/${id}/monitor`, { monitored: !t.monitored, units: [] }); await load(); })),
-      btn("Remove", async (b) => {
-        if (!(await confirm("Stop managing this title?", "Its downloads are removed. Imported files stay where they are."))) return;
-        if (await act(b, () => del(`/library/titles/${id}`), "Removed") !== undefined) view.navigate("/library");
-      }, "danger"));
+    // One main button: what this title needs next.
+    const releases = (cls) => btn("Search releases", () => releasesDialog(t, []), `button.btn.big${cls}`);
+    const missing = (cls) => btn(wanted === 1 && t.kind !== "series" ? "Find it" : `Find ${wanted} missing`, (b) => act(b, () => post(`/library/titles/${id}/search`, { units: [] }), "Search started"), `button.btn.big${cls}`);
+    const actions = [
+      wanted ? [missing(".primary"), releases(".glass")] : releases(".primary"),
+      menu("More", [
+        wanted ? null : btn("Search wanted", (b) => act(b, () => post(`/library/titles/${id}/search`, { units: [] }), "Search started")),
+        btn("Refresh", (b) => act(b, async () => { await post(`/library/titles/${id}/refresh`); await load(); }, "Refreshed")),
+        btn("Refresh artwork", (b) => act(b, () => post(`/library/refresh?library=${t.library}`), "Refreshing artwork in the background")),
+        btn(t.monitored ? "Stop monitoring" : "Monitor", (b) => act(b, async () => { await put(`/library/titles/${id}/monitor`, { monitored: !t.monitored, units: [] }); await load(); })),
+        btn("Remove", async (b) => {
+          if (!(await confirm("Stop managing this title?", "Its downloads are removed. Imported files stay where they are.", "Remove"))) return;
+          if (await act(b, () => del(`/library/titles/${id}`), "Removed") !== undefined) view.navigate("/library");
+        }, "button.danger"),
+      ], { button: "btn big glass" }),
+    ];
+    const chipsRow = h("div.row", h("span.badge", { class: have === detail.units.length && have ? "ok" : "" }, t.kind === "movie" ? (have ? "On disk" : "Not on disk") : `${have} of ${detail.units.length} on disk`), t.monitored ? h("span.badge.ok", "Monitored") : h("span.badge", "Not monitored"));
+    view.hero(hero({ id, name: t.name, heading: "h1", kicker: kindLabel(t.kind), meta: [...facts(detail), chipsRow], plot: detail.about?.plot, actions }));
 
-    const ids = Object.entries(t.ids || {}).filter(([, v]) => v !== null && v !== undefined && v !== "");
-    const head = h("div.detail-head",
-      art(id, t.name),
-      h("div.stack",
-        h("div.row", h("span.badge", kindLabel(t.kind)), t.year ? h("span.badge", t.year) : null,
-          t.monitored ? h("span.badge.ok", "Monitored") : h("span.badge", "Unmonitored")),
-        h("dl.kv",
-          h("dt", "Profile"), h("dd", profile ? profile.name : `#${t.profile}`),
-          h("dt", "Library"), h("dd", library ? `${library.name} · ${library.root}` : `#${t.library}`),
-          h("dt", "Files"), h("dd", `${have} of ${detail.units.length} · ${bytes(size)}`),
-          h("dt", "Added"), h("dd", dateTime(t.added)),
-          ids.length ? [h("dt", "Ids"), h("dd.mono", ids.map(([k, v]) => `${k} ${v}`).join(" · "))] : null)));
-
-    const rows = detail.units.map((u) => {
-      const mon = h("input", { type: "checkbox", checked: u.monitored, "aria-label": `Monitor ${u.name}` });
+    /** One episode, film, album or book as a row: picture, name, state, search, monitor. */
+    const row = (u) => {
+      const mon = h("input", { type: "checkbox", role: "switch", checked: u.monitored, "aria-label": `Monitor ${u.name}` });
       mon.addEventListener("change", () => act(null, () => put(`/library/titles/${id}/monitor`, { monitored: mon.checked, units: [u.id] })));
-      const search = h("button.btn.small", { type: "button" }, "Search");
-      search.addEventListener("click", () => releasesDialog(t, [u.id]));
       const f = u.file;
-      return h("tr",
-        h("td", mon),
-        h("td.nowrap.mono", unitLabel(u, t.kind)),
-        h("td", t.kind === "series" && f ? h("div.row.nowrap", art(id, u.name, "frame", `units/${u.id}/thumb`), h("div", h("div", u.name))) : h("div", u.name), f ? h("div.release-title.faint.hide-narrow", { title: f.paths.join("\n") }, f.paths[0] || f.release) : null),
-        h("td.nowrap.hide-narrow.muted", u.air_date || ""),
-        h("td", f ? h("span.badge.ok", { title: f.found ? "Found in the library folder (never replaced or deleted)" : "Imported by NOCTURNE" }, `${f.found ? "On disk" : "Imported"} · ${qualityName(f.quality)}`) : h("span.badge", { class: u.monitored ? "warn" : "" }, u.monitored ? "Missing" : "Not wanted")),
-        h("td.num.hide-narrow", f ? bytes(f.size) : ""),
-        h("td.actions", search));
-    });
+      const label = t.kind === "series" ? `${u.episode ?? ""}. ${u.name}` : u.name;
+      const search = btn("Search", () => releasesDialog(t, [u.id]), "button.btn.small");
+      search.setAttribute("aria-label", `Search releases of ${u.name}`);
+      return h("li.media.episode",
+        t.kind === "music" || t.kind === "book" ? h("span") : art(id, u.name, "", t.kind === "series" ? `units/${u.id}/thumb` : "backdrop", "backdrop"),
+        h("div.what",
+          h("div.title", label),
+          h("div.muted.small", [t.kind === "series" ? episodeCode(u) : u.year, u.air_date, f ? bytes(f.size) : null].filter(Boolean).join(" · ")),
+          f ? h("div.release-title.faint.clip.hide-narrow", { title: f.paths.join("\n") }, f.paths[0] || f.release) : null,
+          h("div.row", f ? h("span.badge.ok", { title: f.found ? "Found in the library folder (never replaced or deleted)" : "Imported by NOCTURNE" }, `${f.found ? "On disk" : "Imported"}${f.quality && f.quality !== "unknown" ? ` · ${qualityName(f.quality)}` : ""}`) : h("span.badge", { class: u.monitored ? "warn" : "" }, u.monitored ? "Missing" : "Not wanted"))),
+        h("div.do", search, h("label.switch", { title: "Monitor: search for it while it is missing" }, mon)));
+    };
 
-    // Series: one table per season, newest first.
     let units;
-    if (t.kind === "series") {
+    if (t.kind === "series" && detail.units.length) {
       const seasons = new Map();
-      detail.units.forEach((u, i) => {
+      for (const u of detail.units) {
         const s = u.season ?? -1;
         if (!seasons.has(s)) seasons.set(s, []);
-        seasons.get(s).push(rows[i]);
+        seasons.get(s).push(u);
+      }
+      const order = [...seasons.keys()].sort((a, b) => b - a);
+      if (!seasons.has(season)) season = order[0];
+      const list = h("section", { "aria-live": "polite" });
+      const draw = () => clear(list, h("div.shelf-head", h("h2.rail-title", seasonName(season)), h("span.muted.small", `${seasons.get(season).filter((u) => u.file).length} of ${seasons.get(season).length} on disk`)), h("p"),
+        h("ul.media-list", seasons.get(season).sort((a, b) => (a.episode ?? 0) - (b.episode ?? 0)).map(row)));
+      const cards = order.map((s) => {
+        const us = seasons.get(s);
+        const pic = us.find((u) => u.file) || us[0];
+        const c = wideCard({ id, name: seasonName(s), tag: "button", picture: `units/${pic.id}/thumb`, sub: `${us.filter((u) => u.file).length} of ${us.length} on disk` });
+        c.type = "button";
+        c.addEventListener("click", () => { season = s; mark(); draw(); });
+        return [s, c];
       });
-      units = [...seasons.entries()].sort((a, b) => b[0] - a[0]).map(([s, r]) => h("section.stack",
-        h("h3", s === 0 ? "Specials" : s < 0 ? "Other" : `Season ${s}`),
-        table(["", "Episode", "Title", ["Aired", "hide-narrow"], "Status", ["Size", "num hide-narrow"], ""], r)));
+      const mark = () => cards.forEach(([s, c]) => c.setAttribute("aria-pressed", String(s === season)));
+      mark();
+      draw();
+      units = [order.length > 1 ? shelf("Seasons", cards.map(([, c]) => c), { wide: true }) : null, list];
     } else {
-      const what = { movie: "Movie", music: "Albums", book: "Books" }[t.kind];
-      units = [h("h3", what), table(["", "Year", "Title", ["Released", "hide-narrow"], "Status", ["Size", "num hide-narrow"], ""], rows, "No units yet: refresh to fetch them.")];
+      const what = { movie: "File", music: "Albums", book: "Books", series: "Episodes" }[t.kind];
+      const again = btn("Refresh", (b) => act(b, async () => { await post(`/library/titles/${id}/refresh`); await load(); }, "Refreshed"), "button.btn.primary");
+      units = [h("h2.rail-title", what), h("p"), detail.units.length ? h("ul.media-list", detail.units.map(row)) : empty("Nothing is listed yet. Refresh asks the metadata provider again.", again)];
     }
-    clear(view.body, h("div.hero", art(id, t.name, "backdrop", "backdrop"), head), h("div.stack", units));
+    const ids = Object.entries(t.ids || {}).filter(([, v]) => v !== null && v !== undefined && v !== "");
+    clear(view.body, units, h("section.card.server-line", h("h3", "About this title"), h("dl.kv",
+      h("dt", "Quality profile"), h("dd", profile ? profile.name : `#${t.profile}`),
+      h("dt", "Library"), h("dd", library ? [library.name, " ", h("span.url.muted", library.root)] : `#${t.library}`),
+      h("dt", "Files"), h("dd", `${have} of ${detail.units.length}, ${bytes(size)}`),
+      h("dt", "Added"), h("dd", dateTime(t.added)),
+      ids.length ? [h("dt", "Ids"), h("dd.mono", ids.map(([k, v]) => `${k} ${v}`).join(" · "))] : null)));
   }
   await load();
   return onEvent("title", (tid) => { if (String(tid) === String(id)) load().catch(() => {}); });
