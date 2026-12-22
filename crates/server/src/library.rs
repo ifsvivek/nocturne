@@ -1001,7 +1001,9 @@ impl Engine {
         Ok(())
     }
 
-    async fn refresh_all(&self, sh: &Shared) -> Res<()> {
+    async fn refresh_all(self: &Arc<Self>, sh: &Shared) -> Res<()> {
+        // Details and artwork of the library folders too, misses included: this job is an explicit refresh.
+        self.refresh_art_all(sh, true).await?;
         for t in sh
             .db
             .all::<Title>()?

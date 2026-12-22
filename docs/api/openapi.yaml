@@ -422,6 +422,15 @@ paths:
       responses:
         "200": {description: started}
         "404": {description: no such library}
+  /api/v1/library/refresh:
+    post:
+      x-permission: library.scan
+      summary: "Fetch details and artwork again in the background, for every library or one (`library`). Asks again whatever failed before (a title that found nothing, a poster that did not download), ignoring the retry backoff (1 h, 6 h, a day, then weekly) that scans keep. The refresh_metadata job and saving a TMDB key do the same. Never writes into a media folder: pictures go to the server's own online-art folder."
+      parameters:
+        - {name: library, in: query, required: false, schema: {type: integer}}
+      responses:
+        "200": {description: started}
+        "404": {description: no such library}
   /api/v1/library/unmatched:
     get:
       x-permission: library.manage

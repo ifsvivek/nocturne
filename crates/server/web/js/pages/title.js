@@ -70,6 +70,7 @@ export async function render(view, id) {
       btn("Search releases", () => releasesDialog(t, [])),
       btn("Search wanted", (b) => act(b, () => post(`/library/titles/${id}/search`, { units: [] }), "Search started")),
       btn("Refresh", (b) => act(b, async () => { await post(`/library/titles/${id}/refresh`); await load(); }, "Refreshed")),
+      btn("Refresh artwork", (b) => act(b, () => post(`/library/refresh?library=${t.library}`), "Refreshing artwork in the background")),
       btn(t.monitored ? "Unmonitor" : "Monitor", (b) => act(b, async () => { await put(`/library/titles/${id}/monitor`, { monitored: !t.monitored, units: [] }); await load(); })),
       btn("Remove", async (b) => {
         if (!(await confirm("Stop managing this title?", "Its downloads are removed. Imported files stay where they are."))) return;
