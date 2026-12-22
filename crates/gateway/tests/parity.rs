@@ -22,7 +22,7 @@ const MAX_MISSING_CLIENT_OPS: usize = 31;
 /// BaseItemDto fields the code never mentions. Lower when a field is added.
 /// GET operations that are routed but answer 4xx or 5xx for the fixture. Lower when fixed.
 const MAX_FAILING_GETS: usize = 13; // name detail routes and /UserImage answer 404 for the fixture (no server, no picture): 5 + 2 more than before; Items/Root fixed (-2)
-const MAX_NEVER_FIELDS: usize = 96;
+const MAX_NEVER_FIELDS: usize = 73;
 
 const ROUTES: &str = include_str!("data/jellyfin-routes.tsv");
 const FIELDS: &str = include_str!("data/jellyfin-fields.tsv");
