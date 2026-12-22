@@ -89,14 +89,14 @@ struct Target1 {
     member: String,
 }
 
-async fn target(st: &State, item: &str) -> Result<Target1, Response> {
+async fn target(st: &State, item: &str) -> Result<Target1, Box<Response>> {
     if !may_manage() {
-        return Err(status(
+        return Err(Box::new(status(
             StatusCode::FORBIDDEN,
             "Subtitles are managed by the server's administrators",
-        ));
+        )));
     }
-    let nf = || status(StatusCode::NOT_FOUND, "");
+    let nf = || Box::new(status(StatusCode::NOT_FOUND, ""));
     let (gid, members): (Gid, _) = st.ids.resolve_str(item).ok_or_else(nf)?;
     // Hidden from this account (parental limit, tags): the same answer as a missing item.
     crate::items::detail(st, gid, None).await.ok_or_else(nf)?;
@@ -177,7 +177,7 @@ fn info(p: &dyn Provider, h: &Hit) -> Value {
 async fn search(St(st): St<State>, Path((item, lang)): Path<(String, String)>) -> Response {
     let t = match target(&st, &item).await {
         Ok(t) => t,
-        Err(r) => return r,
+        Err(r) => return *r,
     };
     let slot = st.ext::<Slot>();
     let Some(p) = slot.get().filter(|p| p.can_search()) else {
@@ -230,7 +230,7 @@ pub fn file_name(h: &Hit, taken: &[std::path::PathBuf]) -> String {
 async fn download(St(st): St<State>, Path((item, id)): Path<(String, String)>) -> Response {
     let t = match target(&st, &item).await {
         Ok(t) => t,
-        Err(r) => return r,
+        Err(r) => return *r,
     };
     let slot = st.ext::<Slot>();
     let Some(p) = slot.get().filter(|p| p.can_search()) else {
@@ -295,7 +295,7 @@ async fn fetch(St(st): St<State>, Path(id): Path<String>) -> Response {
 async fn remove(St(st): St<State>, Path((item, index)): Path<(String, u32)>) -> Response {
     let t = match target(&st, &item).await {
         Ok(t) => t,
-        Err(r) => return r,
+        Err(r) => return *r,
     };
     let Some((_, media)) = crate::transcode::resolve(&st, t.src, &t.member).await else {
         return status(StatusCode::NOT_FOUND, "");
