@@ -80,6 +80,11 @@ impl Module for Library {
             .delete("/titles/{id}", LibraryManage, remove_title)
             .get("/titles/{id}/poster", LibraryManage, crate::art::poster)
             .get("/titles/{id}/backdrop", LibraryManage, crate::art::backdrop)
+            .get(
+                "/titles/{id}/units/{unit}/thumb",
+                LibraryManage,
+                crate::art::thumb,
+            )
             .post("/titles/{id}/refresh", LibraryScan, refresh)
             .put("/titles/{id}/monitor", LibraryManage, monitor)
             .post("/titles/{id}/search", LibraryManage, search)

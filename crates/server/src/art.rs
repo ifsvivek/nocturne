@@ -1,4 +1,4 @@
-//! Posters and backdrops of monitored titles for the dashboard (`GET /library/titles/{id}/poster|backdrop`). They come only from the library's own index (`online-art/` of its index directory) or from the library folder itself (a sidecar `poster.jpg`), read-only, canonical-path checked, image files only.
+//! Posters, backdrops and episode thumbnails of monitored titles for the dashboard (`GET /library/titles/{id}/poster|backdrop`). They come only from the library's own index (`online-art/` of its index directory) or from the library folder itself (a sidecar `poster.jpg`), read-only, canonical-path checked, image files only.
 use crate::api::ApiErr;
 use crate::scan::{index_dir, title_dir};
 use crate::state::Shared;
@@ -24,6 +24,8 @@ struct Art {
 /// The artwork of one library's index by title folder and by provider id, rebuilt when the index files change.
 #[derive(Default)]
 struct Map {
+    /// An episode file's thumbnail.
+    by_file: HashMap<PathBuf, PathBuf>,
     by_dir: HashMap<PathBuf, Art>,
     by_id: HashMap<String, Art>,
 }
@@ -47,6 +49,7 @@ fn build(sh: &Shared, lib: &Library) -> Map {
     let Ok(l) = nocturne_local::Library::open(index_dir(sh, lib.id)) else {
         return m;
     };
+    let mut files = HashMap::new();
     let mut put = |dir: PathBuf, ids: &nocturne_local::ProviderIds, a: &nocturne_local::Art| {
         let art = Art {
             poster: a.poster.clone(),
@@ -70,22 +73,29 @@ fn build(sh: &Shared, lib: &Library) -> Map {
         }
         MediaKind::Series => {
             for s in l.series() {
+                let mut first = true;
                 for n in &s.seasons {
-                    if let Some(v) = l.episodes(&s.show, *n).first() {
-                        put(title_dir(&lib.root, &v.path, true), &s.ids, &s.art);
-                        break;
+                    for v in l.episodes(&s.show, *n) {
+                        if let Some(p) = v.art.poster {
+                            files.insert(v.path.clone(), p);
+                        }
+                        if first {
+                            put(title_dir(&lib.root, &v.path, true), &s.ids, &s.art);
+                            first = false;
+                        }
                     }
                 }
             }
         }
         MediaKind::Music | MediaKind::Book => {}
     }
+    m.by_file = files;
     m
 }
 
 fn map(sh: &Shared, lib: &Library) -> Arc<Map> {
     let d = index_dir(sh, lib.id);
-    let stamp = ["index.json", "online.json", "overrides.json"]
+    let stamp = ["index.json", "online.json", "overrides.json", "thumbs.json"]
         .iter()
         .filter_map(|f| std::fs::metadata(d.join(f)).and_then(|m| m.modified()).ok())
         .max();
@@ -104,7 +114,11 @@ fn map(sh: &Shared, lib: &Library) -> Arc<Map> {
 fn safe(sh: &Shared, lib: &Library, p: &std::path::Path) -> Option<PathBuf> {
     let canon = std::fs::canonicalize(p).ok()?;
     let ok = |root: PathBuf| std::fs::canonicalize(root).is_ok_and(|r| canon.starts_with(r));
-    if !(ok(index_dir(sh, lib.id).join("online-art")) || ok(lib.root.clone())) {
+    let idx = index_dir(sh, lib.id);
+    if !(ok(idx.join("online-art"))
+        || ok(idx.join(nocturne_local::thumbs::DIR))
+        || ok(lib.root.clone()))
+    {
         return None;
     }
     mime(&canon)?;
@@ -147,15 +161,40 @@ fn find(sh: &Shared, id: u64, backdrop: bool) -> Result<PathBuf, ApiErr> {
         .ok_or_else(ApiErr::not_found)
 }
 
-async fn serve(
-    sh: Shared,
-    id: u64,
-    headers: HeaderMap,
-    backdrop: bool,
-) -> Result<Response, ApiErr> {
-    let path = tokio::task::spawn_blocking(move || find(&sh, id, backdrop))
-        .await
-        .map_err(|e| ApiErr::bad(e.to_string()))??;
+/// The thumbnail of one episode (a unit of a series): the provider's, else the one cut from the file.
+fn find_thumb(sh: &Shared, id: u64, unit: u64) -> Result<PathBuf, ApiErr> {
+    let t = sh.db.get::<Title>(id)?.ok_or_else(ApiErr::not_found)?;
+    let lib = sh
+        .db
+        .get::<Library>(t.library)?
+        .ok_or_else(ApiErr::not_found)?;
+    let u = sh
+        .db
+        .get::<Unit>(unit)?
+        .filter(|u| u.title == id)
+        .ok_or_else(ApiErr::not_found)?;
+    let m = map(sh, &lib);
+    u.file
+        .into_iter()
+        .flat_map(|f| f.paths)
+        .find_map(|p| m.by_file.get(&p).and_then(|a| safe(sh, &lib, a)))
+        .ok_or_else(ApiErr::not_found)
+}
+
+enum Which {
+    Poster,
+    Backdrop,
+    Thumb(u64),
+}
+
+async fn serve(sh: Shared, id: u64, headers: HeaderMap, which: Which) -> Result<Response, ApiErr> {
+    let path = tokio::task::spawn_blocking(move || match which {
+        Which::Poster => find(&sh, id, false),
+        Which::Backdrop => find(&sh, id, true),
+        Which::Thumb(u) => find_thumb(&sh, id, u),
+    })
+    .await
+    .map_err(|e| ApiErr::bad(e.to_string()))??;
     let meta = std::fs::metadata(&path).map_err(|_| ApiErr::not_found())?;
     let secs = meta
         .modified()
@@ -193,7 +232,7 @@ pub async fn poster(
     Path(id): Path<u64>,
     headers: HeaderMap,
 ) -> Result<Response, ApiErr> {
-    serve(sh, id, headers, false).await
+    serve(sh, id, headers, Which::Poster).await
 }
 
 pub async fn backdrop(
@@ -201,5 +240,13 @@ pub async fn backdrop(
     Path(id): Path<u64>,
     headers: HeaderMap,
 ) -> Result<Response, ApiErr> {
-    serve(sh, id, headers, true).await
+    serve(sh, id, headers, Which::Backdrop).await
+}
+
+pub async fn thumb(
+    State(sh): State<Shared>,
+    Path((id, unit)): Path<(u64, u64)>,
+    headers: HeaderMap,
+) -> Result<Response, ApiErr> {
+    serve(sh, id, headers, Which::Thumb(unit)).await
 }

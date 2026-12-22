@@ -40,6 +40,30 @@ pub struct Switch {
     pub enabled: bool,
 }
 
+/// `[library]`: the library manager's switch and its picture generation.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LibraryConfig {
+    pub enabled: bool,
+    /// Cut a frame from videos with no picture of their own (episode thumbnails, movie and show backdrops) with ffmpeg, at the lowest priority, after scans. Uses CPU.
+    pub generate_thumbnails: bool,
+    /// How many ffmpeg processes cut pictures at once (at least 1).
+    pub thumbnail_jobs: u32,
+    /// Most disk the generated pictures may take in MB, across libraries; 0 = no limit.
+    pub thumbnail_budget_mb: u32,
+}
+
+impl Default for LibraryConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            generate_thumbnails: true,
+            thumbnail_jobs: 1,
+            thumbnail_budget_mb: 2048,
+        }
+    }
+}
+
 /// What happens to a torrent once it is downloaded and imported.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -138,7 +162,7 @@ pub struct ServerConfig {
     pub version: u32,
     pub http: HttpConfig,
     /// The library manager: libraries, profiles, indexers, monitored titles, search, import, scheduled jobs.
-    pub library: Switch,
+    pub library: LibraryConfig,
     pub downloads: DownloadsConfig,
     pub requests: RequestsConfig,
     /// The sections of the other modules (`[gateway]`, `[tunnel]`, `[discovery]`, `[storage]`, ...), each owned and typed by its module: read with [`ServerConfig::section`], write with [`ServerConfig::set_section`]. Unknown sections survive a load and save untouched.
@@ -151,7 +175,7 @@ impl Default for ServerConfig {
         Self {
             version: CONFIG_VERSION,
             http: HttpConfig::default(),
-            library: Switch::default(),
+            library: LibraryConfig::default(),
             downloads: DownloadsConfig::default(),
             requests: RequestsConfig::default(),
             sections: toml::Table::new(),
@@ -589,15 +613,18 @@ pub enum Job {
     RefreshMetadata,
     /// Scan every library folder for files already there (read-only) and match them to titles.
     LibraryScan,
+    /// Cut frames from videos that have no picture ([`LibraryConfig::generate_thumbnails`]).
+    GenerateThumbnails,
 }
 
 impl Job {
-    pub const ALL: [Job; 5] = [
+    pub const ALL: [Job; 6] = [
         Job::RssSync,
         Job::MissingSearch,
         Job::UpgradeSearch,
         Job::RefreshMetadata,
         Job::LibraryScan,
+        Job::GenerateThumbnails,
     ];
 
     /// Seconds between runs.
@@ -607,7 +634,7 @@ impl Job {
             Job::MissingSearch => 24 * 3600,
             Job::UpgradeSearch => 24 * 3600,
             Job::RefreshMetadata => 12 * 3600,
-            Job::LibraryScan => 6 * 3600,
+            Job::LibraryScan | Job::GenerateThumbnails => 6 * 3600,
         }
     }
 
@@ -616,7 +643,10 @@ impl Job {
         match last {
             Some(l) => now >= l.saturating_add(self.interval()),
             None => match self {
-                Job::RssSync | Job::RefreshMetadata | Job::LibraryScan => true,
+                Job::RssSync
+                | Job::RefreshMetadata
+                | Job::LibraryScan
+                | Job::GenerateThumbnails => true,
                 _ => now >= started + Job::RssSync.interval(),
             },
         }
@@ -629,6 +659,9 @@ pub struct JobInfo {
     pub last_run: Option<u64>,
     pub next_run: u64,
     pub running: bool,
+    /// Done and total while a job that counts its work runs (the thumbnail job).
+    #[serde(default)]
+    pub progress: Option<(u64, u64)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

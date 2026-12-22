@@ -15,6 +15,7 @@ pub mod online;
 pub mod probe;
 mod scan;
 mod store;
+pub mod thumbs;
 
 pub use naming::Parsed;
 pub use online::{Candidate, OnlineMeta, Person, Target, TargetKind};
@@ -378,6 +379,8 @@ pub struct Library {
     overrides: Overrides,
     state: States,
     online: online::OnlineStore,
+    /// File names in `thumbs/` (see [`thumbs`]), read when the library is opened.
+    thumbs: std::collections::HashSet<String>,
 }
 
 impl Library {
@@ -392,6 +395,7 @@ impl Library {
             overrides: store::load(&dir.join("overrides.json"))?.unwrap_or_default(),
             state: store::load(&dir.join("state.json"))?.unwrap_or_default(),
             online: Library::load_online(&dir)?,
+            thumbs: thumbs::list(&dir),
             dir,
             index,
         };
@@ -506,6 +510,98 @@ impl Library {
     }
 
     fn make_view(&self, it: &Item) -> View {
+        let mut v = self.make_view_raw(it);
+        self.generated(&mut v, it);
+        v
+    }
+
+    /// The last fallback: a frame cut from the video ([`thumbs`]) for an episode with no picture and a movie with no backdrop.
+    fn generated(&self, v: &mut View, it: &Item) {
+        if self.thumbs.is_empty() {
+            return;
+        }
+        match v.kind {
+            Kind::Episode if v.art.poster.is_none() => v.art.poster = self.thumb(it, false),
+            Kind::Movie if v.art.backdrop.is_none() => v.art.backdrop = self.thumb(it, true),
+            _ => {}
+        }
+    }
+
+    fn thumb(&self, it: &Item, backdrop: bool) -> Option<PathBuf> {
+        let n = thumbs::file_name(&thumbs::key(&it.path, it.size, it.mtime_ns), backdrop);
+        self.thumbs
+            .contains(&n)
+            .then(|| self.dir.join(thumbs::DIR).join(n))
+    }
+
+    fn is_generated(&self, p: &Option<PathBuf>) -> bool {
+        p.as_ref()
+            .is_none_or(|p| p.starts_with(self.dir.join(thumbs::DIR)))
+    }
+
+    /// The episode of a show that stands for it: the first of the first real season.
+    fn show_rep<'a>(eps: &[(View, &'a Item)]) -> Option<&'a Item> {
+        eps.iter()
+            .min_by_key(|(v, _)| (v.season.unwrap_or(0) == 0, v.season, v.episode, v.id.0))
+            .map(|(_, it)| *it)
+    }
+
+    /// The pictures worth cutting: an episode with no thumbnail of its own, a movie or show with no backdrop, files that are present. Pictures already cut are listed too (the caller skips them); `thumbs()` tells which.
+    pub fn thumb_jobs(&self) -> Vec<thumbs::Job> {
+        let job = |it: &Item, backdrop| thumbs::Job {
+            key: thumbs::key(&it.path, it.size, it.mtime_ns),
+            path: it.path.clone(),
+            backdrop,
+            runtime_secs: it.probe.as_ref().and_then(|p| p.runtime_secs),
+        };
+        let mut out = vec![];
+        for (v, it) in self.live() {
+            if it.media != Media::Video || it.unavailable {
+                continue;
+            }
+            match v.kind {
+                Kind::Episode if self.is_generated(&v.art.poster) => out.push(job(it, false)),
+                Kind::Movie if self.is_generated(&v.art.backdrop) => out.push(job(it, true)),
+                _ => {}
+            }
+        }
+        let live = self.live();
+        for s in self.series() {
+            if !self.is_generated(&s.art.backdrop) {
+                continue;
+            }
+            let key = fold(&s.show);
+            let eps: Vec<(View, &Item)> = live
+                .iter()
+                .filter(|(v, _)| {
+                    v.kind == Kind::Episode && v.show.as_deref().is_some_and(|x| fold(x) == key)
+                })
+                .map(|(v, it)| (v.clone(), *it))
+                .collect();
+            if let Some(it) =
+                Self::show_rep(&eps).filter(|it| it.media == Media::Video && !it.unavailable)
+            {
+                out.push(job(it, true));
+            }
+        }
+        out
+    }
+
+    /// The keys of every indexed file, present or not: a picture whose key is not here belongs to nothing.
+    pub fn item_keys(&self) -> std::collections::HashSet<String> {
+        self.index
+            .items
+            .iter()
+            .map(|i| thumbs::key(&i.path, i.size, i.mtime_ns))
+            .collect()
+    }
+
+    /// The folder generated pictures live in (it may not exist yet).
+    pub fn thumbs_dir(&self) -> PathBuf {
+        self.dir.join(thumbs::DIR)
+    }
+
+    fn make_view_raw(&self, it: &Item) -> View {
         let mut v = View {
             id: it.id,
             kind: Kind::Unmatched,
@@ -798,6 +894,12 @@ impl Library {
                     art.poster = art.poster.take().or(a.poster);
                     art.backdrop = art.backdrop.take().or(a.backdrop);
                     art.logo = art.logo.take().or(a.logo);
+                }
+                if art.backdrop.is_none()
+                    && !self.thumbs.is_empty()
+                    && let Some(it) = Self::show_rep(&eps)
+                {
+                    art.backdrop = self.thumb(it, true);
                 }
                 let mut seasons: Vec<u32> = eps.iter().filter_map(|(v, _)| v.season).collect();
                 seasons.sort_unstable();

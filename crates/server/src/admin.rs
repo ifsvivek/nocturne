@@ -1059,6 +1059,10 @@ fn job_name(j: Job) -> (&'static str, &'static str) {
             "Refresh metadata",
             "Episode, album and book lists from the metadata providers.",
         ),
+        Job::GenerateThumbnails => (
+            "Generate thumbnails",
+            "Cuts a frame from videos that have no picture: episode thumbnails and backdrops (uses CPU at the lowest priority).",
+        ),
     }
 }
 
@@ -1079,6 +1083,7 @@ async fn tasks(State(sh): State<Shared>) -> ApiResult<Vec<Value>> {
             "id": id, "name": name, "description": desc, "group": "Library manager",
             "available": lib.is_some(),
             "running": info.as_ref().is_some_and(|i| i.running),
+            "progress": info.as_ref().and_then(|i| i.progress),
             "last_run": info.as_ref().and_then(|i| i.last_run).or(l.as_ref().map(|x| x.0)),
             "next_run": info.as_ref().map(|i| i.next_run),
             "last_result": l.map(|x| x.1),

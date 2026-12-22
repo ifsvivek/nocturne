@@ -15,7 +15,7 @@ export async function render(view) {
       });
       return h("tr",
         h("td", h("strong", t.name), h("br"), h("span.muted.small", t.description)),
-        h("td.muted", t.running ? "now" : when(t.last_run)),
+        h("td.muted", t.running ? (t.progress ? `${t.progress[0]} of ${t.progress[1]}` : "now") : when(t.last_run)),
         h("td.muted.hide-narrow", t.next_run ? when(t.next_run) : "on demand"),
         h("td.wrap-any", t.last_result ? h("span", { class: /fail|error|cannot/i.test(t.last_result) ? "danger-text" : "muted" }, t.last_result) : h("span.faint", "–")),
         h("td.actions", run));
@@ -30,5 +30,7 @@ export async function render(view) {
         table(["Task", "Last run", ["Next run", "hide-narrow"], "Last result", ""], rows("Server"))));
   }
   await load();
-  return onEvent("job", () => load().catch(() => {}));
+  let wait = null; // progress events come per file: refresh at most every 2 s
+  const stop = [onEvent("job", () => load().catch(() => {})), onEvent("module", (m) => { if (m?.kind === "thumbnails" && !wait) wait = setTimeout(() => { wait = null; load().catch(() => {}); }, 2000); })];
+  return () => stop.forEach((f) => f && f());
 }

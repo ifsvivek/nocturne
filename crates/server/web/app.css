@@ -227,6 +227,7 @@ progress::-moz-progress-bar { background: var(--accent); border-radius: 3px; }
 .art.has-img { font-size: 0; }
 .art.thumb { width: 36px; flex: none; aspect-ratio: 2 / 3; border-radius: var(--r-xs); border: 1px solid var(--hairline); background: var(--raised) linear-gradient(160deg, var(--initial-tint), transparent 70%); display: grid; place-items: center; font-size: 14px; font-weight: 700; color: var(--accent-text); }
 .art.thumb.has-img { font-size: 0; }
+.art.frame { width: 96px; flex: none; aspect-ratio: 16 / 9; border-radius: var(--r-xs); border: 1px solid var(--hairline); background: var(--raised); display: grid; place-items: center; font-size: 0; }
 .art.tiny { display: inline-block; width: 14px; flex: none; aspect-ratio: 2 / 3; border-radius: 2px; background: var(--initial-tint); font-size: 0; vertical-align: middle; margin-right: var(--s1); }
 .row.nowrap { flex-wrap: nowrap; }
 .grow { flex: 1; min-width: 0; }
