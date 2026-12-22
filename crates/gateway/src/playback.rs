@@ -178,6 +178,16 @@ async fn playback_info(
             sources.extend(local_sources(&st, &rwv, gid, &m.id, tok.as_deref(), multi, &lc).await);
         }
     }
+    // The version the client asked for goes first.
+    let asked = q
+        .get("MediaSourceId")
+        .or(body_json["MediaSourceId"].as_str())
+        .filter(|m| !m.is_empty())
+        .and_then(|m| st.ids.resolve_str(m))
+        .map(|(g, _)| g.to_string());
+    if let Some(a) = asked {
+        sources.sort_by_key(|s| s["Id"].as_str() != Some(a.as_str()));
+    }
     if sources.is_empty() {
         return StatusCode::NOT_FOUND.into_response();
     }
@@ -237,12 +247,54 @@ struct LocalCall<'a> {
     device_id: &'a str,
 }
 
-/// A local copy's media source: with its probed streams when ffprobe is there.
+/// A local copy's media sources: one per version of the file (the item's own, the best, first), each with its own probed streams, size and bitrate. A film in parts offers its first part: the parts after it are items of their own ([`local_dto::parts_of`]).
 async fn local_sources(
     st: &State,
     rwv: &Rw,
     gid: Gid,
     member: &str,
+    tok: Option<&str>,
+    multi: bool,
+    lc: &LocalCall<'_>,
+) -> Vec<Value> {
+    let Some(src) = local_dto::parse_member(member).map(|t| local_dto::src_of(&t)) else {
+        return vec![];
+    };
+    let (st2, m) = (st.clone(), member.to_string());
+    let versions: Vec<(String, Option<String>)> = tokio::task::spawn_blocking(move || {
+        local_dto::with_lib(&st2, src, |lib| match local_dto::parse_member(&m) {
+            Some(local_dto::Target::File(_, lid)) => lib
+                .versions(lid)
+                .into_iter()
+                .map(|v| (local_dto::item_id(src, v.id), v.name))
+                .collect(),
+            _ => vec![],
+        })
+    })
+    .await
+    .ok()
+    .flatten()
+    .unwrap_or_default();
+    let versions = if versions.is_empty() {
+        vec![(member.to_string(), None)]
+    } else {
+        versions
+    };
+    let mut out = vec![];
+    for (file, name) in versions {
+        out.extend(local_source(st, rwv, gid, &file, name.as_deref(), tok, multi, lc).await);
+    }
+    out
+}
+
+/// One file's media source.
+#[allow(clippy::too_many_arguments)]
+async fn local_source(
+    st: &State,
+    rwv: &Rw,
+    gid: Gid,
+    member: &str,
+    name: Option<&str>,
     tok: Option<&str>,
     multi: bool,
     lc: &LocalCall<'_>,
@@ -269,8 +321,8 @@ async fn local_sources(
     if let Some((_, media)) = tc::resolve(st, src, member).await {
         let can = st.cfg().can_transcode();
         let d = tc::decide(&media, lc.want, can);
-        // No name: the file name is not for clients (a merged item gets the source label).
-        let mut s = tc::source_json(member, "", &media, &d, &lc.want.profile);
+        // The file name is not for clients: a version has its tag, else a merged item gets the source label.
+        let mut s = tc::source_json(member, name.unwrap_or(""), &media, &d, &lc.want.profile);
         let l = label();
         rewrite_source(&mut s, &c, multi.then_some(l.as_str()));
         let msid = s["Id"].as_str().unwrap_or("").to_string();
@@ -314,7 +366,12 @@ async fn local_sources(
     dto.and_then(|d| d["MediaSources"].as_array().cloned())
         .unwrap_or_default()
         .into_iter()
+        // The item's detail lists every version; this call is for one file.
+        .filter(|s| s["Id"] == member)
         .map(|mut s| {
+            if let Some(n) = name {
+                s["Name"] = n.into();
+            }
             rewrite_source(&mut s, &c, multi.then_some(label.as_str()));
             // Not probed here, so the subtitle route cannot serve its streams either.
             direct_urls(&mut s, gid, tok, &lc.want.profile, false);

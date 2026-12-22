@@ -2,9 +2,10 @@
 //! Item-bound lists are the server's own answer for an item of a server and an empty list for a local item. Nothing here transcodes or writes.
 //! Behaviour and API shapes follow the Jellyfin OpenAPI document; no code is taken from Jellyfin.
 use crate::auth::{iso, unix_now};
-use crate::idmap::{Gid, key_merge};
+use crate::idmap::{Gid, Member, key_merge};
 use crate::items::{self, client_token, json_out};
 use crate::lists::{Query, enc, encode_query};
+use crate::local_dto;
 use crate::server::{Access, Routes};
 use crate::state::State;
 use axum::Json;
@@ -81,6 +82,102 @@ async fn fonts() -> Json<Value> {
     Json(json!([]))
 }
 
+/// The typed children of a local item (`f` builds them in the library), as finished DTOs. `None` when the item has no local copy.
+async fn local_list<F>(
+    st: &State,
+    members: &[Member],
+    tok: Option<&str>,
+    f: F,
+) -> Option<Vec<Value>>
+where
+    F: FnOnce(&nocturne_local::Library, &str, &local_dto::Ctx<'_>) -> Vec<Value> + Send + 'static,
+{
+    let m = members.iter().find(|m| m.source == local_dto::SRC)?;
+    let src = local_dto::src_of(&local_dto::parse_member(&m.id)?);
+    let l = items::locals(st).into_iter().find(|l| l.id == src)?;
+    let (st2, id, server_id) = (st.clone(), m.id.clone(), items::rw(st).server_id);
+    let list = tokio::task::spawn_blocking(move || {
+        let h = items::hub(&st2);
+        local_dto::with_lib(&st2, src, |lib| {
+            let cx = local_dto::Ctx {
+                ids: &st2.ids,
+                alias: &h.alias,
+                server_id: &server_id,
+                src,
+            };
+            f(&*lib, &id, &cx)
+        })
+    })
+    .await
+    .ok()
+    .flatten()?;
+    let entries = list
+        .into_iter()
+        .filter_map(|d| items::local_entry(&l, d))
+        .collect();
+    Some(items::finish(st, items::singles(entries), tok))
+}
+
+/// What an item-bound list route answers for a local item: its extras, trailers, theme media and further parts. `None` for a route that has nothing local.
+pub async fn local_answer(
+    st: &State,
+    gid: Gid,
+    members: &[Member],
+    tail: &str,
+    tok: Option<&str>,
+) -> Option<Value> {
+    let owner = gid.to_string();
+    let result = |v: Vec<Value>| {
+        let n = v.len();
+        json!({"Items": v, "TotalRecordCount": n, "StartIndex": 0, "OwnerId": owner})
+    };
+    if tail == "AdditionalParts" {
+        let parts = local_list(st, members, tok, local_dto::parts_of).await?;
+        let n = parts.len();
+        return Some(json!({"Items": parts, "TotalRecordCount": n, "StartIndex": 0}));
+    }
+    if !matches!(
+        tail,
+        "SpecialFeatures" | "LocalTrailers" | "ThemeSongs" | "ThemeVideos" | "ThemeMedia"
+    ) {
+        return None;
+    }
+    let all = local_list(st, members, tok, local_dto::extras_of)
+        .await
+        .unwrap_or_default();
+    let of = |keep: &dyn Fn(&str) -> bool| -> Vec<Value> {
+        all.iter()
+            .filter(|d| keep(d["ExtraType"].as_str().unwrap_or("")))
+            .cloned()
+            .collect()
+    };
+    Some(match tail {
+        "SpecialFeatures" => Value::Array(of(&|t| {
+            !matches!(t, "Trailer" | "ThemeSong" | "ThemeVideo")
+        })),
+        "LocalTrailers" => Value::Array(of(&|t| t == "Trailer")),
+        "ThemeSongs" => result(of(&|t| t == "ThemeSong")),
+        "ThemeVideos" => result(of(&|t| t == "ThemeVideo")),
+        _ => json!({
+            "ThemeVideosResult": result(of(&|t| t == "ThemeVideo")),
+            "ThemeSongsResult": result(of(&|t| t == "ThemeSong")),
+            "SoundtrackSongsResult": result(vec![]),
+        }),
+    })
+}
+
+/// `GET /Items/{id}/Specials`: the extras that are neither trailers nor theme media (the same list as `SpecialFeatures`).
+async fn specials(St(st): St<State>, Path(id): Path<String>, h: HeaderMap, u: Uri) -> Response {
+    let tok = client_token(&h, &u);
+    let Some((gid, members)) = st.ids.resolve_str(&id) else {
+        return not_found();
+    };
+    let v = local_answer(&st, gid, &members, "SpecialFeatures", tok.as_deref())
+        .await
+        .unwrap_or_else(|| json!([]));
+    json_out(&st, &v)
+}
+
 /// One item's list from the server that has it (`/{prefix}/{id}/{tail}`), items converted like any other list; an item the servers do not have (a local one) gets the empty list.
 async fn item_list(
     st: State,
@@ -105,6 +202,9 @@ async fn item_list(
             .find(|m| m.source == s.key)
             .map(|m| (s.clone(), m.id.clone()))
     }) else {
+        if let Some(v) = local_answer(&st, gid, &members, tail, tok.as_deref()).await {
+            return json_out(&st, &v);
+        }
         return json_out(&st, &empty);
     };
     let Some(mut pairs) = items::translate(&st.ids, &q, &s.key) else {
@@ -193,6 +293,7 @@ pub fn routes(r: Routes) -> Routes {
         .add("/Items/Root", Access::Auth, get(root_folder))
         .add("/Users/{userId}/Items/Root", Access::Auth, get(root_folder))
         .add("/Items/{itemId}/Images", Access::Auth, get(image_infos))
+        .add("/Items/{itemId}/Specials", Access::Auth, get(specials))
         .add("/FallbackFont/Fonts", Access::Auth, get(fonts))
         // No user pictures: clients draw the initial instead.
         .add("/UserImage", Access::Auth, get(|| async { not_found() }))

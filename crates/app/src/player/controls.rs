@@ -373,7 +373,7 @@ pub fn bar(p: &Player) -> Element<'_, Msg> {
     let mut mid = row![].spacing(t::S3).align_y(Alignment::Center);
     mid = mid
         .push(
-            text(p.media.title.clone())
+            text(p.title())
                 .size(14)
                 .font(t::semibold())
                 .color(t::text())

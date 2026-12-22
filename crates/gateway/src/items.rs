@@ -388,7 +388,7 @@ pub fn server_entry(st: &State, rw: &Rw, s: &Srv, mut dto: Value) -> Option<Entr
     })
 }
 
-fn local_entry(l: &LocalSrc, dto: Value) -> Option<Entry> {
+pub(crate) fn local_entry(l: &LocalSrc, dto: Value) -> Option<Entry> {
     let up_id = dto["Id"].as_str()?.to_string();
     Some(Entry {
         src: l.idx,
@@ -1438,7 +1438,7 @@ async fn item_proxy(
     legacy_user: bool,
 ) -> Response {
     let (q, tok) = (q_of(&uri), client_token(&headers, &uri));
-    let Some((_, members)) = st.ids.resolve_str(item_arg(&p)) else {
+    let Some((gid, members)) = st.ids.resolve_str(item_arg(&p)) else {
         return not_found();
     };
     let Some((s, up)) = servers(&st).into_iter().find_map(|s| {
@@ -1447,6 +1447,10 @@ async fn item_proxy(
             .find(|m| m.source == s.key)
             .map(|m| (s.clone(), m.id.clone()))
     }) else {
+        if let Some(v) = crate::misc2::local_answer(&st, gid, &members, tail, tok.as_deref()).await
+        {
+            return json_out(&st, &v);
+        }
         // A local item: the empty answer in the shape the route has (the web client calls `.find` on Ancestors).
         let empty = list_json(vec![], 0, 0);
         return json_out(

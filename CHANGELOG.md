@@ -16,6 +16,7 @@ All notable changes to the desktop app (`nocturne`, tags `app-vX.Y.Z`) are docum
 
 ### Added
 - Search: type chips (All, Movies, Shows, Episodes, ...) above the results narrow them to one type.
+- Player: a film in several files (`cd1`, `cd2`, `part1`) plays them one after the other, titled "Part 2 of 3"; resume, the saved position and the watched mark count over the whole film.
 - The player says "This subtitle version is not supported on this device" or "This audio format is not supported on this device" when it cannot decode the chosen (or, for audio, any) track, instead of staying silent.
 - Player: "Skip Intro" and "Skip Credits" also appear for files with no server segments (local folders), read from chapter names such as Intro, Opening, Recap, Credits and Ending. Scrub previews and server segments of a NOCTURNE server (chapters, trickplay) work through the existing player code.
 - Settings > Appearance: Mode (System, Light or Dark; System follows your desktop's colour scheme and changes with it), Accent colour (eight colours) and Glass effect (off draws solid surfaces in the same places). They change the open window at once. Light mode covers every screen; pictures, what sits on them and the player stay dark.

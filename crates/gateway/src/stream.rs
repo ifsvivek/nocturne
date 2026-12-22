@@ -48,9 +48,17 @@ pub fn pick(st: &State, item: &str, msid: Option<&str>) -> Option<Dest> {
         .and_then(|m| st.ids.resolve_str(m))
         .filter(|(g, _)| *g != gid);
     let all = servers(st);
+    // The local file the client chose, when its media source id names one (checked by [`chosen_local`]).
+    let chosen_src = chosen.as_ref().and_then(|(_, mm)| {
+        mm.iter()
+            .find_map(|x| match local_dto::parse_member(&x.id) {
+                Some(local_dto::Target::File(s, _)) if x.source == local_dto::SRC => Some(s),
+                _ => None,
+            })
+    });
     let mut best: Option<(usize, Dest)> = None;
     for m in &members {
-        let (idx, dest) = if m.source == local_dto::SRC {
+        let (idx, dest, want) = if m.source == local_dto::SRC {
             let Some(local_dto::Target::File(src, _)) = local_dto::parse_member(&m.id) else {
                 continue;
             };
@@ -63,6 +71,7 @@ pub fn pick(st: &State, item: &str, msid: Option<&str>) -> Option<Dest> {
                     src,
                     member: m.id.clone(),
                 },
+                chosen_src == Some(src),
             )
         } else {
             let Some(s) = all.iter().find(|s| s.key == m.source) else {
@@ -80,11 +89,11 @@ pub fn pick(st: &State, item: &str, msid: Option<&str>) -> Option<Dest> {
                     up_item: m.id.clone(),
                     up_msid,
                 },
+                chosen
+                    .as_ref()
+                    .is_some_and(|(_, mm)| mm.iter().any(|x| x.source == m.source)),
             )
         };
-        let want = chosen
-            .as_ref()
-            .is_some_and(|(_, mm)| mm.iter().any(|x| x.source == m.source));
         // A chosen media source decides; otherwise the lowest priority index.
         let rank = if want { 0 } else { idx + 1 };
         if best.as_ref().is_none_or(|(r, _)| rank < *r) {
@@ -92,6 +101,54 @@ pub fn pick(st: &State, item: &str, msid: Option<&str>) -> Option<Dest> {
         }
     }
     best.map(|(_, d)| d)
+}
+
+/// The local file a client's media source id stands for: the item's own file, or another version of it. An id of another item answers `None` (the route 404s); only a file the index lists as a version of this item is ever served, never a path or id taken from the client as it is.
+async fn chosen_local(
+    st: &State,
+    item: &str,
+    src: SourceId,
+    member: &str,
+    msid: Option<&str>,
+) -> Option<String> {
+    let own = Some(member.to_string());
+    let (Some((gid, _)), Some((g, ms))) = (
+        st.ids.resolve_str(item),
+        msid.filter(|m| !m.is_empty())
+            .and_then(|m| st.ids.resolve_str(m)),
+    ) else {
+        return own;
+    };
+    // The item's own id as media source id (web clients do) names no other file; ids of servers are not for local files.
+    let locals: Vec<&crate::idmap::Member> =
+        ms.iter().filter(|m| m.source == local_dto::SRC).collect();
+    if g == gid || locals.is_empty() {
+        return own;
+    }
+    let Some(local_dto::Target::File(_, own_lid)) = local_dto::parse_member(member) else {
+        return own;
+    };
+    let wanted: Vec<(String, nocturne_local::LocalId)> = locals
+        .iter()
+        .filter_map(|m| match local_dto::parse_member(&m.id) {
+            Some(local_dto::Target::File(s, lid)) if s == src => Some((m.id.clone(), lid)),
+            _ => None,
+        })
+        .collect();
+    let (st2, wanted2) = (st.clone(), wanted.clone());
+    tokio::task::spawn_blocking(move || {
+        local_dto::with_lib(&st2, src, |lib| {
+            let versions = lib.versions(own_lid);
+            wanted2
+                .into_iter()
+                .find(|(_, lid)| *lid == own_lid || versions.iter().any(|v| v.id == *lid))
+                .map(|(id, _)| id)
+        })
+    })
+    .await
+    .ok()
+    .flatten()
+    .flatten()
 }
 
 /// Headers of the client's request that a server may see (the raw client filters again).
@@ -264,8 +321,16 @@ async fn media_inner(st: State, ctx: Option<AuthCtx>, headers: HeaderMap, uri: U
             "subtitles" | "attachments"
         ))
     .then(|| segs[3]);
-    let Some(dest) = pick(&st, item, path_msid.or(q.get("MediaSourceId"))) else {
+    let msid = path_msid.or(q.get("MediaSourceId"));
+    let Some(dest) = pick(&st, item, msid) else {
         return StatusCode::NOT_FOUND.into_response();
+    };
+    let dest = match dest {
+        Dest::Local { src, member } => match chosen_local(&st, item, src, &member, msid).await {
+            Some(member) => Dest::Local { src, member },
+            None => return StatusCode::NOT_FOUND.into_response(),
+        },
+        d => d,
     };
     // `.../Subtitles/{i}/Stream.vtt` ends like a stream route too.
     let last = segs.last().copied().unwrap_or("").to_ascii_lowercase();

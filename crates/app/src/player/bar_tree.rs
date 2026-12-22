@@ -144,7 +144,7 @@ impl Player {
         }
         let info = tr.doc.add(row1, "div.player-info");
         let ti = tr.doc.add(info, "div.player-title");
-        tr.doc.text(ti, &self.media.title);
+        tr.doc.text(ti, &self.title());
         let st = tr.doc.add(info, "div.player-status");
         tr.doc.text(st, &f.status);
         if let Some(e) = &f.ends {
