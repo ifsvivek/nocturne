@@ -700,3 +700,19 @@ fn a_season_list_does_not_walk_the_library_per_season() {
     assert_eq!(v.len(), 5000);
     assert!(nocturne_local::walks() - before <= 3);
 }
+
+/// E2E finding: Next Up was always empty for a standalone (local only) library.
+#[tokio::test]
+async fn next_up_lists_local_series() {
+    let g = start().await;
+    async fn next(g: &Gw) -> Vec<String> {
+        names_of(g.get("/Shows/NextUp?Limit=24").await["Items"].as_array().unwrap())
+    }
+    assert!(next(&g).await.is_empty(), "nothing watched yet");
+    let start_ = g.id_of("IncludeItemTypes=Episode", "Start").await;
+    g.post(&format!("/UserPlayedItems/{start_}")).await;
+    assert_eq!(next(&g).await, ["Middle"]);
+    let mid = g.id_of("IncludeItemTypes=Episode", "Middle").await;
+    g.post(&format!("/UserPlayedItems/{mid}")).await;
+    assert_eq!(next(&g).await, ["Later"], "the next season, not the specials");
+}

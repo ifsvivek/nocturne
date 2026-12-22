@@ -1483,6 +1483,30 @@ pub fn resume(lib: &Library, n: usize, c: &Ctx) -> Vec<Value> {
         .collect()
 }
 
+/// Next Up of one library: per series with a watched episode, the first unwatched one after the last watched, series watched most recently first. Specials (season 0) are not "next".
+pub fn next_up(lib: &Library, n: usize, c: &Ctx) -> Vec<Value> {
+    let e = &Env::new(lib, c);
+    let mut shows: BTreeMap<String, Vec<View>> = BTreeMap::new();
+    for v in lib.items(Kind::Episode) {
+        if let Some(show) = v.show.clone().filter(|_| v.season.is_some_and(|s| s > 0)) {
+            shows.entry(show.to_lowercase()).or_default().push(v);
+        }
+    }
+    let mut out: Vec<(u64, View)> = vec![];
+    for mut eps in shows.into_values() {
+        eps.sort_by_key(|v| (v.season, v.episode, v.id));
+        let last = eps.iter().rposition(|v| lib.state(v.id).played);
+        let seen = eps.iter().map(|v| lib.state(v.id).last_played).max();
+        if let (Some(i), Some(t)) = (last, seen)
+            && let Some(next) = eps.into_iter().skip(i + 1).find(|v| !lib.state(v.id).played)
+        {
+            out.push((t, next));
+        }
+    }
+    out.sort_by_key(|(t, v)| std::cmp::Reverse((*t, v.id)));
+    out.iter().take(n).map(|(_, v)| file_dto(e, v, false)).collect()
+}
+
 /// The file behind a member id, for streaming: path from the index only, never from a client.
 pub fn file_path(lib: &Library, member: &str) -> Option<PathBuf> {
     let Some(Target::File(_, lid)) = parse_member(member) else {

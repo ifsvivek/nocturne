@@ -1235,7 +1235,7 @@ async fn resume(St(st): St<State>, headers: HeaderMap, uri: Uri) -> Response {
 async fn next_up(St(st): St<State>, headers: HeaderMap, uri: Uri) -> Response {
     let (q, tok) = (q_of(&uri), client_token(&headers, &uri));
     let w = Window::of(&q);
-    let c = collect(
+    let mut c = collect(
         &st,
         &Spec {
             path: "/Shows/NextUp",
@@ -1246,6 +1246,32 @@ async fn next_up(St(st): St<State>, headers: HeaderMap, uri: Uri) -> Response {
         },
     )
     .await;
+    // The local library is no upstream of `collect`: its series answer here (a query about one remote series skips them).
+    if non_empty(&q, "SeriesId").is_none() {
+        let (n, rw) = (w.fetch(), Arc::new(rw(&st)));
+        for l in locals(&st) {
+            let (st2, rw2, id) = (st.clone(), rw.clone(), l.id);
+            let got = tokio::task::spawn_blocking(move || {
+                let h = hub(&st2);
+                local_dto::with_lib(&st2, id, |lib| {
+                    let cx = local_dto::Ctx {
+                        ids: &st2.ids,
+                        alias: &h.alias,
+                        server_id: &rw2.server_id,
+                        src: id,
+                    };
+                    local_dto::next_up(lib, n, &cx)
+                })
+            })
+            .await
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+            c.sum += got.len() as u64;
+            c.entries
+                .extend(got.into_iter().filter_map(|d| local_entry(&l, d)));
+        }
+    }
     json_out(&st, &page(&st, c, &Order::Interleave, w, tok.as_deref()))
 }
 
