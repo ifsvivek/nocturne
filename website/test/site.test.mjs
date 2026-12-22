@@ -346,3 +346,14 @@ test("themes gallery: the index is valid and every file is served and matches it
   }
   assert.ok(idx.themes.filter((t) => t.kind === "official").length >= 7);
 });
+
+test("install.sh is the installer script, byte for byte, and the released Install section offers it", () => {
+  const script = readFileSync(join(ROOT, "../scripts/get-nocturne.sh"), "utf8");
+  assert.equal(read(on, "install.sh"), script, "website/static/install.sh must equal scripts/get-nocturne.sh (cp scripts/get-nocturne.sh website/static/install.sh)");
+  assert.ok(script.startsWith("#!/bin/sh\n"));
+  assert.ok(read(on, "_headers").includes("/install.sh"));
+  const h = read(on, "index.html");
+  assert.ok(h.includes("curl -fsSL https://nocturne.ifsvivek.in/install.sh | sh"), "one-line installer in Install");
+  assert.ok(h.includes("desktop app, the server, or both"));
+  assert.doesNotMatch(read(off, "index.html"), /install\.sh/, "the installer command is gated like the other install commands");
+});
