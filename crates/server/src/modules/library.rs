@@ -8,8 +8,8 @@ use axum::Json;
 use axum::extract::{Path, Query, State};
 use nocturne_arr_types::{Caps, IndexerDef, MediaKind, Release};
 use nocturne_core::server::{
-    BlockEntry, CalendarEntry, Candidate, HistoryEntry, Job, JobInfo, Library as Lib, LookupHit,
-    NewTitle, Profile, QueueItem, Title, TitleDetail, Unmatched,
+    AfterDownload, BlockEntry, CalendarEntry, Candidate, HistoryEntry, Job, JobInfo,
+    Library as Lib, LookupHit, NewTitle, Profile, QueueItem, Title, TitleDetail, Unmatched,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -89,6 +89,13 @@ impl Module for Library {
             .post("/queue/{id}/retry", DownloadsManage, retry)
             .post("/queue/{id}/pause", DownloadsManage, pause)
             .post("/queue/{id}/resume", DownloadsManage, resume)
+            .post("/queue/{id}/stop-seeding", DownloadsManage, stop_seeding)
+            .post(
+                "/queue/{id}/remove-keep-files",
+                DownloadsManage,
+                remove_keep,
+            )
+            .post("/queue/apply-after-download", DownloadsManage, apply_after)
             .get("/history", DownloadsView, history)
             .get("/blocklist", DownloadsView, blocklist)
             .delete("/blocklist/{id}", DownloadsManage, unblock)
@@ -661,6 +668,27 @@ async fn pause(State(sh): State<Shared>, Path(id): Path<u64>) -> ApiResult<Value
 async fn resume(State(sh): State<Shared>, Path(id): Path<u64>) -> ApiResult<Value> {
     Engine::pause(&sh, id, false).await?;
     ok()
+}
+
+async fn stop_seeding(State(sh): State<Shared>, Path(id): Path<u64>) -> ApiResult<Value> {
+    eng(&sh)?
+        .stop_seeding(&sh, Some(id), AfterDownload::Stop)
+        .await?;
+    ok()
+}
+
+async fn remove_keep(State(sh): State<Shared>, Path(id): Path<u64>) -> ApiResult<Value> {
+    eng(&sh)?
+        .stop_seeding(&sh, Some(id), AfterDownload::Remove)
+        .await?;
+    ok()
+}
+
+/// Do `[downloads] after_download` to every imported torrent that is still seeding.
+async fn apply_after(State(sh): State<Shared>) -> ApiResult<Value> {
+    let mode = sh.cfg().downloads.after_download;
+    let n = eng(&sh)?.stop_seeding(&sh, None, mode).await?;
+    Ok(Json(serde_json::json!({ "changed": n })))
 }
 
 #[derive(Deserialize)]
