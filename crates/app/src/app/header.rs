@@ -2,7 +2,7 @@
 //! `crumbs`, `avatar`, `account_menu`).
 use super::home::HRow;
 use super::message::{AcctAct, Message};
-use super::{App, GLOBALS, View};
+use super::{App, View, in_my_stuff};
 use crate::style::{self, border};
 use crate::theme as t;
 use crate::widget::popover::Popover;
@@ -99,21 +99,9 @@ impl App {
                         && !blur,
                     focused,
                 ),
-                Link::Global(gi) => nav_link(
-                    GLOBALS[gi].1,
-                    cur.is_some_and(|c| c.1 == GLOBALS[gi].0) && !at_home && !blur,
-                    focused,
-                    Message::OpenGlobal(gi),
-                ),
                 Link::Smart => self.smart_menu(
-                    cur.is_some_and(|c| c.1.starts_with("smart-")) && !at_home && !blur,
+                    cur.is_some_and(|c| in_my_stuff(c.1)) && !at_home && !blur,
                     focused,
-                ),
-                Link::Calendar => nav_link(
-                    "Calendar",
-                    cur.is_some_and(|c| c.1 == "calendar") && !at_home && !blur,
-                    focused,
-                    Message::Calendar(super::calendar::Msg::Open),
                 ),
                 Link::Admin => nav_link("Admin", self.admin_open, focused, Message::OpenAdmin),
             });
@@ -528,9 +516,7 @@ impl App {
             Link::Kind(k) => k.label().into(),
             Link::Lib(i) => libs.get(*i).map_or(String::new(), |m| m.title.clone()),
             Link::Libraries => "Libraries \u{25BE}".into(),
-            Link::Global(i) => GLOBALS[*i].1.into(),
-            Link::Smart => "Smart \u{25BE}".into(),
-            Link::Calendar => "Calendar".into(),
+            Link::Smart => "My stuff \u{25BE}".into(),
             Link::Admin => "Admin".into(),
         }
     }
@@ -639,21 +625,14 @@ impl App {
                     .slot(o)
                     .is_some_and(|s| s.backend.as_ref().is_some_and(|b| b.is_local()))
             },
-            GLOBALS.len(),
             self.admin,
         );
-        // Smart collections sit just before the globals.
-        let at = v
-            .iter()
-            .position(|l| matches!(l, Link::Global(_) | Link::Admin))
-            .unwrap_or(v.len());
-        v.insert(at, Link::Smart);
-        // The Calendar is the last link before Admin.
+        // The "My stuff" menu is the last link before Admin.
         let at = v
             .iter()
             .position(|l| matches!(l, Link::Admin))
             .unwrap_or(v.len());
-        v.insert(at, Link::Calendar);
+        v.insert(at, Link::Smart);
         v
     }
 

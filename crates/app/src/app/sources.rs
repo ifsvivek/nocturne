@@ -287,25 +287,24 @@ impl App {
 
     // ---- views ----
 
-    /// Nothing to browse (no enabled server, no folder): Home and the library pages say so and offer the three kinds of source, instead of placeholders that never fill.
+    /// Nothing to browse (no enabled server, no folder): Home and the library pages say so and offer one action (the setup walkthrough picks the kind of source), instead of placeholders that never fill.
     pub(super) fn no_sources_view(&self) -> El<'_> {
-        let add = |label: &str, primary: bool, a: SrcAct| {
-            action_button(label, primary, false, false, false, Message::Src(a))
-        };
         let body = match self.ns.media_note() {
             Some(n) => n,
-            None => "Connect a NOCTURNE server, a Jellyfin server or a folder on this computer to start browsing.".to_string(),
+            None => "Your movies and shows will show up here once NOCTURNE knows where they are."
+                .to_string(),
         };
         container(
             column![
-                crate::widget::empty_state("layers", "Add a source", &body),
-                row![
-                    add("NOCTURNE server", true, SrcAct::AddNocturne),
-                    add("Jellyfin server", false, SrcAct::AddServer),
-                    add("Local folder", false, SrcAct::AddFolder),
-                ]
-                .spacing(t::S2)
-                .wrap(),
+                crate::widget::empty_state("layers", "Add a server or a folder", &body),
+                action_button(
+                    "Add a server or a folder",
+                    true,
+                    false,
+                    false,
+                    false,
+                    Message::RunSetup
+                ),
             ]
             .align_x(Alignment::Center),
         )

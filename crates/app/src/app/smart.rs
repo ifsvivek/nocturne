@@ -452,29 +452,52 @@ impl App {
 
     // ---- views ----
 
-    /// The header's "Collections" menu (named Smart to stay apart from the server's box sets).
+    /// The header's "My stuff" menu: the server's Collections, Playlists and Favourites, the Calendar, then the smart collections (rules kept on this computer).
     pub(super) fn smart_menu(&self, active: bool, focused: bool) -> El<'_> {
         let link = nav_link(
-            "Smart \u{25BE}",
+            "My stuff \u{25BE}",
             active || self.smart.menu,
             focused,
             Message::Smart(Msg::Menu),
         );
         let popup = self.smart.menu.then(|| {
-            let mut items: Vec<El> = self
-                .smart
-                .store
-                .items
+            let mut items: Vec<El> = super::GLOBALS
                 .iter()
-                .map(|s| {
+                .enumerate()
+                .map(|(i, g)| {
                     menu_row(
-                        text(s.name.clone()).size(t::BODY),
+                        text(g.1).size(t::BODY),
                         false,
                         false,
-                        Message::Smart(Msg::Open(s.id)),
+                        Message::OpenGlobal(i),
                     )
                 })
                 .collect();
+            items.push(menu_row(
+                text("Calendar").size(t::BODY),
+                false,
+                false,
+                Message::Calendar(super::calendar::Msg::Open),
+            ));
+            if !self.smart.store.items.is_empty() {
+                items.push(
+                    container(
+                        text("Smart collections")
+                            .size(t::CAPTION)
+                            .color(t::text_secondary()),
+                    )
+                    .padding([t::S2, t::S3])
+                    .into(),
+                );
+            }
+            items.extend(self.smart.store.items.iter().map(|s| {
+                menu_row(
+                    text(s.name.clone()).size(t::BODY),
+                    false,
+                    false,
+                    Message::Smart(Msg::Open(s.id)),
+                )
+            }));
             items.push(menu_row(
                 text("Manage smart collections\u{2026}")
                     .size(t::BODY)

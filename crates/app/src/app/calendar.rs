@@ -164,7 +164,10 @@ impl App {
     pub(super) fn cal_msg(&mut self, m: Msg) -> iced::Task<Message> {
         use iced::Task;
         match m {
-            Msg::Open => self.cal_open(),
+            Msg::Open => {
+                self.smart.close_menu();
+                self.cal_open()
+            }
             Msg::Server(epoch, origin, r) => {
                 if epoch != self.cal.epoch {
                     return Task::none();

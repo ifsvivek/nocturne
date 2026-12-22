@@ -160,6 +160,11 @@ pub const GLOBALS: [(&str, &str); 3] = [
     ("favourites", "Favourites"),
 ];
 
+/// Is the page with this key one of the header's "My stuff" menu (a smart collection, Collections, Playlists, Favourites, the Calendar)?
+pub fn in_my_stuff(key: &str) -> bool {
+    key.starts_with("smart-") || key == "calendar" || GLOBALS.iter().any(|g| g.0 == key)
+}
+
 /// Debug builds only: `NOCTURNE_FAKE_UPDATE=<version>` (with `NOCTURNE_FAKE_UPDATE_CLICK=1` to press the button) shows the system-package banner for layout work and headless captures (pair with `NOCTURNE_PK_MOCK`).
 fn fake_update() -> Option<nocturne_core::update::UpdateState> {
     if !cfg!(debug_assertions) {
@@ -1127,6 +1132,7 @@ impl App {
             }
             Message::OpenGlobal(i) => {
                 self.close_admin();
+                self.smart.close_menu();
                 self.open_global(i)
             }
             Message::OpenAdmin => self.open_admin(),
@@ -2163,9 +2169,7 @@ impl App {
             Some(Link::Kind(k)) => self.update(Message::OpenKind(k)),
             Some(Link::Lib(i)) => self.update(Message::OpenLibrary(i)),
             Some(Link::Libraries) => self.update(Message::ToggleLibMenu),
-            Some(Link::Global(i)) => self.update(Message::OpenGlobal(i)),
             Some(Link::Smart) => self.update(Message::Smart(smart::Msg::Menu)),
-            Some(Link::Calendar) => self.update(Message::Calendar(calendar::Msg::Open)),
             Some(Link::Admin) => self.update(Message::OpenAdmin),
             None => Task::none(),
         }

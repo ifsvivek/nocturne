@@ -166,7 +166,7 @@ impl Onboarding {
             label("Your media. Your night."),
             space().height(t::S6),
             container(
-                text("A native media center for your local folders and Jellyfin servers, in one library.")
+                text("A native media center: your folders and your servers in one library.")
                     .size(t::BODY_LG + 2.0)
                     .line_height(1.55)
                     .color(t::text_secondary())
@@ -192,8 +192,8 @@ impl Onboarding {
             ),
             (
                 "server",
-                "A Jellyfin server",
-                "Sign in to your own server or a friend\u{2019}s.",
+                "A media server",
+                "A Jellyfin server of yours or a friend\u{2019}s.",
             ),
             (
                 "broadcast",

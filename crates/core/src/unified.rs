@@ -87,21 +87,17 @@ pub enum Link {
     Lib(usize),
     /// The menu of every source's libraries (several sources only).
     Libraries,
-    Global(usize),
-    /// The smart collections menu (added by the UI, never by [`links`]).
+    /// The "My stuff" menu: Collections, Playlists, Favourites, the Calendar and the smart collections (added by the UI, never by [`links`]).
     Smart,
-    /// The Calendar page (added by the UI, never by [`links`]).
-    Calendar,
     Admin,
 }
 
-/// The header links. One source: Home, its libraries, the globals (as always). Several: Home, the
-/// unified kinds, one Libraries menu, the globals.
+/// The header links. One source: Home and its libraries. Several: Home, the unified kinds and one
+/// Libraries menu.
 pub fn links(
     libs: &[Media],
     several: bool,
     is_local: impl Fn(SourceId) -> bool,
-    globals: usize,
     admin: bool,
 ) -> Vec<Link> {
     let mut v = vec![Link::Home];
@@ -113,7 +109,6 @@ pub fn links(
     } else {
         v.extend((0..libs.len()).map(Link::Lib));
     }
-    v.extend((0..globals).map(Link::Global));
     if admin {
         v.push(Link::Admin);
     }
@@ -329,20 +324,9 @@ mod tests {
     #[test]
     fn one_source_lists_its_libraries_several_get_kinds_and_a_libraries_menu() {
         let libs = [lib(A, "m", Some("movies")), lib(B, "s", Some("tvshows"))];
-        let one = links(&libs, false, |_| false, 3, true);
-        assert_eq!(
-            one,
-            [
-                Link::Home,
-                Link::Lib(0),
-                Link::Lib(1),
-                Link::Global(0),
-                Link::Global(1),
-                Link::Global(2),
-                Link::Admin
-            ]
-        );
-        let many = links(&libs, true, |_| false, 3, false);
+        let one = links(&libs, false, |_| false, true);
+        assert_eq!(one, [Link::Home, Link::Lib(0), Link::Lib(1), Link::Admin]);
+        let many = links(&libs, true, |_| false, false);
         assert_eq!(
             many,
             [
@@ -350,13 +334,10 @@ mod tests {
                 Link::Kind(UKind::Movies),
                 Link::Kind(UKind::Shows),
                 Link::Libraries,
-                Link::Global(0),
-                Link::Global(1),
-                Link::Global(2),
             ]
         );
         // No libraries yet: no empty menu.
-        assert!(!links(&[], true, |_| false, 0, false).contains(&Link::Libraries));
+        assert!(!links(&[], true, |_| false, false).contains(&Link::Libraries));
     }
 
     #[test]
