@@ -514,6 +514,14 @@ impl Client {
         self.get("/requests").await
     }
 
+    /// Ask for a title (`requests.create`). The server answers 409 when auto-approve is on and it has no library folder or quality profile of that kind.
+    pub async fn request(&self, n: &crate::server::NewRequest) -> Result<u64, Error> {
+        let body = serde_json::to_value(n).map_err(|e| Error::Net(e.to_string()))?;
+        self.call::<NewId>(Method::POST, "/requests", Some(body))
+            .await
+            .map(|s| s.id)
+    }
+
     pub async fn approve(&self, id: u64) -> Result<(), Error> {
         self.post(&format!("/requests/{id}/approve"), None).await
     }
