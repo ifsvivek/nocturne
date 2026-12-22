@@ -672,6 +672,9 @@ fn chapters_and_trickplay(m: &mut Map<String, Value>, lib: &Library, v: &View, m
             })
             .collect();
         m.insert("Chapters".into(), list.into());
+    } else {
+        // Strict clients decode the key: an item without chapter data has an empty list.
+        m.insert("Chapters".into(), json!([]));
     }
     let sets = lib.trickplay_sets(v.id);
     if !sets.is_empty() {
