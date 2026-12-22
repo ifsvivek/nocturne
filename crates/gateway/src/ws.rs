@@ -131,7 +131,9 @@ impl Coalesce {
             let added: Vec<String> = std::mem::take(&mut self.added).into_iter().collect();
             let removed: Vec<String> = std::mem::take(&mut self.removed).into_iter().collect();
             let (fa, fr): (Vec<_>, Vec<_>) = (
-                std::mem::take(&mut self.folders_added).into_iter().collect(),
+                std::mem::take(&mut self.folders_added)
+                    .into_iter()
+                    .collect(),
                 std::mem::take(&mut self.folders_removed)
                     .into_iter()
                     .collect(),
@@ -367,8 +369,20 @@ mod tests {
             },
             t0,
         );
-        c.note(Event::Refresh { item: "v".into(), progress: 10 }, t0);
-        c.note(Event::Refresh { item: "v".into(), progress: 60 }, t0);
+        c.note(
+            Event::Refresh {
+                item: "v".into(),
+                progress: 10,
+            },
+            t0,
+        );
+        c.note(
+            Event::Refresh {
+                item: "v".into(),
+                progress: 60,
+            },
+            t0,
+        );
         assert_eq!(c.due(), Some(t0 + PROGRESS_HOLD));
         let early = c.take(t0 + Duration::from_secs(1), "u");
         assert_eq!(early.len(), 1);

@@ -1,8 +1,6 @@
 //! The folder watcher against a temp library, offline and on a fake clock: a season import is ONE scan after the quiet window, unfinished files hold it (up to a minute), a removed folder prunes its title and reports the removal, and a folder that is gone (not mounted) triggers nothing.
 use nocturne_arr_types::{Ids, MediaKind};
-use nocturne_core::server::{
-    Event, Library, LibraryMode, LookupHit, Profile, ServerConfig, Title,
-};
+use nocturne_core::server::{Event, Library, LibraryMode, LookupHit, Profile, ServerConfig, Title};
 use nocturne_server::fake::{FakeDownloader, FakeIndexer, FakeMeta};
 use nocturne_server::library::Engine;
 use nocturne_server::module::Registry;
@@ -23,7 +21,12 @@ struct Fx {
     rx: tokio::sync::broadcast::Receiver<Event>,
 }
 
-const MOVIES: [(&str, u16); 4] = [("Heat", 1995), ("Alien", 1979), ("Arrival", 2016), ("Dune", 2021)];
+const MOVIES: [(&str, u16); 4] = [
+    ("Heat", 1995),
+    ("Alien", 1979),
+    ("Arrival", 2016),
+    ("Dune", 2021),
+];
 
 fn fx() -> Fx {
     let d = tempfile::tempdir_in(
@@ -133,24 +136,43 @@ async fn an_import_is_one_scan_a_removal_prunes_and_a_missing_folder_triggers_no
     f.events();
 
     let (mut w, t0) = (Watcher::default(), Instant::now());
-    assert!(w.poll(&f.sh, &f.e, t0).await.is_empty(), "first sight is the baseline");
+    assert!(
+        w.poll(&f.sh, &f.e, t0).await.is_empty(),
+        "first sight is the baseline"
+    );
 
     // A "season import": three folders arrive over a few seconds.
     movie(&f.root, "Alien", 1979, "mkv");
     assert!(w.poll(&f.sh, &f.e, at(t0, 1)).await.is_empty());
     movie(&f.root, "Arrival", 2016, "mkv");
     movie(&f.root, "Dune", 2021, "mkv");
-    assert!(w.poll(&f.sh, &f.e, at(t0, 4)).await.is_empty(), "still arriving");
-    assert!(w.poll(&f.sh, &f.e, at(t0, 6)).await.is_empty(), "quiet for only 2 s");
+    assert!(
+        w.poll(&f.sh, &f.e, at(t0, 4)).await.is_empty(),
+        "still arriving"
+    );
+    assert!(
+        w.poll(&f.sh, &f.e, at(t0, 6)).await.is_empty(),
+        "quiet for only 2 s"
+    );
     assert_eq!(f.events().0, 0);
-    assert_eq!(w.poll(&f.sh, &f.e, at(t0, 10)).await, [f.lib], "one scan once quiet");
+    assert_eq!(
+        w.poll(&f.sh, &f.e, at(t0, 10)).await,
+        [f.lib],
+        "one scan once quiet"
+    );
     let (finished, changed) = f.events();
     assert_eq!(finished, 1);
     assert_eq!(changed.len(), 1);
-    assert_eq!((changed[0]["added"].as_u64(), changed[0]["removed"].as_u64()), (Some(3), Some(0)));
+    assert_eq!(
+        (changed[0]["added"].as_u64(), changed[0]["removed"].as_u64()),
+        (Some(3), Some(0))
+    );
     assert_eq!(f.titles(), 4);
     for s in [12, 40, 90] {
-        assert!(w.poll(&f.sh, &f.e, at(t0, s)).await.is_empty(), "nothing changed");
+        assert!(
+            w.poll(&f.sh, &f.e, at(t0, s)).await.is_empty(),
+            "nothing changed"
+        );
     }
     assert_eq!(f.events().0, 0);
 
@@ -160,7 +182,10 @@ async fn an_import_is_one_scan_a_removal_prunes_and_a_missing_folder_triggers_no
     assert_eq!(w.poll(&f.sh, &f.e, at(t0, 106)).await, [f.lib]);
     let (finished, changed) = f.events();
     assert_eq!(finished, 1);
-    assert_eq!((changed[0]["added"].as_u64(), changed[0]["removed"].as_u64()), (Some(0), Some(1)));
+    assert_eq!(
+        (changed[0]["added"].as_u64(), changed[0]["removed"].as_u64()),
+        (Some(0), Some(1))
+    );
     assert_eq!(f.titles(), 3, "the title that lost its file is pruned");
 
     // The folder is gone (unmounted): nothing is scanned, nothing is lost, even long after.
@@ -180,9 +205,16 @@ async fn unfinished_downloads_hold_the_scan_for_at_most_a_minute() {
     w.poll(&f.sh, &f.e, t0).await;
     movie(&f.root, "Heat", 1995, "mkv.part");
     assert!(w.poll(&f.sh, &f.e, at(t0, 1)).await.is_empty());
-    assert!(w.poll(&f.sh, &f.e, at(t0, 30)).await.is_empty(), "quiet but unfinished");
+    assert!(
+        w.poll(&f.sh, &f.e, at(t0, 30)).await.is_empty(),
+        "quiet but unfinished"
+    );
     assert_eq!(f.events().0, 0);
-    assert_eq!(w.poll(&f.sh, &f.e, at(t0, 61)).await, [f.lib], "a minute is the longest wait");
+    assert_eq!(
+        w.poll(&f.sh, &f.e, at(t0, 61)).await,
+        [f.lib],
+        "a minute is the longest wait"
+    );
     assert_eq!(f.events().0, 1);
     assert_eq!(f.titles(), 0, "the partial file is not a title");
 }

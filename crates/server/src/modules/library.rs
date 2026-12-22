@@ -276,7 +276,12 @@ fn spawn_change_checks(sh: &Shared, e: Arc<Engine>, mut stop: tokio::sync::watch
 }
 
 /// Scan a library as the `library_scan` job unless the cheap check says nothing changed: then nothing runs and the job's last run stays what it was (the full scan stays due every 6 hours). `asked`: the user pressed Scan.
-pub(crate) async fn scan_if_needed(sh: &Shared, e: &Arc<Engine>, id: u64, asked: bool) -> Result<(), String> {
+pub(crate) async fn scan_if_needed(
+    sh: &Shared,
+    e: &Arc<Engine>,
+    id: u64,
+    asked: bool,
+) -> Result<(), String> {
     if e.needs_scan(sh, id, asked).await? {
         e.scan_tracked(sh, id).await?;
     } else if asked {

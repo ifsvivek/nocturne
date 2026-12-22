@@ -81,8 +81,7 @@ impl Debounce {
         let (Some(first), Some(last)) = (self.first, self.last) else {
             return false;
         };
-        now.duration_since(first) >= MAX_WAIT
-            || (now.duration_since(last) >= QUIET && !busy())
+        now.duration_since(first) >= MAX_WAIT || (now.duration_since(last) >= QUIET && !busy())
     }
 }
 
@@ -99,7 +98,12 @@ impl Watcher {
     }
 
     /// Look at every library once. Libraries whose change has settled are scanned (one at a time, only when the cheap check agrees); the ids are returned.
-    pub async fn poll(&mut self, sh: &Shared, e: &Arc<crate::library::Engine>, now: Instant) -> Vec<u64> {
+    pub async fn poll(
+        &mut self,
+        sh: &Shared,
+        e: &Arc<crate::library::Engine>,
+        now: Instant,
+    ) -> Vec<u64> {
         let libs: Vec<nocturne_core::server::Library> = sh.db.all().unwrap_or_default();
         self.seen.retain(|id, _| libs.iter().any(|l| l.id == *id));
         let mut scanned = vec![];
@@ -134,7 +138,11 @@ impl Watcher {
 }
 
 /// Run the watcher until the module stops. With `[library] watch = false` it only wakes to read the setting again.
-pub fn spawn(sh: &Shared, e: Arc<crate::library::Engine>, mut stop: tokio::sync::watch::Receiver<bool>) {
+pub fn spawn(
+    sh: &Shared,
+    e: Arc<crate::library::Engine>,
+    mut stop: tokio::sync::watch::Receiver<bool>,
+) {
     let sh = sh.clone();
     tokio::spawn(async move {
         let mut w = Watcher::default();
@@ -195,7 +203,14 @@ mod tests {
 
     #[test]
     fn unfinished_files_are_recognised() {
-        for n in ["a.mkv.part", "A.MKV.!qB", "b.crdownload", "x.tmp", ".a.mkv.nocturne-part", "~tmp.mkv"] {
+        for n in [
+            "a.mkv.part",
+            "A.MKV.!qB",
+            "b.crdownload",
+            "x.tmp",
+            ".a.mkv.nocturne-part",
+            "~tmp.mkv",
+        ] {
             assert!(is_partial(n), "{n}");
         }
         for n in ["a.mkv", "movie.part1.mkv", "Show - S01E01.mp4", "a.mkv.nfo"] {
@@ -213,7 +228,13 @@ mod tests {
         assert!(busy(d.path(), now), "just written");
         assert!(!busy(d.path(), now + Duration::from_secs(20)), "settled");
         std::fs::write(f.with_extension("mkv.part"), "x").unwrap();
-        assert!(busy(d.path(), now + Duration::from_secs(20)), "partial name");
-        assert!(!busy(&d.path().join("missing"), now), "an unreadable folder is not busy");
+        assert!(
+            busy(d.path(), now + Duration::from_secs(20)),
+            "partial name"
+        );
+        assert!(
+            !busy(&d.path().join("missing"), now),
+            "an unreadable folder is not busy"
+        );
     }
 }

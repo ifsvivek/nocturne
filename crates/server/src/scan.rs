@@ -533,7 +533,11 @@ impl Engine {
                 h.refresh_progress(ct, pct);
             }
         };
-        sh.module_event("library", "scan.started", serde_json::json!({"library": id}));
+        sh.module_event(
+            "library",
+            "scan.started",
+            serde_json::json!({"library": id}),
+        );
         event("files", 0, 0);
         let (dir, root, sh2) = (index_dir(sh, id), lib.root.clone(), sh.clone());
         // Taken before the walk: a change during the scan makes the next check scan again.

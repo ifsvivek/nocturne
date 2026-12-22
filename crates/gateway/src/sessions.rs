@@ -558,7 +558,10 @@ pub fn group_session_id(device_id: &str, client: &str) -> String {
 pub enum Event {
     Library,
     /// A scan of a library's view: `RefreshProgress` (`item` is the view's gateway id, `progress` 0-100).
-    Refresh { item: String, progress: u8 },
+    Refresh {
+        item: String,
+        progress: u8,
+    },
     /// Items that came or went in a library's view (gateway ids): `LibraryChanged` with lists.
     Items {
         view: String,
