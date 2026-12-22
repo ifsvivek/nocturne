@@ -186,3 +186,21 @@ Limits of the check, for the DTO track:
 - Jellyfin's spec marks very few properties `required` (only UserItemDataDto, UserPolicy and CastReceiverApplication have any); strictness comes from non-nullable types, so the check also flags `null` for a non-nullable property and any wrong JSON type, including a float where an integer is expected.
 - Answers the fixture cannot produce are not covered: `/Items/{id}/Images` (ImageInfo) yielded no sample, `Chapters`, `People`, `Trickplay` and `MediaStreams` are checked only where the local DTO emits them, and proxied items carry the upstream server's fields unchanged. When G2 adds fields, the same rig checks them at once; a new violation fails the test.
 - Maps (`ImageTags`, `ImageBlurHashes`, `ProviderIds`) are checked as plain objects, not per value.
+
+## E2E findings
+
+Run of 2026-12-23: jellyfin-web 12.4 (the distribution package, found by the gateway at `/usr/share/jellyfin/web`) in a headless Chromium (Playwright's headless shell, which has no H.264, so the demo clip is VP9 and Opus in WebM) against a throwaway `nocturne-server` with the library manager over a generated library (films with NFO and art, a film with two versions, a film in two parts, a `Featurettes` folder and a `-trailer` file, an `.srt`, a two-season show with episode thumbnails, a collection set). 21 steps: sign-in, Home rows, library (posters, sort, filters), film detail (cast, genres, studio, versions, chapters, extras and trailer), direct play (`Static=true`, no `TranscodingUrl`, `currentTime` advances), the subtitle menu and the loaded `.srt`, mark watched, favourite, add to playlist and open it, search, show with seasons and episodes with thumbnails, collection, settings, dashboard link. All 21 pass with the fixes below. Found and fixed:
+
+| Route | Symptom | Fix |
+|---|---|---|
+| `GET /Shows/NextUp` | Always empty for local folders and libraries: Home had no Next Up row (the route skipped the local library). | `local_dto::next_up`; test `next_up_lists_local_series`. |
+| `GET /Items/{id}/SpecialFeatures`, `/LocalTrailers`, item `SpecialFeatureCount` and `LocalTrailerCount` | Typed extras were scanned but never served: no extras row, no trailer button. | `local_dto::extras`; test `local_extras_and_trailers_are_served`. |
+| `GET /Items/{id}/Ancestors`, `/Similar`, `/Collections`, `/ThemeMedia` for a playlist or collection | 404 (the gateway's own lists have no source), so their pages failed to load fully. | Empty answers; test `list_pages_get_empty_answers`. |
+| `GET /Playlists/{id}/Users` and `/Users/{userId}` | 404 on every playlist page. | Owner only; same test. |
+| `GET /LiveTv/Programs` | 404 on Home, thrown as an unhandled rejection in the page. | Empty list; `misc2` test. |
+
+Left open:
+
+- **Dashboard link.** An administrator's drawer shows Dashboard and Metadata Manager (`IsAdministrator` is true in the policy, `auth.rs`). The Jellyfin admin dashboard opens and shows the server name and devices, but its Restart and Shutdown buttons and most admin pages call administration routes that answer 404 by design. Suggested fix (policy track, `policy.rs`): report `IsAdministrator` false towards the web client and apps unless the account is meant to use Jellyfin's admin screens, or answer a minimal admin surface.
+- **Unreproduced.** In one of six runs, "mark watched" and "favourite" clicked on a film showed in the page but the API read 1.2 s later (and at the end of the run) still said not played and not favourite; five later runs and a direct probe (click, then poll at 0.2, 1 and 3 s) were fine. Not explained; if it shows again look at the order of the playback-stop report of the previous step and the write.
+- `GET /Plugins`-style calls the admin drawer makes (`unable to fetch plugin config pages`) answer 404; harmless, administration.
