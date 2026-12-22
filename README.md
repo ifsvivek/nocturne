@@ -112,6 +112,14 @@ Linux on x86_64 under Wayland is the supported platform. Arch is the primary tes
 
 There are two packages with their own versions: `nocturne`, the desktop app, and `nocturne-server`, the headless server. Installing the app brings the server package; a machine without a screen installs only `nocturne-server` (`sudo pacman -Syu nocturne-server`, `sudo apt install nocturne-server`, `sudo dnf install nocturne-server`). Any app works with any server that speaks its API generation; Settings > NOCTURNE Servers says when one of them needs an update.
 
+**The simplest way** is one script that asks whether you want the desktop app, the server or both, and picks the right route for your distribution (the signed repositories on Arch, Debian, Ubuntu and Fedora, the release tarballs anywhere else). It prints every command before it runs, uses `sudo` only for the system steps, and starts the server's service and shows the dashboard link when you install the server:
+
+```sh
+curl -fsSL https://nocturne.ifsvivek.in/install.sh | sh
+```
+
+Read it first at [nocturne.ifsvivek.in/install.sh](https://nocturne.ifsvivek.in/install.sh) (it is `scripts/get-nocturne.sh` in this repository). Options: `--app`, `--server` or `--both` to skip the menu, `--yes`, `--dry-run` (print only), `--prefix DIR` and `--tarball` (release tarballs; per user in `~/.local` by default), `--no-deps`, `--uninstall`. To pass them through the pipe: `curl -fsSL https://nocturne.ifsvivek.in/install.sh | sh -s -- --both --dry-run`. The manual steps for each distribution follow.
+
 <details>
 <summary><strong>Arch Linux and derivatives</strong> (package repository, recommended)</summary>
 
