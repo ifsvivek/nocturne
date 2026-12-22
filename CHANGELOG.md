@@ -4,6 +4,9 @@ All notable changes to the desktop app (`nocturne`, tags `app-vX.Y.Z`) are docum
 
 ## [Unreleased]
 
+### Added
+- Local folders: the `.nfo` reader keeps the full Kodi / Jellyfin-style record: cast with roles, order and photos (`.actors/<Name>.jpg` is linked, never copied), directors, writers, studios, networks, taglines, tags, premiered / aired / end dates, status, collection (`<set>`), original and sort titles, all ratings with votes and the critic score, more ids (`tvmaze`, ...), episode and display numbering; `tvshow.nfo` carries the same series-level data and a `season.nfo` in a season folder is read too. HTML in plots is dropped and paragraphs kept; a malformed, non-UTF-8 or over 2 MB `.nfo` is skipped with a warning and never fails the scan. An index is parsed again by the next scan.
+
 ### Fixed
 - Local folders: two copies of one episode (`Show (2019) - S01E01.mkv` and `Show - S01E01 - Bluray-1080p.mkv`) are one episode, counted once in the season, the show and Latest, and the largest or highest-resolution copy plays. A show named like another show plus a sequel marker (`Mushoku Tensei III Isekai Ittara Honki Dasu` next to `Mushoku Tensei`; `II`..`VI`, `Season N`, `3rd Season`, `Final Season`) joins that show with the season the marker or the file names. An index is parsed again by the next scan.
 

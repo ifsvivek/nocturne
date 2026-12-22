@@ -25,7 +25,7 @@ const AUDIO: [&str; 10] = [
 ];
 const IMAGE: [&str; 4] = ["jpg", "jpeg", "png", "webp"];
 const HASH_CHUNK: u64 = 64 * 1024;
-const NFO_MAX: u64 = 1 << 20;
+const NFO_MAX: u64 = 2 << 20;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Progress {
@@ -146,10 +146,45 @@ fn content_hash(path: &Path, size: u64) -> std::io::Result<u64> {
     Ok(h)
 }
 
+/// An `.nfo` as text: at most `NFO_MAX` bytes (a larger file is an error, not a truncated read), bad UTF-8 replaced.
 fn read_text(path: &Path) -> std::io::Result<String> {
-    let mut s = String::new();
-    fs::File::open(path)?.take(NFO_MAX).read_to_string(&mut s)?;
-    Ok(s)
+    let mut b = Vec::new();
+    fs::File::open(path)?
+        .take(NFO_MAX + 1)
+        .read_to_end(&mut b)?;
+    if b.len() as u64 > NFO_MAX {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "nfo larger than 2 MB, ignored",
+        ));
+    }
+    Ok(String::from_utf8_lossy(&b).into_owned())
+}
+
+/// Link each cast member to a photo in `<dir>/.actors/` (`Name.jpg`, Kodi also writes `Name_Surname.jpg`). Read only.
+fn attach_actor_images(meta: &mut Meta, dir: &Path) {
+    if meta.cast.is_empty() {
+        return;
+    }
+    let Ok(rd) = fs::read_dir(dir.join(".actors")) else {
+        return;
+    };
+    let files: HashMap<String, PathBuf> = rd
+        .flatten()
+        .filter_map(|e| {
+            let p = e.path();
+            let ext = p.extension()?.to_str()?.to_lowercase();
+            IMAGE.contains(&ext.as_str()).then_some(())?;
+            Some((p.file_stem()?.to_str()?.to_lowercase(), p))
+        })
+        .collect();
+    for c in &mut meta.cast {
+        let k = c.name.to_lowercase();
+        c.image = files
+            .get(&k)
+            .or_else(|| files.get(&k.replace(' ', "_")))
+            .cloned();
+    }
 }
 
 fn pick(dir: &Dir, bases: &[String], exts: &[&str]) -> Option<PathBuf> {
@@ -359,7 +394,13 @@ fn apply_sidecars(item: &mut Item, dir: &Dir, warnings: &mut Vec<String>) {
     item.side_sig = side_sig(&nfo_path, &art);
     item.art = art;
     item.nfo = nfo_path.and_then(|p| match read_text(&p) {
-        Ok(t) => Some(nfo::parse(&t)),
+        Ok(t) => {
+            let mut m = nfo::parse(&t);
+            if let Some(d) = p.parent() {
+                attach_actor_images(&mut m, d);
+            }
+            Some(m)
+        }
         Err(e) => {
             warnings.push(format!("{}: {e}", p.display()));
             None
@@ -385,6 +426,16 @@ fn show_infos(items: &[Item], scanned: &[PathBuf], warnings: &mut Vec<String>) -
         })
         .filter_map(|i| naming::show_dir(&i.path))
         .collect();
+    let mut season_dirs: HashMap<(&Path, u32), &Path> = HashMap::new();
+    for i in items {
+        if let (Parsed::Episode { season, .. }, Some(sd), Some(p)) =
+            (&i.parsed, naming::show_dir(&i.path), i.path.parent())
+            && sd != p
+            && dirs.contains(sd)
+        {
+            season_dirs.entry((sd, *season)).or_insert(p);
+        }
+    }
     let mut out = Vec::new();
     for dir in dirs {
         let rd = match fs::read_dir(dir) {
@@ -408,12 +459,31 @@ fn show_infos(items: &[Item], scanned: &[PathBuf], warnings: &mut Vec<String>) -
             }
             d.names.insert(n.to_lowercase(), n);
         }
-        let meta = pick(&d, &["tvshow".into()], &["nfo"])
-            .and_then(|p| read_text(&p).ok())
-            .map(|t| nfo::parse(&t));
+        let mut read_nfo = |p: &Path| match read_text(p) {
+            Ok(t) => {
+                let mut m = nfo::parse(&t);
+                if let Some(d) = p.parent() {
+                    attach_actor_images(&mut m, d);
+                }
+                Some(m).filter(|m| *m != Meta::default())
+            }
+            Err(e) => {
+                if e.kind() != std::io::ErrorKind::NotFound {
+                    warnings.push(format!("{}: {e}", p.display()));
+                }
+                None
+            }
+        };
+        let meta = pick(&d, &["tvshow".into()], &["nfo"]).and_then(|p| read_nfo(&p));
+        let season_meta = season_dirs
+            .iter()
+            .filter(|((sd, _), _)| *sd == dir)
+            .filter_map(|((_, n), p)| Some((*n, read_nfo(&p.join("season.nfo"))?)))
+            .collect();
         out.push(ShowInfo {
             dir: dir.to_path_buf(),
-            meta: meta.filter(|m: &Meta| m.title.is_some() || m.plot.is_some() || m.year.is_some()),
+            meta,
+            season_meta,
             art: Art {
                 poster: pick(
                     &d,
