@@ -49,5 +49,5 @@ export function palette(pages, go) {
   document.body.append(d);
   d.showModal();
   draw();
-  if (titlesOn) getOr("/library/titles", []).then((t) => { titles = t; if (ask.value) draw(); }).catch(() => {});
+  if (titlesOn) getOr("/library/titles?compact=true", []).then((t) => { titles = t; if (ask.value) draw(); }).catch(() => {});
 }

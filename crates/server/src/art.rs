@@ -90,23 +90,21 @@ fn build(sh: &Shared, lib: &Library) -> Map {
             }
         }
         MediaKind::Series => {
-            for s in l.series() {
+            for (s, episodes) in l.series_episodes() {
                 let mut first = true;
-                for n in &s.seasons {
-                    for v in l.episodes(&s.show, *n) {
-                        if let Some(p) = v.art.poster {
-                            files.insert(v.path.clone(), p);
-                        }
-                        if first {
-                            let about = About {
-                                plot: s.plot.clone(),
-                                genres: s.genres.clone(),
-                                rating: s.rating,
-                                runtime_min: None,
-                            };
-                            put(title_dir(&lib.root, &v.path, true), &s.ids, &s.art, about);
-                            first = false;
-                        }
+                for v in episodes {
+                    if let Some(p) = v.art.poster {
+                        files.insert(v.path.clone(), p);
+                    }
+                    if first {
+                        let about = About {
+                            plot: s.plot.clone(),
+                            genres: s.genres.clone(),
+                            rating: s.rating,
+                            runtime_min: None,
+                        };
+                        put(title_dir(&lib.root, &v.path, true), &s.ids, &s.art, about);
+                        first = false;
                     }
                 }
             }

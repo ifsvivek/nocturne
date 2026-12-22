@@ -80,6 +80,72 @@ pub struct ScanSummary {
 pub(crate) struct Have {
     by_path: HashMap<PathBuf, u64>,
     units: HashMap<u64, Vec<Unit>>,
+    titles: Titles,
+    /// Lazy writes since the scan began (see `Engine::record`).
+    lazy: u64,
+}
+
+/// Every title, found by id, provider id or name without walking the list: a scan asks for each folder, and walking would cost titles times folders.
+#[derive(Default)]
+struct Titles {
+    all: Vec<Title>,
+    at: HashMap<u64, usize>,
+    by_name: HashMap<String, Vec<usize>>,
+    by_ids: HashMap<(u8, String), Vec<usize>>,
+}
+
+impl Titles {
+    fn new(all: Vec<Title>) -> Self {
+        let mut t = Titles::default();
+        for x in all {
+            t.push(x);
+        }
+        t
+    }
+
+    fn push(&mut self, t: Title) {
+        let n = self.all.len();
+        self.at.insert(t.id, n);
+        self.by_name.entry(norm(&t.name)).or_default().push(n);
+        for k in id_keys(&t.ids) {
+            self.by_ids.entry(k).or_default().push(n);
+        }
+        self.all.push(t);
+    }
+
+    fn get(&self, id: u64) -> Option<&Title> {
+        self.at.get(&id).map(|&n| &self.all[n])
+    }
+
+    /// The first title (lowest id) of this kind that has one of the folder's provider ids, or its name and year: what `known` finds in a list, by lookup.
+    fn known(&self, kind: MediaKind, f: &Found) -> Option<&Title> {
+        let mut near: Vec<usize> = id_keys(&f.ids)
+            .iter()
+            .filter_map(|k| self.by_ids.get(k))
+            .flatten()
+            .chain(self.by_name.get(&norm(&f.name)).into_iter().flatten())
+            .copied()
+            .collect();
+        near.sort_unstable();
+        near.dedup();
+        near.into_iter()
+            .map(|n| &self.all[n])
+            .find(|t| matches(t, kind, f))
+    }
+}
+
+fn id_keys(i: &Ids) -> Vec<(u8, String)> {
+    let mut v = vec![];
+    if let Some(x) = &i.imdb {
+        v.push((0, x.clone()));
+    }
+    if let Some(x) = i.tmdb {
+        v.push((1, x.to_string()));
+    }
+    if let Some(x) = i.tvdb {
+        v.push((2, x.to_string()));
+    }
+    v
 }
 
 impl Have {
@@ -87,6 +153,8 @@ impl Have {
         let mut h = Have {
             by_path: HashMap::new(),
             units: HashMap::new(),
+            titles: Titles::new(sh.db.all()?),
+            lazy: 0,
         };
         for u in sh.db.all::<Unit>()? {
             for p in u.file.iter().flat_map(|r| &r.paths) {
@@ -149,7 +217,8 @@ fn scanned(v: &nocturne_local::View, size: u64, height: Option<u32>) -> ScannedF
 
 /// Group the index's files into title folders. Pure apart from reading the index.
 fn group(l: &nocturne_local::Library, root: &Path, kind: MediaKind) -> Vec<Found> {
-    let size = |v: &nocturne_local::View| std::fs::metadata(&v.path).map_or(0, |m| m.len());
+    // The size the scan just recorded: asking the disk for every file again costs a seek each on a spinning disk.
+    let size = |v: &nocturne_local::View| l.size_of(v.id).unwrap_or(0);
     let height = |v: &nocturne_local::View| {
         l.probe_of(v.id)
             .and_then(|p| p.streams.iter().find_map(|s| s.height))
@@ -188,19 +257,17 @@ fn group(l: &nocturne_local::Library, root: &Path, kind: MediaKind) -> Vec<Found
             }
         }
         MediaKind::Series => {
-            for s in l.series() {
-                for n in &s.seasons {
-                    for v in l.episodes(&s.show, *n) {
-                        let f = scanned(&v, size(&v), height(&v));
-                        add(
-                            title_dir(root, &v.path, true),
-                            &s.name,
-                            s.year,
-                            ids_of(&s.ids),
-                            f,
-                            None,
-                        );
-                    }
+            for (s, episodes) in l.series_episodes() {
+                for v in episodes {
+                    let f = scanned(&v, size(&v), height(&v));
+                    add(
+                        title_dir(root, &v.path, true),
+                        &s.name,
+                        s.year,
+                        ids_of(&s.ids),
+                        f,
+                        None,
+                    );
                 }
             }
             for v in l
@@ -228,21 +295,30 @@ fn group(l: &nocturne_local::Library, root: &Path, kind: MediaKind) -> Vec<Found
 /// Folders that name the same title (`[Breeze] Show` and `Show`) are one title: their files go together, the first folder stands for it.
 fn merge_same(found: Vec<Found>) -> Vec<Found> {
     let mut out: Vec<Found> = vec![];
+    // Folders by their normalised name: only those can be the same title.
+    let mut by_name: HashMap<String, Vec<usize>> = HashMap::new();
     for f in found {
-        let same = out.iter_mut().find(|o| {
-            norm(&o.name) == norm(&f.name)
-                && (o.year == f.year || o.year.is_none() || f.year.is_none())
-                && o.hopeless.is_some() == f.hopeless.is_some()
+        let key = norm(&f.name);
+        let same = by_name.get(&key).and_then(|v| {
+            v.iter().copied().find(|&i| {
+                let o = &out[i];
+                (o.year == f.year || o.year.is_none() || f.year.is_none())
+                    && o.hopeless.is_some() == f.hopeless.is_some()
+            })
         });
         match same {
-            Some(o) => {
+            Some(i) => {
+                let o = &mut out[i];
                 o.year = o.year.or(f.year);
                 if !has_ids(&o.ids) {
                     o.ids = f.ids;
                 }
                 o.files.extend(f.files);
             }
-            None => out.push(f),
+            None => {
+                by_name.entry(key).or_default().push(out.len());
+                out.push(f);
+            }
         }
     }
     for o in &mut out {
@@ -315,15 +391,13 @@ pub fn pick(
 }
 
 /// A title already known for these ids, or this name and year.
-fn known<'a>(titles: &'a [Title], kind: MediaKind, f: &Found) -> Option<&'a Title> {
+fn matches(t: &Title, kind: MediaKind, f: &Found) -> bool {
     let i = &f.ids;
-    titles.iter().find(|t| {
-        t.kind == kind
-            && ((i.imdb.is_some() && t.ids.imdb == i.imdb)
-                || (i.tmdb.is_some() && t.ids.tmdb == i.tmdb)
-                || (i.tvdb.is_some() && t.ids.tvdb == i.tvdb)
-                || (norm(&t.name) == norm(&f.name) && (t.year == f.year || f.year.is_none())))
-    })
+    t.kind == kind
+        && ((i.imdb.is_some() && t.ids.imdb == i.imdb)
+            || (i.tmdb.is_some() && t.ids.tmdb == i.tmdb)
+            || (i.tvdb.is_some() && t.ids.tvdb == i.tvdb)
+            || (norm(&t.name) == norm(&f.name) && (t.year == f.year || f.year.is_none())))
 }
 
 /// Quality from the file name, else from the picture height ffprobe saw.
@@ -411,6 +485,7 @@ fn assign(e: &Engine, kind: MediaKind, units: &mut [Unit], files: &[ScannedFile]
         if let Some(old) = &u.file
             && old.paths == r.paths
             && old.size == r.size
+            && old.quality == r.quality
         {
             continue;
         }
@@ -423,6 +498,29 @@ fn assign(e: &Engine, kind: MediaKind, units: &mut [Unit], files: &[ScannedFile]
     changed
 }
 
+/// `ffprobe` of one file at the lowest priority; `None` when it cannot read it.
+async fn probe_low(path: &Path) -> Option<nocturne_local::Probe> {
+    let out = crate::thumbs::tool("ffprobe")
+        .args([
+            "-v",
+            "quiet",
+            "-print_format",
+            "json",
+            "-show_format",
+            "-show_streams",
+            "-show_chapters",
+            "--",
+        ])
+        .arg(path)
+        .output()
+        .await
+        .ok()?;
+    out.status
+        .success()
+        .then(|| nocturne_local::probe::parse(&String::from_utf8_lossy(&out.stdout)))
+        .flatten()
+}
+
 /// The folder fingerprint plus the naming rules: either changing means a scan.
 fn signature(root: &Path) -> Option<u64> {
     nocturne_local::tree_signature(root)
@@ -431,8 +529,12 @@ fn signature(root: &Path) -> Option<u64> {
 
 /// The title a folder of `files` was matched to by hand, if any.
 fn remembered(sh: &Shared, lib: &Library, files: &[ScannedFile]) -> Res<Option<u64>> {
+    let mut seen = HashSet::new();
     for f in files {
         let dir = title_dir(&lib.root, &f.path, lib.kind == MediaKind::Series);
+        if !seen.insert(dir.clone()) {
+            continue;
+        }
         if let Some(t) = sh.db.meta(&match_key(lib.id, &dir))?
             && sh.db.get::<Title>(t)?.is_some_and(|t| t.library == lib.id)
         {
@@ -468,10 +570,9 @@ fn percent(phase: &str, done: usize, total: usize) -> u8 {
 
 /// Every file of the index as the gateway names it (`<source>:<local id>`).
 fn index_members(l: &nocturne_local::Library, src: SourceId) -> HashSet<String> {
-    [Kind::Movie, Kind::Episode, Kind::Track]
+    l.ids_of(&[Kind::Movie, Kind::Episode, Kind::Track])
         .into_iter()
-        .flat_map(|k| l.items(k))
-        .map(|v| format!("{}:{}", src.0, v.id.0))
+        .map(|id| format!("{}:{}", src.0, id.0))
         .collect()
 }
 
@@ -617,12 +718,7 @@ impl Engine {
         let b = LocalBackend::new(source_id(id), idx);
         event("details", 0, 0);
         self.meta.enrich(&b).await;
-        event("probe", 0, 0);
-        let b2 = b.clone();
-        let _ = tokio::task::spawn_blocking(move || {
-            b2.with_mut(|l| l.probe_missing(&AtomicBool::new(false)))
-        })
-        .await;
+        // Probing a big library takes hours: it never holds up the scan (it runs after it, see `probe_later`).
         let (root, kind) = (lib.root.clone(), lib.kind);
         let found = b.with(|l| group(l, &root, kind));
         sum.files = found.iter().map(|f| f.files.len()).sum();
@@ -665,7 +761,7 @@ impl Engine {
                 .map(|u| u.id)
                 .collect();
             sh.db.delete::<Unmatched>(&old)?;
-            sh.db.put_all(&mut unmatched)?;
+            sh.db.put_all_lazy(&mut unmatched)?;
             let gone = Self::clear_gone(sh, id, &present)?;
             sum.cleared = gone.len();
             if !partial {
@@ -717,7 +813,66 @@ impl Engine {
         if let Some(h) = crate::modules::gateway::hub(sh) {
             h.refresh_progress(ct, 100);
         }
+        self.probe_later(sh, id, b);
         Ok(sum)
+    }
+
+    /// Probe the streams of the files that have no probe yet, in the background: one library at a time, one file at a time, at the lowest CPU and disk priority (the same ffprobe the thumbnails use), with no lock held while it runs. What was probed is written into the index under the scan lock, when a minute has passed and at the end. When something was probed, the library's change signature is forgotten, so the next change check scans again and the files get the quality their picture height says. (Thumbnails and trickplay probe a file themselves when they need its length, so they do not wait for this.)
+    fn probe_later(self: &Arc<Self>, sh: &Shared, id: u64, b: LocalBackend) {
+        if !self.probing.lock().unwrap().insert(id) {
+            return;
+        }
+        let (me, sh) = (self.clone(), sh.clone());
+        tokio::spawn(async move {
+            let _gate = me.probe_gate.lock().await;
+            let todo = if nocturne_local::probe::available() {
+                b.with(|l| l.probe_todo())
+            } else {
+                vec![]
+            };
+            drop(b);
+            let (mut n, mut done) = (0, vec![]);
+            let mut saved = std::time::Instant::now();
+            for (fid, path) in todo {
+                if let Some(p) = probe_low(&path).await {
+                    done.push((fid, p));
+                }
+                if saved.elapsed().as_secs() >= 60 {
+                    n += me.store_probes(&sh, id, std::mem::take(&mut done)).await;
+                    saved = std::time::Instant::now();
+                }
+            }
+            n += me.store_probes(&sh, id, done).await;
+            me.probing.lock().unwrap().remove(&id);
+            if n > 0 {
+                let _ = sh.db.set_meta(&sig_key(id), 0);
+            }
+        });
+    }
+
+    /// Write probes into the library's index as it is on disk now (a scan may have changed it since the probing began).
+    async fn store_probes(
+        &self,
+        sh: &Shared,
+        id: u64,
+        done: Vec<(nocturne_local::LocalId, nocturne_local::Probe)>,
+    ) -> usize {
+        if done.is_empty() {
+            return 0;
+        }
+        let _one = self.scan.lock().await;
+        let dir = index_dir(sh, id);
+        let n = tokio::task::spawn_blocking(move || {
+            nocturne_local::Library::open(dir)
+                .and_then(|mut l| l.apply_probes(done))
+                .unwrap_or(0)
+        })
+        .await
+        .unwrap_or(0);
+        if n > 0 {
+            crate::modules::gateway::libraries_changed(sh).await;
+        }
+        n
     }
 
     /// The cheap check: does the library need a scan? Not when its folder looks the same as at the last complete scan (directory names and times only). With `asked` (the user pressed Scan) it also does when folders wait in Unmatched, so a new name or provider key is tried again, and when the library was offline.
@@ -742,20 +897,24 @@ impl Engine {
         f: &Found,
         have: &mut Have,
     ) -> Result<(bool, usize, u64), String> {
-        let titles: Vec<Title> = sh.db.all()?;
         // Files already recorded on a title (an earlier scan or a manual match) stay with it, and so does a folder matched by hand.
         let hand = remembered(sh, lib, &f.files)?;
         let mine = hand
-            .and_then(|t| titles.iter().find(|x| x.id == t))
+            .and_then(|t| have.titles.get(t))
             .or_else(|| {
                 f.files
                     .iter()
                     .find_map(|x| have.by_path.get(&x.path).copied())
-                    .and_then(|t| titles.iter().find(|x| x.id == t))
+                    .and_then(|t| have.titles.get(t))
             })
-            .or_else(|| known(&titles, lib.kind, f).filter(|t| t.library == lib.id));
+            .or_else(|| {
+                have.titles
+                    .known(lib.kind, f)
+                    .filter(|t| t.library == lib.id)
+            })
+            .cloned();
         if let Some(t) = mine {
-            return Ok((false, self.record(sh, t, &f.files, have)?, t.id));
+            return Ok((false, self.record(sh, &t, &f.files, have)?, t.id));
         }
         if let Some(why) = &f.hopeless {
             return Err(why.clone());
@@ -812,7 +971,6 @@ impl Engine {
         files: &[ScannedFile],
         have: &mut Have,
     ) -> Result<(bool, usize, u64), String> {
-        let titles: Vec<Title> = sh.db.all()?;
         let probe = Found {
             path: PathBuf::new(),
             name: name.clone(),
@@ -821,8 +979,8 @@ impl Engine {
             files: vec![],
             hopeless: None,
         };
-        if let Some(t) = known(&titles, lib.kind, &probe) {
-            return Ok((false, self.record(sh, t, files, have)?, t.id));
+        if let Some(t) = have.titles.known(lib.kind, &probe).cloned() {
+            return Ok((false, self.record(sh, &t, files, have)?, t.id));
         }
         let profile = sh
             .db
@@ -830,8 +988,9 @@ impl Engine {
             .into_iter()
             .find(|p| p.kind == lib.kind)
             .ok_or("no quality profile for this kind of media")?;
-        let id = self
-            .add_title(
+        // The title is not known (checked just above), so the check `add_title` makes by reading every title is skipped.
+        let (id, units) = self
+            .add_title_with(
                 sh,
                 NewTitle {
                     kind: lib.kind,
@@ -847,9 +1006,12 @@ impl Engine {
                     },
                     search: false,
                 },
+                false,
             )
             .await?;
         let t = sh.db.get::<Title>(id)?.ok_or("the new title is gone")?;
+        have.titles.push(t.clone());
+        have.units.insert(id, units);
         Ok((true, self.record(sh, &t, files, have)?, id))
     }
 
@@ -874,7 +1036,12 @@ impl Engine {
         }
         let n = changed.len();
         if n > 0 {
-            sh.db.put_all(&mut changed)?;
+            sh.db.put_all_lazy(&mut changed)?;
+            // Now and then an ordinary write flushes what the lazy ones left in memory, so a long scan neither piles it up nor loses a long stretch to a power cut.
+            have.lazy += 1;
+            if have.lazy.is_multiple_of(128) {
+                sh.db.set_meta("scan:flushed", have.lazy)?;
+            }
             sh.publish(Event::Title(t.id));
         }
         Ok(n)
@@ -904,7 +1071,7 @@ impl Engine {
             u.file = None;
             sh.publish(Event::Title(u.title));
         }
-        sh.db.put_all(&mut gone)?;
+        sh.db.put_all_lazy(&mut gone)?;
         Ok(gone.iter().map(|u| u.title).collect())
     }
 

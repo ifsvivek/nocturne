@@ -20,22 +20,27 @@ macro_rules! re {
 pub enum Parsed {
     Movie {
         title: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         year: Option<u16>,
         ids: ProviderIds,
     },
     Episode {
         show: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         show_year: Option<u16>,
         season: u32,
         episode: u32,
         /// Last episode of a multi-episode file (`S01E02-E03`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         episode_end: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         title: Option<String>,
         ids: ProviderIds,
     },
     Track {
         artist: String,
         album: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         track: Option<u32>,
         title: String,
     },
@@ -46,6 +51,7 @@ pub enum Parsed {
         /// The folder of the title it belongs to.
         owner: PathBuf,
         /// The file name it hangs on (`Heat (1995)` of `Heat (1995)-trailer`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         of: Option<String>,
     },
     /// Could not be classified; `title` is a cleaned-up guess for display.

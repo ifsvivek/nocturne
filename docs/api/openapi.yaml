@@ -553,8 +553,14 @@ paths:
       summary: Monitored movies, series, artists and authors, each with its unit count and how many units have a file (on disk)
       parameters:
         - {name: kind, in: query, required: false, schema: {$ref: "#/components/schemas/MediaKind"}}
+        - {name: q, in: query, required: false, description: Part of the name (any case), schema: {type: string}}
+        - {name: show, in: query, required: false, schema: {type: string, enum: [missing, complete, unmonitored]}}
+        - {name: sort, in: query, required: false, description: "`name`, `added` (newest first) or `year` (newest first); the id order without it", schema: {type: string, enum: [name, added, year]}}
+        - {name: offset, in: query, required: false, schema: {type: integer, minimum: 0}}
+        - {name: compact, in: query, required: false, description: "Only `id`, `kind`, `name` and `year` of each title", schema: {type: boolean}}
+        - {name: limit, in: query, required: false, description: One page of this many titles; every title without it, schema: {type: integer, minimum: 1}}
       responses:
-        "200": {description: ok, content: {application/json: {schema: {type: array, items: {allOf: [{$ref: "#/components/schemas/Title"}, {type: object, properties: {units: {type: integer}, on_disk: {type: integer}}}]}}}}}
+        "200": {description: "ok; `x-total-count` is how many titles matched before `offset` and `limit` cut the page", headers: {x-total-count: {schema: {type: integer}}}, content: {application/json: {schema: {type: array, items: {allOf: [{$ref: "#/components/schemas/Title"}, {type: object, properties: {units: {type: integer}, on_disk: {type: integer}}}]}}}}}
     post:
       x-permission: library.manage
       summary: Add a title; its units (episodes, albums, books) come from TVmaze, MusicBrainz or Open Library

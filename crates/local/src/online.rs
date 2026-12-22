@@ -178,7 +178,7 @@ impl Library {
     }
 
     fn item_ident(&self, id: u64) -> Option<String> {
-        let it = self.index.items.iter().find(|i| i.id.0 == id)?;
+        let it = self.item(crate::LocalId(id))?;
         Some(format!("{}|{}", it.path.display(), it.size))
     }
 

@@ -204,3 +204,28 @@ Left open:
 - **Dashboard link (fixed afterwards).** The gateway now reports `IsAdministrator: false` to apps (test `apps_see_no_administrator_but_the_account_keeps_its_right`), so the drawer entries are gone. Before: an administrator's drawer shows Dashboard and Metadata Manager (`IsAdministrator` is true in the policy, `auth.rs`). The Jellyfin admin dashboard opens and shows the server name and devices, but its Restart and Shutdown buttons and most admin pages call administration routes that answer 404 by design. Suggested fix (policy track, `policy.rs`): report `IsAdministrator` false towards the web client and apps unless the account is meant to use Jellyfin's admin screens, or answer a minimal admin surface.
 - **Unreproduced.** In one of six runs, "mark watched" and "favourite" clicked on a film showed in the page but the API read 1.2 s later (and at the end of the run) still said not played and not favourite; five later runs and a direct probe (click, then poll at 0.2, 1 and 3 s) were fine. Not explained; if it shows again look at the order of the playback-stop report of the previous step and the write.
 - `GET /Plugins`-style calls the admin drawer makes (`unable to fetch plugin config pages`) answer 404; harmless, administration.
+## Performance findings
+
+Measured 2026-12-23 on the generated scale fixture (152,000 files: 8,000 films, 1,500 shows of 8 seasons of 12 episodes; release build, `server2`; method and the rest in [PERFORMANCE.md](PERFORMANCE.md)). The local crate and the server were fixed; the hot spots below are in the gateway and the app's source, which were not touched.
+
+Cost of one call of each library query after the fixes (every one of them builds the views of the whole library, so a handler that calls one per item, per season or per show multiplies it):
+
+| Call | One call | Called per |
+|---|---|---|
+| `Library::items(kind)`, `recently_added`, `libraries()` | 0.10 to 0.16 s | request |
+| `Library::series()` | 0.22 s | request |
+| `Library::season_rows()` | 0.27 s | request (once per list, fine) |
+| `Library::search(term)` | 0.28 s | request |
+| `Library::episodes(show, season)` / `seasons(show)` | 0.14 s once after a change (builds the map of shows), then 0.06 ms | cheap now |
+| `Library::season_poster(show, season)` | read through the same map, cheap now | cheap now |
+| `Library::series_nfo(show)` / `season_nfo(show, season)` | read through the same map, cheap now | cheap now |
+
+Hot spots by file (suggested fix after each):
+
+- `crates/core/src/local.rs:520`, `:524`: a series lookup by id is `lib.series().into_iter().find(...)` followed by `lib.seasons(show)`: two library passes for one series. Fix: a `Library::series_of(show)` that builds one series from its own episodes, and `seasons` from that.
+- `crates/core/src/local.rs:124`, `:493`, `:509`, `:613-616`, `:747-752` and `crates/gateway/src/local_dto.rs:1196-1204`, `:1430`: `episodes(show, season)`, `seasons(show)` and `season_poster(show, n)` per season or per request were a full library pass each (0.18 s, a show of 8 seasons cost 1.5 to 3 s). They now read the files of one show through a map that `Library` builds on the first per-show question after a change, so these callers are cheap without a change; nothing to do there.
+- `crates/core/src/local.rs:537`: `recently_added(usize::MAX)` sorts and builds every view for a "latest" list that shows 20. Fix: `recently_added(n)` already truncates; ask for `n`, not for everything.
+- `crates/gateway/src/local_dto.rs:1196-1204`: `lib.episodes(show, n)` once per season while listing a series' episodes; `:1430`: `season_poster` once per season; `:82` and `:437`: `lib.series()` per request. Fix as above, and keep the `season_rows` map (one pass per list) that `local_dto.rs:36` already builds for the season lists.
+- `crates/gateway/src/local_people.rs:115`: `lib.series().iter().find_map(...)` per person lookup. Fix: look the series up by its show folder, not through the full list.
+- There is no generation counter in `nocturne-local`, `nocturne-core::local`, the gateway or the server (`generation` in the code is the REST API generation only). A cache of the views behind one (rebuilt when the index, the overrides or the online store change, not on every request) would make all of these O(1); the library has the pieces (`derive()` is the one place that runs after every change to the items) but the online store and the overrides also change what a view shows, so each of their writers would have to bump the counter. Not done here.
+- The gateway's own tests (`a_list_does_not_walk_the_library_per_item`, 10,000 episodes) count walks, which is right; add the same counter to a season list and a person lookup.

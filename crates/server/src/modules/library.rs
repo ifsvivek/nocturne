@@ -529,41 +529,23 @@ async fn prowlarr_import(
     Ok(Json(prowlarr::import(&sh, &r).await?))
 }
 
-#[derive(Deserialize)]
-struct KindQ {
-    kind: Option<MediaKind>,
-}
-
-/// A title in the list, with how many of its units there are and how many have a file.
-#[derive(serde::Serialize)]
-struct TitleRow {
-    #[serde(flatten)]
-    title: Title,
-    units: usize,
-    on_disk: usize,
-}
-
-async fn titles(State(sh): State<Shared>, Query(q): Query<KindQ>) -> ApiResult<Vec<TitleRow>> {
-    let mut count: std::collections::HashMap<u64, (usize, usize)> = Default::default();
-    for u in sh.db.all::<nocturne_core::server::Unit>()? {
-        let c = count.entry(u.title).or_default();
-        c.0 += 1;
-        c.1 += usize::from(u.file.is_some());
-    }
-    let all: Vec<Title> = sh.db.all()?;
-    Ok(Json(
-        all.into_iter()
-            .filter(|t| q.kind.is_none_or(|k| t.kind == k))
-            .map(|t| {
-                let (units, on_disk) = count.get(&t.id).copied().unwrap_or_default();
-                TitleRow {
-                    title: t,
-                    units,
-                    on_disk,
-                }
-            })
-            .collect(),
-    ))
+/// `GET /library/titles`: every title, or with `limit` one page of them (`offset`, `q`, `kind`, `show`, `sort` apply either way). The number of titles that matched, before the page was cut, is in `x-total-count`.
+async fn titles(
+    State(sh): State<Shared>,
+    Query(q): Query<crate::library::TitleQuery>,
+) -> Result<([(&'static str, String); 1], Json<Value>), ApiErr> {
+    let compact = q.compact == Some(true);
+    let (total, rows) = tokio::task::spawn_blocking(move || Engine::title_rows(&sh, &q))
+        .await
+        .map_err(|e| ApiErr::bad(e.to_string()))??;
+    let body = if compact {
+        rows.iter()
+            .map(|r| serde_json::json!({"id": r.title.id, "kind": r.title.kind, "name": r.title.name, "year": r.title.year}))
+            .collect()
+    } else {
+        serde_json::to_value(&rows).map_err(|e| ApiErr::bad(e.to_string()))?
+    };
+    Ok(([("x-total-count", total.to_string())], Json(body)))
 }
 
 async fn add_title(State(sh): State<Shared>, Json(n): Json<NewTitle>) -> ApiResult<Value> {

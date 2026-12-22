@@ -29,7 +29,7 @@ export async function render(view) {
   view.body.append(box);
 
   async function load() {
-    const titles = await getOr("/library/titles", []);
+    const titles = await getOr("/library/titles?compact=true", []);
     const names = new Map(titles.map((t) => [t.id, t.name]));
     const bar = tabs([["history", "History"], ["blocklist", "Blocklist"]], tab, (k) => { tab = k; load(); });
     if (tab === "history") {

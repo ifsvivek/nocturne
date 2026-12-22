@@ -1,13 +1,15 @@
 import { artBanner } from "../metabanner.js";
 import { h, clear, KINDS, kindLabel, table, art, dialog, field, select, sw, dateOnly, act, toast, posterCard, chips, menu, empty } from "../ui.js";
-import { get, post, onEvent } from "../api.js";
+import { get, getPage, post, onEvent } from "../api.js";
 import { icon } from "../icons.js";
 
 const VIEW_KEY = "nocturne.library.view";
 
 const SIZE_KEY = "nocturne.library.size";
 const SORT_KEY = "nocturne.library.sort";
-const SORTS = { name: ["Name", (a, b) => a.name.localeCompare(b.name)], added: ["Newest first", (a, b) => b.added - a.added || b.id - a.id], year: ["Year", (a, b) => (b.year || 0) - (a.year || 0) || a.name.localeCompare(b.name)] };
+const SORTS = { name: "Name", added: "Newest first", year: "Year" };
+/** Titles per request: a library of 20,000 titles is fetched and drawn a screenful at a time. */
+const PAGE = 96;
 
 /** What is missing of a title of GET /library/titles, or nothing when it is complete. */
 const lack = (t) => (!t.monitored ? "not monitored" : !t.on_disk ? "missing" : t.on_disk < t.units ? `${t.on_disk} of ${t.units}` : null);
@@ -140,7 +142,6 @@ export async function render(view) {
   let mode = localStorage.getItem(VIEW_KEY) || "grid";
   let sort = SORTS[localStorage.getItem(SORT_KEY)] ? localStorage.getItem(SORT_KEY) : "name";
   let query = "";
-  let titles = [];
   let libs = [];
 
   const add = h("button.btn.primary", { type: "button" }, "Add title");
@@ -150,7 +151,7 @@ export async function render(view) {
   view.actions.append(unmatchedBtn, menu("More", [scan, refreshArt]), add);
   refreshArt.addEventListener("click", () => act(refreshArt, () => post("/library/refresh"), "Refreshing artwork in the background"));
   scan.addEventListener("click", () => act(scan, () => post("/library/jobs/library_scan/run"), "Scanning the library folders"));
-  unmatchedBtn.addEventListener("click", async () => { await unmatchedDialog(); load(); });
+  unmatchedBtn.addEventListener("click", async () => { await unmatchedDialog(); reload(); });
   add.addEventListener("click", async () => {
     const id = await addTitleDialog(kind || "movie");
     if (id) view.navigate(`/library/${id}`);
@@ -162,14 +163,15 @@ export async function render(view) {
     if (show) p.set("show", show);
     history.replaceState(null, "", p.size ? `/library?${p}` : "/library");
   };
+  let wait = 0;
   const search = h("input", { type: "search", placeholder: "Filter by name", "aria-label": "Filter titles" });
-  search.addEventListener("input", () => { query = search.value.trim().toLowerCase(); draw(); });
+  search.addEventListener("input", () => { clearTimeout(wait); wait = setTimeout(() => { query = search.value.trim(); reload(); }, 250); });
   const state = select("show", [["", "Everything"], ["missing", "Missing something"], ["complete", "Complete"], ["unmonitored", "Not monitored"]], show);
   state.setAttribute("aria-label", "Show");
-  state.addEventListener("change", () => { show = state.value; url(); draw(); });
-  const order = select("sort", Object.entries(SORTS).map(([k, [l]]) => [k, l]), sort);
+  state.addEventListener("change", () => { show = state.value; url(); reload(); });
+  const order = select("sort", Object.entries(SORTS), sort);
   order.setAttribute("aria-label", "Sort by");
-  order.addEventListener("change", () => { sort = order.value; localStorage.setItem(SORT_KEY, sort); draw(); });
+  order.addEventListener("change", () => { sort = order.value; localStorage.setItem(SORT_KEY, sort); reload(); });
   const results = h("div");
   const size = h("input", { type: "range", min: "110", max: "300", step: "10", value: localStorage.getItem(SIZE_KEY) || "172", "aria-label": "Poster size" });
   const applySize = () => results.style.setProperty("--poster-w", `${Number(size.value) || 172}px`);
@@ -177,61 +179,119 @@ export async function render(view) {
   applySize();
   const sizeBox = h("label.size", icon("grid"), size);
   const modeBtn = h("button.round", { type: "button" });
-  modeBtn.addEventListener("click", () => { mode = mode === "grid" ? "list" : "grid"; localStorage.setItem(VIEW_KEY, mode); draw(); });
+  modeBtn.addEventListener("click", () => { mode = mode === "grid" ? "list" : "grid"; localStorage.setItem(VIEW_KEY, mode); reload(); });
   const count = h("span.muted.small", { role: "status" });
-  const kinds = chips("Kind", [["", "All"], ...KINDS.map(([k, many]) => [k, many])], kind, (k) => { kind = k; url(); draw(); });
+  const kinds = chips("Kind", [["", "All"], ...KINDS.map(([k, many]) => [k, many])], kind, (k) => { kind = k; url(); reload(); });
   const bar = h("div", h("div.toolbar", kinds, h("span.spacer"), sizeBox, modeBtn), h("div.toolbar", search, state, order, count));
   clear(view.body, bar, results);
   artBanner().then((b) => b && results.before(b, h("p"))).catch(() => {});
 
-  function draw() {
+  // The list is read from the server a page at a time (it filters and sorts); the next page is asked for when the end of what is drawn comes near the screen.
+  const heads = ["Name", "Kind", ["Year", "num"], "On disk", ["Added", "hide-narrow"], "Monitored"];
+  const names = heads.map((x) => (Array.isArray(x) ? x[0] : x));
+  const row = (t) => {
+    const tr = h("tr",
+      h("td", h("a.row.nowrap", { href: `/library/${t.id}`, "data-link": true }, art(t.id, t.name, "thumb"), t.name)),
+      h("td", kindLabel(t.kind)),
+      h("td.num", t.year || ""),
+      h("td", t.units ? h("span.badge", { class: t.on_disk === t.units ? "ok" : "" }, `${t.on_disk} of ${t.units}`) : ""),
+      h("td.muted.hide-narrow", dateOnly(t.added)),
+      h("td", t.monitored ? h("span.badge.ok", "Yes") : h("span.badge", "No")));
+    [...tr.cells].forEach((c, i) => c.setAttribute("data-label", names[i]));
+    return tr;
+  };
+  const card = (t) => posterCard(t, [kind ? null : kindLabel(t.kind), t.year, lack(t)].filter(Boolean).join(" · "));
+  const end = h("div", { "aria-hidden": "true" });
+  const near = typeof IntersectionObserver === "undefined" ? null : new IntersectionObserver((l) => { if (l.some((e) => e.isIntersecting)) more(); }, { rootMargin: "900px" });
+  let loaded = 0, total = 0, epoch = 0, busy = false, into = null;
+
+  const qs = (offset, limit) => {
+    const p = new URLSearchParams({ offset: String(offset), limit: String(limit), sort });
+    if (kind) p.set("kind", kind);
+    if (query) p.set("q", query);
+    if (show) p.set("show", show);
+    return p;
+  };
+  const anyTitles = async () => (await getPage("/library/titles?limit=1")).total > 0;
+
+  /** Draw the first `keep` titles again from the top (a filter or the order changed, or titles came and went). */
+  async function reload(keep = PAGE) {
+    const mine = ++epoch;
+    busy = true;
     clear(modeBtn, icon(mode === "grid" ? "list" : "grid"));
     modeBtn.setAttribute("aria-label", mode === "grid" ? "Show as a list" : "Show as posters");
     modeBtn.title = modeBtn.getAttribute("aria-label");
     sizeBox.hidden = mode !== "grid";
-    bar.hidden = !titles.length;
-    if (!titles.length) {
+    let got;
+    try {
+      got = await Promise.all([getPage(`/library/titles?${qs(0, keep)}`), get("/library/libraries").catch(() => libs), get("/library/unmatched").catch(() => [])]);
+    } finally { if (mine === epoch) busy = false; }
+    if (mine !== epoch) return;
+    const [page, folders, unmatched] = got;
+    libs = folders;
+    unmatchedBtn.hidden = !unmatched.length;
+    unmatchedBtn.textContent = `${unmatched.length} unmatched`;
+    ({ total } = page);
+    loaded = page.items.length;
+    const filtered = kind || query || show;
+    const none = !page.items.length && (!filtered || !(await anyTitles()));
+    bar.hidden = none;
+    count.textContent = `${total} ${total === 1 ? "title" : "titles"}`;
+    near?.unobserve(end);
+    if (none) {
       const go = libs.length ? h("button.btn.primary", { type: "button", on: { click: () => add.click() } }, "Add title") : h("a.btn.primary", { href: "/storage", "data-link": true }, "Add a library folder");
       clear(results, empty(libs.length ? "Nothing is monitored yet. Add a title, or approve a request." : "Show NOCTURNE where your films and shows are. It reads them in place and never changes them.", go, "Your library is empty"));
       return;
     }
-    const list = titles.filter((t) => (!kind || t.kind === kind) && (!query || t.name.toLowerCase().includes(query))
-      && (show === "missing" ? t.monitored && t.on_disk < Math.max(t.units, 1) : show === "complete" ? t.units && t.on_disk === t.units : show === "unmonitored" ? !t.monitored : true)).sort(SORTS[sort][1]);
-    count.textContent = `${list.length} ${list.length === 1 ? "title" : "titles"}`;
-    if (!list.length) {
+    if (!page.items.length) {
       const reset = h("button.btn", { type: "button" }, "Clear the filters");
       reset.addEventListener("click", () => { search.value = query = ""; state.value = show = ""; url(); kinds.firstChild.click(); });
       clear(results, empty("No title matches.", reset));
-    } else if (mode === "grid") {
-      clear(results, h("div.wall", list.map((t) => posterCard(t, [kind ? null : kindLabel(t.kind), t.year, lack(t)].filter(Boolean).join(" · ")))));
-    } else {
-      clear(results, table(["Name", "Kind", ["Year", "num"], "On disk", ["Added", "hide-narrow"], "Monitored"], list.map((t) => h("tr",
-        h("td", h("a.row.nowrap", { href: `/library/${t.id}`, "data-link": true }, art(t.id, t.name, "thumb"), t.name)),
-        h("td", kindLabel(t.kind)),
-        h("td.num", t.year || ""),
-        h("td", t.units ? h("span.badge", { class: t.on_disk === t.units ? "ok" : "" }, `${t.on_disk} of ${t.units}`) : ""),
-        h("td.muted.hide-narrow", dateOnly(t.added)),
-        h("td", t.monitored ? h("span.badge.ok", "Yes") : h("span.badge", "No"))))));
+      return;
     }
+    if (mode === "grid") {
+      into = h("div.wall", page.items.map(card));
+      clear(results, into, end);
+    } else {
+      const wrap = table(heads, page.items.map(row));
+      into = wrap.querySelector("tbody");
+      clear(results, wrap, end);
+    }
+    watch();
   }
-
-  async function load() {
-    const [list, unmatched, folders] = await Promise.all([get("/library/titles"), get("/library/unmatched").catch(() => []), get("/library/libraries").catch(() => [])]);
-    titles = list;
-    libs = folders;
-    unmatchedBtn.hidden = !unmatched.length;
-    unmatchedBtn.textContent = `${unmatched.length} unmatched`;
-    draw();
+  /** Ask the observer again whether the end is near: it only reports changes, and a short page may leave the end in view. */
+  function watch() {
+    if (!near || loaded >= total) return;
+    near.unobserve(end);
+    near.observe(end);
   }
-  await load();
-  const offTitle = onEvent("title", () => load().catch(() => {}));
+  async function more() {
+    if (busy || loaded >= total || !into) return;
+    busy = true;
+    const mine = epoch;
+    try {
+      const page = await getPage(`/library/titles?${qs(loaded, PAGE)}`);
+      if (mine !== epoch) return;
+      loaded += page.items.length;
+      total = page.total;
+      into.append(...page.items.map(mode === "grid" ? card : row));
+      if (!page.items.length) total = loaded;
+    } catch { /* the next scroll asks again */ } finally { if (mine === epoch) busy = false; }
+    watch();
+  }
+  const refresh = () => reload(Math.min(Math.max(loaded, PAGE), PAGE * 5)).catch(() => {});
+  let later = 0;
+  // A scan reports every title it changes: look at the list again at most every two seconds.
+  const soon = () => { clearTimeout(later); later = setTimeout(refresh, 2000); };
+  await reload();
+  const offTitle = onEvent("title", soon);
   const offScan = onEvent("module", (m) => {
     // The folder watcher found files come or go: the list is the new one without pressing Scan.
-    if (m?.module === "library" && m.kind === "library.changed") load().catch(() => {});
+    if (m?.module === "library" && m.kind === "library.changed") soon();
     if (m?.module !== "library" || m.kind !== "scan" || m.data?.phase !== "done" || !m.data.summary) return;
     const s = m.data.summary;
     toast(`Scan: ${s.files} files, ${s.titles_added} new titles, ${s.unmatched} unmatched`);
-    load().catch(() => {});
+    soon();
   });
-  return () => { offTitle(); offScan(); };
+  return () => { offTitle(); offScan(); near?.disconnect(); clearTimeout(later); clearTimeout(wait); };
 }

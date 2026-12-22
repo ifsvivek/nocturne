@@ -555,7 +555,7 @@ fn opens_v0_index_from_disk() {
     scan(&mut lib, &[&f.media]);
     let saved: serde_json::Value =
         serde_json::from_slice(&fs::read(f.data.join("index.json")).unwrap()).unwrap();
-    assert_eq!(saved["version"], 1);
+    assert_eq!(saved["version"], 2);
     assert_eq!(saved["items"].as_array().unwrap().len(), 1);
 }
 
@@ -1044,4 +1044,127 @@ fn rich_nfo_people_dates_ids_and_sidecar_photos_without_touching_media() {
         Some("Season one.")
     );
     assert!(lib.season_nfo("Show", 2).is_none());
+}
+
+/// A scan that finds nothing new does not rewrite the index (tens of MiB on a big library), and a change does.
+#[test]
+fn an_unchanged_rescan_leaves_the_index_file_alone() {
+    use std::os::unix::fs::MetadataExt;
+    let f = fx();
+    put(&f.media, "Movies/Heat (1995)/Heat (1995).mkv");
+    put(&f.media, "Shows/Show/Season 01/Show - S01E01 - Pilot.mkv");
+    let mut lib = Library::open(&f.data).unwrap();
+    assert!(scan(&mut lib, &[&f.media]).changed);
+    let ino = |p: &Path| fs::metadata(p).unwrap().ino();
+    let before = ino(&f.data.join("index.json"));
+    let again = scan(&mut lib, &[&f.media]);
+    assert!(!again.changed && again.unchanged == 2);
+    assert_eq!(
+        ino(&f.data.join("index.json")),
+        before,
+        "no new file was written"
+    );
+    put(&f.media, "Movies/Alien (1979)/Alien (1979).mkv");
+    assert!(scan(&mut lib, &[&f.media]).changed);
+    assert_ne!(ino(&f.data.join("index.json")), before);
+    // The reopened library has all three.
+    let lib = Library::open(&f.data).unwrap();
+    assert_eq!(
+        lib.items(Kind::Movie).len() + lib.items(Kind::Episode).len(),
+        3
+    );
+}
+
+/// `series_episodes` is `series` plus `episodes` of every season in one pass.
+#[test]
+fn series_episodes_match_the_per_show_queries() {
+    let f = fx();
+    for rel in [
+        "Shows/Alpha/Season 01/Alpha - S01E02.mkv",
+        "Shows/Alpha/Season 01/Alpha - S01E01.mkv",
+        "Shows/Alpha/Season 02/Alpha - S02E01.mkv",
+        "Shows/Beta/Season 01/Beta - S01E01.mkv",
+        "Movies/Heat (1995)/Heat (1995).mkv",
+    ] {
+        put(&f.media, rel);
+    }
+    let mut lib = Library::open(&f.data).unwrap();
+    scan(&mut lib, &[&f.media]);
+    let all = lib.series_episodes();
+    assert_eq!(all.len(), 2);
+    for (s, eps) in &all {
+        let want: Vec<_> = s
+            .seasons
+            .iter()
+            .flat_map(|n| lib.episodes(&s.show, *n))
+            .map(|v| v.id)
+            .collect();
+        assert_eq!(
+            eps.iter().map(|v| v.id).collect::<Vec<_>>(),
+            want,
+            "{}",
+            s.name
+        );
+    }
+    assert_eq!(lib.series().len(), 2);
+    assert_eq!(lib.ids_of(&[Kind::Episode]).len(), 4);
+    assert_eq!(lib.ids_of(&[Kind::Movie, Kind::Episode]).len(), 5);
+}
+
+/// An index written by the first format (every field spelled out, pretty or not) opens as it was, and the next scan that changes anything writes the current one.
+#[test]
+fn opens_a_version_1_index_with_every_field_spelled_out() {
+    let f = fx();
+    fs::create_dir_all(&f.data).unwrap();
+    let old = r#"{"version":1,"next_id":2,"roots":[{"path":"/m","available":true,"dev":null}],
+      "items":[{"id":1,"path":"/m/A (2000).mkv","root":"/m","media":"video","size":3,"mtime_ns":1,"dev":1,"ino":1,"hash":1,
+      "first_seen":1,"missing_since":null,"unavailable":false,
+      "parsed":{"kind":"movie","title":"A","year":2000,"ids":{"imdb":null,"tmdb":null,"tvdb":null}},"nfo":null,
+      "art":{"poster":null,"backdrop":null,"logo":null,"thumb":null,"landscape":null,"banner":null,"clearart":null,"disc":null},
+      "side_sig":0,"probe":null}],"shows":[],"parse_rev":0}"#;
+    fs::write(f.data.join("index.json"), old).unwrap();
+    let mut lib = Library::open(&f.data).unwrap();
+    let movies = lib.items(Kind::Movie);
+    assert_eq!(
+        (movies[0].title.as_str(), movies[0].year),
+        ("A", Some(2000))
+    );
+    put(&f.media, "B (2001).mkv");
+    scan(&mut lib, &[&f.media]);
+    let saved: serde_json::Value =
+        serde_json::from_slice(&fs::read(f.data.join("index.json")).unwrap()).unwrap();
+    assert_eq!(saved["version"], 2);
+}
+
+/// What ffprobe learned is kept for the right file, and only files that can be probed are asked for.
+#[test]
+fn probes_are_asked_for_nonempty_videos_and_kept() {
+    let f = fx();
+    put(&f.media, "Movies/Heat (1995)/Heat (1995).mkv");
+    put(&f.media, "Music/Artist/Album/01 - Song.flac");
+    let empty = f.media.join("Movies/Empty (2000)/Empty (2000).mkv");
+    fs::create_dir_all(empty.parent().unwrap()).unwrap();
+    fs::File::create(&empty).unwrap();
+    let mut lib = Library::open(&f.data).unwrap();
+    scan(&mut lib, &[&f.media]);
+    let todo = lib.probe_todo();
+    assert_eq!(
+        todo.len(),
+        1,
+        "the film with content: not the empty file, not the song"
+    );
+    let probe = nocturne_local::probe::parse(
+        r#"{"streams":[{"codec_type":"video","codec_name":"h264","width":1920,"height":1080}],"format":{"duration":"90"}}"#,
+    )
+    .unwrap();
+    // A probe for a file that is gone from the index is dropped.
+    assert_eq!(
+        lib.apply_probes(vec![(LocalId(999), probe.clone())])
+            .unwrap(),
+        0
+    );
+    assert_eq!(lib.apply_probes(vec![(todo[0].0, probe)]).unwrap(), 1);
+    assert!(lib.probe_todo().is_empty());
+    let lib = Library::open(&f.data).unwrap();
+    assert_eq!(lib.probe_of(todo[0].0).unwrap().runtime_secs, Some(90.0));
 }

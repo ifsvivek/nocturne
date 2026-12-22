@@ -6,7 +6,8 @@ use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::{fs, io::Write, path::Path};
 
-pub const INDEX_VERSION: u32 = 1;
+/// 2: the index leaves out empty fields (`null`, `false`, empty art) and is written as compact JSON. A version 1 file loads as it is; a build that only knows 1 refuses a 2 instead of failing on a missing field.
+pub const INDEX_VERSION: u32 = 2;
 
 /// Write `bytes` to `path` via a temp file in the same directory, then rename over the target.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), Error> {
@@ -35,6 +36,30 @@ pub fn remove_unused(dir: &Path, keep: &std::collections::HashSet<&str>) {
 
 pub fn save<T: Serialize>(path: &Path, value: &T) -> Result<(), Error> {
     write_atomic(path, &serde_json::to_vec_pretty(value)?)
+}
+
+/// The index is by far the largest file (one record per media file) and nobody reads it by hand: compact JSON is half the size of the pretty form and loads either.
+pub fn save_compact<T: Serialize>(path: &Path, value: &T) -> Result<(), Error> {
+    write_atomic(path, &serde_json::to_vec(value)?)
+}
+
+/// `index.json`: a current-version file is read straight into the index (no `Value` tree of the whole document in memory), an older one is migrated first. `None` when the file does not exist.
+pub fn load_index<T: DeserializeOwned>(path: &Path) -> Result<Option<T>, Error> {
+    #[derive(serde::Deserialize)]
+    struct Head {
+        #[serde(default)]
+        version: u32,
+    }
+    let bytes = match fs::read(path) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(Error::Io(path.to_path_buf(), e)),
+    };
+    if serde_json::from_slice::<Head>(&bytes)?.version == INDEX_VERSION {
+        return Ok(Some(serde_json::from_slice(&bytes)?));
+    }
+    let v = migrate(serde_json::from_slice(&bytes)?)?;
+    Ok(Some(serde_json::from_value(v)?))
 }
 
 /// `None` when the file does not exist.
@@ -78,6 +103,8 @@ pub fn migrate(mut v: Value) -> Result<Value, Error> {
         o.insert("next_id".into(), json!(next));
         o.insert("version".into(), json!(1));
     }
+    // 1 to 2 changed only how the file is written: every field a version 1 file has is still read.
+    v["version"] = json!(INDEX_VERSION);
     Ok(v)
 }
 
@@ -86,15 +113,47 @@ mod tests {
     use super::*;
 
     #[test]
-    fn migrates_v0_to_v1() {
+    fn migrates_v0_to_the_current_version() {
         let old = json!({"items": [{"id": 4}, {"id": 9}]});
         let new = migrate(old).unwrap();
-        assert_eq!(new["version"], 1);
+        assert_eq!(new["version"], INDEX_VERSION);
         assert_eq!(new["next_id"], 10);
         assert_eq!(new["roots"], json!([]));
         assert_eq!(new["items"].as_array().unwrap().len(), 2);
         // idempotent
         assert_eq!(migrate(new.clone()).unwrap(), new);
+    }
+
+    #[test]
+    fn the_index_loads_pretty_compact_and_old() {
+        #[derive(serde::Deserialize, PartialEq, Debug)]
+        struct Doc {
+            version: u32,
+            #[serde(default)]
+            items: Vec<serde_json::Value>,
+        }
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("index.json");
+        assert_eq!(load_index::<Doc>(&p).unwrap(), None);
+        let doc = json!({"version": INDEX_VERSION, "items": [{"id": 1}, {"id": 2}]});
+        save(&p, &doc).unwrap();
+        assert_eq!(load_index::<Doc>(&p).unwrap().unwrap().items.len(), 2);
+        save_compact(&p, &doc).unwrap();
+        assert!(!fs::read_to_string(&p).unwrap().contains('\n'));
+        assert_eq!(load_index::<Doc>(&p).unwrap().unwrap().items.len(), 2);
+        // A file from before versions existed is migrated on the way in.
+        fs::write(&p, r#"{"items": [{"id": 4}]}"#).unwrap();
+        assert_eq!(
+            load_index::<Doc>(&p).unwrap().unwrap().version,
+            INDEX_VERSION
+        );
+        fs::write(&p, r#"{"version": 1, "items": [{"id": 4}]}"#).unwrap();
+        assert_eq!(
+            load_index::<Doc>(&p).unwrap().unwrap().version,
+            INDEX_VERSION
+        );
+        fs::write(&p, r#"{"version": 99}"#).unwrap();
+        assert!(matches!(load_index::<Doc>(&p), Err(Error::NewerSchema(99))));
     }
 
     #[test]

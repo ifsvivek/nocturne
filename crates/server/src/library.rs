@@ -73,6 +73,31 @@ fn job_key(j: Job) -> String {
     )
 }
 
+/// What `GET /library/titles` accepts.
+#[derive(Clone, Debug, Default, serde::Deserialize)]
+pub struct TitleQuery {
+    pub kind: Option<MediaKind>,
+    /// Part of the name, any case.
+    pub q: Option<String>,
+    /// `missing`, `complete` or `unmonitored`.
+    pub show: Option<String>,
+    /// `name`, `added` (newest first) or `year` (newest first); the id order without it.
+    pub sort: Option<String>,
+    pub offset: Option<usize>,
+    pub limit: Option<usize>,
+    /// Only `id`, `kind`, `name` and `year` of each title: every name of a big library for a search box, without the rest.
+    pub compact: Option<bool>,
+}
+
+/// A title in the list, with how many of its units there are and how many have a file.
+#[derive(serde::Serialize)]
+pub struct TitleRow {
+    #[serde(flatten)]
+    pub title: Title,
+    pub units: usize,
+    pub on_disk: usize,
+}
+
 pub struct Engine {
     pub ix: Arc<dyn DynIndexer>,
     pub meta: Arc<dyn Metadata>,
@@ -86,6 +111,9 @@ pub struct Engine {
     pub wake: tokio::sync::Notify,
     /// One library scan at a time.
     pub(crate) scan: tokio::sync::Mutex<()>,
+    /// Libraries whose files are being probed in the background, and the gate that lets one library probe at a time.
+    pub(crate) probing: Mutex<HashSet<u64>>,
+    pub(crate) probe_gate: tokio::sync::Mutex<()>,
 }
 
 impl Engine {
@@ -98,6 +126,8 @@ impl Engine {
             running: Mutex::default(),
             wake: tokio::sync::Notify::new(),
             scan: tokio::sync::Mutex::new(()),
+            probing: Mutex::default(),
+            probe_gate: tokio::sync::Mutex::new(()),
         })
     }
 
@@ -199,13 +229,85 @@ impl Engine {
     // ------------------------------------------------------------ titles
 
     pub fn units_of(sh: &Shared, title: u64) -> Res<Vec<Unit>> {
-        // ponytail: full scan of the units table per title; an index by title when catalogs get large.
-        Ok(sh
+        // ponytail: a pass over the units table that parses only the records of this title (about 10 ms for 150,000 units); a per-title index when that is too slow.
+        let mut out = vec![];
+        sh.db.each_raw::<Unit>(|b| {
+            if crate::db::field_u64(b, "title") == Some(title)
+                && let Ok(u) = serde_json::from_slice(b)
+            {
+                out.push(u);
+            }
+        })?;
+        Ok(out)
+    }
+
+    /// Units and units with a file, per title, without parsing the records (`file` is the last field of a unit).
+    pub fn unit_counts(sh: &Shared) -> Res<std::collections::HashMap<u64, (usize, usize)>> {
+        let mut count: std::collections::HashMap<u64, (usize, usize)> = Default::default();
+        sh.db.each_raw::<Unit>(|b| {
+            let t = crate::db::field_u64(b, "title")
+                .or_else(|| serde_json::from_slice::<Unit>(b).ok().map(|u| u.title));
+            if let Some(t) = t {
+                let c = count.entry(t).or_default();
+                c.0 += 1;
+                c.1 += usize::from(!b.ends_with(b"\"file\":null}"));
+            }
+        })?;
+        Ok(count)
+    }
+
+    /// The titles list: filtered by kind, name and state, sorted, and cut to a page (all of them without a `limit`). The first number is how many titles matched before the cut.
+    pub fn title_rows(sh: &Shared, q: &TitleQuery) -> Res<(usize, Vec<TitleRow>)> {
+        let count = Self::unit_counts(sh)?;
+        let needle =
+            q.q.as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_lowercase);
+        let mut rows: Vec<TitleRow> = sh
             .db
-            .all::<Unit>()?
+            .all::<Title>()?
             .into_iter()
-            .filter(|u| u.title == title)
-            .collect())
+            .filter(|t| q.kind.is_none_or(|k| t.kind == k))
+            .filter(|t| {
+                needle
+                    .as_deref()
+                    .is_none_or(|n| t.name.to_lowercase().contains(n))
+            })
+            .map(|t| {
+                let (units, on_disk) = count.get(&t.id).copied().unwrap_or_default();
+                TitleRow {
+                    title: t,
+                    units,
+                    on_disk,
+                }
+            })
+            .filter(|r| match q.show.as_deref() {
+                Some("missing") => r.title.monitored && r.on_disk < r.units.max(1),
+                Some("complete") => r.units > 0 && r.on_disk == r.units,
+                Some("unmonitored") => !r.title.monitored,
+                _ => true,
+            })
+            .collect();
+        match q.sort.as_deref() {
+            Some("name") => rows.sort_by_cached_key(|r| (r.title.name.to_lowercase(), r.title.id)),
+            Some("added") => rows.sort_by_key(|r| std::cmp::Reverse((r.title.added, r.title.id))),
+            Some("year") => rows.sort_by_cached_key(|r| {
+                (
+                    std::cmp::Reverse(r.title.year),
+                    r.title.name.to_lowercase(),
+                    r.title.id,
+                )
+            }),
+            _ => {}
+        }
+        let total = rows.len();
+        let page = rows
+            .into_iter()
+            .skip(q.offset.unwrap_or(0))
+            .take(q.limit.unwrap_or(usize::MAX))
+            .collect();
+        Ok((total, page))
     }
 
     pub fn detail(sh: &Shared, id: u64) -> Res<Option<TitleDetail>> {
@@ -240,17 +342,34 @@ impl Engine {
     }
 
     pub async fn add_title(self: &Arc<Self>, sh: &Shared, n: NewTitle) -> Res<u64> {
+        let (id, _) = self.add_title_with(sh, n, true).await?;
+        Self::count(sh);
+        Ok(id)
+    }
+
+    /// [`Self::add_title`] for a caller that adds many titles (a scan) and has asked already whether the title is known: with `scan` it skips that question (it reads every title), writes without an fsync each (see [`crate::db::Db::put_all_lazy`]) and leaves the counters of `/status` to the caller. Returns the id and the units made.
+    pub(crate) async fn add_title_with(
+        self: &Arc<Self>,
+        sh: &Shared,
+        n: NewTitle,
+        scan: bool,
+    ) -> Res<(u64, Vec<Unit>)> {
+        let check = !scan;
         let lib = sh.db.get::<Library>(n.library)?.ok_or("no such library")?;
         let prof = sh.db.get::<Profile>(n.profile)?.ok_or("no such profile")?;
         if lib.kind != n.kind || prof.kind != n.kind {
             return Err("the library and the profile must be for the same kind of media".into());
         }
-        let dup = sh.db.all::<Title>()?.into_iter().find(|t| {
-            t.kind == n.kind
-                && ((n.ids.imdb.is_some() && t.ids.imdb == n.ids.imdb)
-                    || (n.ids.tmdb.is_some() && t.ids.tmdb == n.ids.tmdb)
-                    || (decide::norm(&t.name) == decide::norm(&n.name) && t.year == n.year))
-        });
+        let dup = if check {
+            sh.db.all::<Title>()?.into_iter().find(|t| {
+                t.kind == n.kind
+                    && ((n.ids.imdb.is_some() && t.ids.imdb == n.ids.imdb)
+                        || (n.ids.tmdb.is_some() && t.ids.tmdb == n.ids.tmdb)
+                        || (decide::norm(&t.name) == decide::norm(&n.name) && t.year == n.year))
+            })
+        } else {
+            None
+        };
         if let Some(d) = dup {
             return Err(format!("already monitored (title {})", d.id));
         }
@@ -268,7 +387,7 @@ impl Engine {
         };
         let (ids, mut units) = self.fetch_units(&t).await?;
         t.ids = ids;
-        let id = sh.db.put(&mut t)?;
+        let id = sh.db.put_all_with(std::slice::from_mut(&mut t), scan)?[0];
         let today = today();
         for u in &mut units {
             u.id = 0;
@@ -280,16 +399,15 @@ impl Engine {
                 Monitor::Seasons(s) => u.season.is_some_and(|x| s.contains(&x)),
             };
         }
-        sh.db.put_all(&mut units)?;
+        sh.db.put_all_with(&mut units, scan)?;
         sh.publish(Event::Title(id));
-        Self::count(sh);
         if n.search {
             let (me, sh) = (self.clone(), sh.clone());
             tokio::spawn(async move {
                 let _ = me.search(&sh, id, vec![]).await;
             });
         }
-        Ok(id)
+        Ok((id, units))
     }
 
     /// New units from the provider are added (monitored like the title), known ones updated; none is deleted.
@@ -1119,20 +1237,24 @@ impl Engine {
         let titles = sh.db.all::<Title>().unwrap_or_default();
         let profiles = sh.db.all::<Profile>().unwrap_or_default();
         let today = today();
-        let missing = sh
-            .db
-            .all::<Unit>()
-            .unwrap_or_default()
-            .iter()
-            .filter(|u| u.file.is_none())
-            .filter(|u| {
-                titles
-                    .iter()
-                    .find(|t| t.id == u.title)
-                    .and_then(|t| profiles.iter().find(|p| p.id == t.profile))
-                    .is_some_and(|p| decide::wants(u, p, &today))
-            })
-            .count();
+        let by_title: std::collections::HashMap<u64, u64> =
+            titles.iter().map(|t| (t.id, t.profile)).collect();
+        let mut missing = 0;
+        let _ = sh.db.each_raw::<Unit>(|b| {
+            // A unit with a file is never missing: skip it without parsing.
+            if !b.ends_with(b"\"file\":null}") {
+                return;
+            }
+            if let Ok(u) = serde_json::from_slice::<Unit>(b)
+                && u.file.is_none()
+                && by_title
+                    .get(&u.title)
+                    .and_then(|pr| profiles.iter().find(|p| p.id == *pr))
+                    .is_some_and(|p| decide::wants(&u, p, &today))
+            {
+                missing += 1;
+            }
+        });
         let c = sh.ext::<crate::api::Counters>();
         let mut c = c.0.lock().unwrap();
         (c.0, c.1) = (titles.len(), missing);
@@ -1256,6 +1378,28 @@ fn block(sh: &Shared, g: &Grab, reason: &str) -> Res<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `units_of`, `unit_counts` and `count` read a stored unit's bytes without parsing it: the `title` field near the start, a `file` that is last. A change to `Unit` that moves either must fail here.
+    #[test]
+    fn a_stored_unit_keeps_its_title_first_and_its_file_last() {
+        let mut u = crate::fake::unit("Chapter 1", Some(1), Some(1), "2020-01-01");
+        (u.id, u.title) = (7, 4242);
+        let none = serde_json::to_vec(&u).unwrap();
+        assert_eq!(crate::db::field_u64(&none, "title"), Some(4242));
+        assert!(none.ends_with(b"\"file\":null}"));
+        u.file = Some(nocturne_core::server::FileRecord {
+            paths: vec!["/m/a.mkv".into()],
+            quality: Default::default(),
+            revision: 0,
+            size: 1,
+            release: "a.mkv".into(),
+            imported: 1,
+            found: true,
+        });
+        let some = serde_json::to_vec(&u).unwrap();
+        assert_eq!(crate::db::field_u64(&some, "title"), Some(4242));
+        assert!(!some.ends_with(b"\"file\":null}"));
+    }
 
     #[test]
     fn only_a_verified_copy_is_deleted_never_a_hardlink() {

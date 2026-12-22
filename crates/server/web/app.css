@@ -161,6 +161,7 @@ a.tile:active .art { transform: scale(1.01); }
 
 button.tile { padding: 0; border: 0; background: none; font: inherit; text-align: left; cursor: pointer; width: 100%; }
 button.tile[aria-pressed="true"] .art { box-shadow: 0 0 0 3px var(--frame), 0 0 0 5px var(--text); }
+.wall > * { content-visibility: auto; contain-intrinsic-size: auto 300px; }
 .wall { display: grid; gap: var(--s8) clamp(14px, 1.6vw, 26px); grid-template-columns: repeat(auto-fill, minmax(min(var(--poster-w, 172px), calc(50% - 7px)), 1fr)); }
 
 /* ---- Panels, rows, chips ---- */
