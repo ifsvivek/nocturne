@@ -865,3 +865,68 @@ fn online_misses_back_off_retry_on_force_and_gone_names_are_pruned() {
     assert!(lib.online_prune(now).unwrap() >= 1);
     assert!(lib.online_entry(&gone).is_none() && lib.online_entry(&kept).is_some());
 }
+
+#[test]
+fn copies_of_one_episode_count_once_and_the_largest_plays() {
+    let f = fx();
+    put(
+        &f.media,
+        "Fruits Basket (2019)/Fruits Basket (2019) - S01E01.mkv",
+    );
+    let big = put(
+        &f.media,
+        "Fruits Basket/Fruits Basket - S01E01 - See You After School Bluray-1080p.mkv",
+    );
+    fs::write(&big, vec![0u8; 4096]).unwrap();
+    put(&f.media, "Fruits Basket/Fruits Basket - S01E02.mkv");
+    let mut lib = Library::open(&f.data).unwrap();
+    scan(&mut lib, &[&f.media]);
+    let series = lib.series();
+    assert_eq!(series.len(), 1);
+    assert_eq!(series[0].episodes, 2);
+    let eps = lib.episodes(&series[0].show, 1);
+    assert_eq!(eps.len(), 2);
+    assert_eq!(eps[0].path, big, "the largest copy stands for the episode");
+    assert_eq!(lib.recently_added(10).len(), 2);
+    assert_eq!(lib.items(Kind::Episode).len(), 2);
+}
+
+#[test]
+fn a_sequel_named_show_joins_its_first_season_but_unrelated_titles_stay() {
+    let f = fx();
+    put(
+        &f.media,
+        "Mushoku Tensei/Season 3/Mushoku Tensei - S03E02.mkv",
+    );
+    put(
+        &f.media,
+        "Mushoku Tensei/Season 1/Mushoku Tensei - S01E01.mkv",
+    );
+    put(
+        &f.media,
+        "Mushoku Tensei III Isekai Ittara Honki Dasu/Mushoku Tensei III Isekai Ittara Honki Dasu - S03E01.mkv",
+    );
+    put(&f.media, "Fate/Fate - S01E01.mkv");
+    put(&f.media, "Fate Zero/Fate Zero - S01E01.mkv");
+    put(&f.media, "Kaguya/Kaguya - S01E01.mkv");
+    put(
+        &f.media,
+        "Kaguya-sama Love Is War/Kaguya-sama Love Is War - S01E01.mkv",
+    );
+    let mut lib = Library::open(&f.data).unwrap();
+    scan(&mut lib, &[&f.media]);
+    let names: Vec<_> = lib.series().into_iter().map(|s| s.show).collect();
+    assert_eq!(names.len(), 5, "{names:?}");
+    let mt = lib
+        .series()
+        .into_iter()
+        .find(|s| s.show == "Mushoku Tensei")
+        .unwrap();
+    assert_eq!(mt.seasons, [1, 3]);
+    assert_eq!(mt.episodes, 3);
+    assert_eq!(lib.episodes("Mushoku Tensei", 3).len(), 2);
+    assert_eq!(
+        lib.seasons("Mushoku Tensei III Isekai Ittara Honki Dasu"),
+        [] as [u32; 0]
+    );
+}

@@ -4,6 +4,9 @@ Changes to `nocturne-server`, released under tags `server-vX.Y.Z`. The desktop a
 
 ## [Unreleased]
 
+### Fixed
+- Gateway and library scan: copies of one episode are one episode (season `ChildCount`, series `RecursiveItemCount`, Latest unplayed counts and the dashboard's on-disk numbers count it once; the largest or highest-resolution copy plays), and a sequel-named show (`Mushoku Tensei III Isekai Ittara Honki Dasu`) joins its first season's show instead of being a second series. The gateway ids of the surviving show do not change.
+
 ## [0.8.2] - 2026-12-22
 
 ### Fixed

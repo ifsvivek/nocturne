@@ -103,7 +103,7 @@ fn clean(s: &str) -> String {
 }
 
 /// Bumped when the naming rules change what a path parses to: an older index is parsed again on the next scan.
-pub const RULES_REV: u32 = 2;
+pub const RULES_REV: u32 = 3;
 
 /// Release-tag words (quality, source, codec, audio, hash): a bracket group holding one is not part of a title.
 fn is_junk_group(inner: &str) -> bool {
@@ -227,6 +227,63 @@ pub fn name_variants(name: &str) -> Vec<String> {
     let folded = fold(&base);
     let romaji = re!(r"ou|uu").replace_all(&folded, |c: &regex::Captures| c[0][..1].to_string());
     add(romaji.replace(" wo ", " o "));
+    out
+}
+
+/// Where a sequel's show joins its first season's show: the shorter show's name and the season the sequel marker implies (`None` for "Final Season": the files must name one).
+#[derive(Clone, Debug, PartialEq)]
+pub struct SequelOf {
+    pub show: String,
+    pub season: Option<u32>,
+}
+
+/// For each show whose name is another show's name followed by a sequel marker (`II`..`VI`, `Season N`, `3rd Season`, `Final Season`) and optional subtitle words, the show it belongs to. `shows` are the show names of one library; only names in that list can be the target, and the shortest one wins. Keyed by `fold(name)`.
+pub fn sequel_aliases<'a>(
+    shows: impl IntoIterator<Item = &'a str>,
+) -> std::collections::HashMap<String, SequelOf> {
+    let mut names: Vec<(String, &str)> = shows.into_iter().map(|s| (fold(s), s)).collect();
+    names.sort();
+    names.dedup_by(|a, b| a.0 == b.0);
+    names.sort_by_key(|(f, _)| f.len());
+    let marker = re!(
+        r"^(?:(ii|iii|iv|v|vi)|season (\d{1,2})|(\d{1,2})(?:st|nd|rd|th) season|final season)(?: |$)"
+    );
+    let mut out = std::collections::HashMap::new();
+    for (i, (long, _)) in names.iter().enumerate() {
+        for (short, raw) in &names[..i] {
+            let Some(rest) = long
+                .strip_prefix(short.as_str())
+                .and_then(|r| r.strip_prefix(' '))
+            else {
+                continue;
+            };
+            let Some(c) = marker.captures(rest) else {
+                continue;
+            };
+            let n = match c.get(1).map(|m| m.as_str()) {
+                Some("ii") => Some(2),
+                Some("iii") => Some(3),
+                Some("iv") => Some(4),
+                Some("v") => Some(5),
+                Some("vi") => Some(6),
+                _ => c
+                    .get(2)
+                    .or(c.get(3))
+                    .and_then(|m| m.as_str().parse::<u32>().ok()),
+            };
+            if n.is_some_and(|n| n < 2) {
+                continue;
+            }
+            out.insert(
+                long.clone(),
+                SequelOf {
+                    show: (*raw).to_string(),
+                    season: n,
+                },
+            );
+            break;
+        }
+    }
     out
 }
 
@@ -1127,5 +1184,52 @@ mod tests {
         let v = name_variants("Oshi no Ko");
         assert_eq!(v, ["Oshi no Ko"]);
         assert_eq!(name_variants("Heat"), ["Heat"]);
+    }
+}
+
+#[cfg(test)]
+mod sequel_tests {
+    use super::*;
+
+    fn of(shows: &[&str], long: &str) -> Option<(String, Option<u32>)> {
+        sequel_aliases(shows.iter().copied())
+            .get(&fold(long))
+            .map(|s| (s.show.clone(), s.season))
+    }
+
+    #[test]
+    fn sequel_markers_join_an_existing_show() {
+        let l = "Mushoku Tensei III Isekai Ittara Honki Dasu";
+        assert_eq!(
+            of(&["Mushoku Tensei", l], l),
+            Some(("Mushoku Tensei".into(), Some(3)))
+        );
+        assert_eq!(
+            of(&["Foo", "Foo 3rd Season"], "Foo 3rd Season"),
+            Some(("Foo".into(), Some(3)))
+        );
+        assert_eq!(
+            of(&["Foo", "Foo Season 2 Bar"], "Foo Season 2 Bar"),
+            Some(("Foo".into(), Some(2)))
+        );
+        assert_eq!(
+            of(&["Foo", "Foo Final Season"], "Foo Final Season"),
+            Some(("Foo".into(), None))
+        );
+    }
+
+    #[test]
+    fn unrelated_titles_never_merge() {
+        assert_eq!(of(&["Fate", "Fate Zero"], "Fate Zero"), None);
+        assert_eq!(
+            of(
+                &["Kaguya", "Kaguya-sama Love Is War"],
+                "Kaguya-sama Love Is War"
+            ),
+            None
+        );
+        assert_eq!(of(&["Foo", "Foo Season 1"], "Foo Season 1"), None);
+        assert_eq!(of(&["Foo II"], "Foo II"), None, "no shorter show to join");
+        assert_eq!(of(&["Foo", "Food III"], "Food III"), None);
     }
 }

@@ -847,4 +847,38 @@ mod tests {
             1
         );
     }
+
+    #[test]
+    fn copies_of_an_episode_are_counted_once() {
+        let t = tempfile::tempdir().unwrap();
+        let media = t.path().join("media");
+        for f in [
+            "Show (2019)/Show (2019) - S01E01.mkv",
+            "Show/Show - S01E01 - Name Bluray-1080p.mkv",
+            "Show/Show - S01E02.mkv",
+        ] {
+            let p = media.join(f);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, f).unwrap();
+        }
+        let mut lib = Library::open(t.path().join("data")).unwrap();
+        lib.scan(&[media], &std::sync::atomic::AtomicBool::new(false), |_| {})
+            .unwrap();
+        let (ids, alias) = (crate::idmap::IdMap::in_memory(), Aliases::default());
+        let c = Ctx {
+            ids: &ids,
+            alias: &alias,
+            server_id: "s",
+            src: SourceId(1),
+        };
+        let s = lib.series().remove(0);
+        assert_eq!(series_dto(&s, &c)["RecursiveItemCount"], 2);
+        assert_eq!(season_dto(&lib, &s.show, 1, &c)["ChildCount"], 2);
+        let f = Filter {
+            recursive: true,
+            types: vec!["episode".into()],
+            ..Default::default()
+        };
+        assert_eq!(query(&lib, &f, &c).len(), 2);
+    }
 }
