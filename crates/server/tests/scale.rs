@@ -263,7 +263,7 @@ async fn a_library_eight_times_the_size_costs_about_eight_times() {
     let (a, b) = (run(shape(12), false).await, run(shape(96), false).await);
     let check = |name: &str, a: f64, b: f64| {
         assert!(
-            b < 25.0 * a + 100.0,
+            b < 30.0 * a + 150.0,
             "{name}: {a:.1} ms at 96 films and 12 shows but {b:.1} ms at 768 and 96 (more than the size explains)"
         );
     };

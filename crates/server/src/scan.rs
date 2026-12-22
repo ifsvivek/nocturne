@@ -81,6 +81,8 @@ pub(crate) struct Have {
     by_path: HashMap<PathBuf, u64>,
     units: HashMap<u64, Vec<Unit>>,
     titles: Titles,
+    /// Lazy writes since the scan began (see `Engine::record`).
+    lazy: u64,
 }
 
 /// Every title, found by id, provider id or name without walking the list: a scan asks for each folder, and walking would cost titles times folders.
@@ -152,6 +154,7 @@ impl Have {
             by_path: HashMap::new(),
             units: HashMap::new(),
             titles: Titles::new(sh.db.all()?),
+            lazy: 0,
         };
         for u in sh.db.all::<Unit>()? {
             for p in u.file.iter().flat_map(|r| &r.paths) {
@@ -1034,6 +1037,11 @@ impl Engine {
         let n = changed.len();
         if n > 0 {
             sh.db.put_all_lazy(&mut changed)?;
+            // Now and then an ordinary write flushes what the lazy ones left in memory, so a long scan neither piles it up nor loses a long stretch to a power cut.
+            have.lazy += 1;
+            if have.lazy % 128 == 0 {
+                sh.db.set_meta("scan:flushed", have.lazy)?;
+            }
             sh.publish(Event::Title(t.id));
         }
         Ok(n)
