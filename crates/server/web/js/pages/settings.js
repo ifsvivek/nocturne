@@ -70,6 +70,49 @@ async function metadataSection(view) {
     h("p.note", "This product uses the TMDB API but is not endorsed or certified by TMDB."));
 }
 
+// OpenSubtitles with the user's own key and login: write-only (the server never returns them), tested before use. Jellyfin apps search and download through it; the job can fetch missing subtitles.
+async function subtitlesSection(view) {
+  const st = await getOr("/library/subtitles", null);
+  if (!st) return null;
+  const key = h("input", { type: "password", name: "os_key", autocomplete: "off", spellcheck: "false", placeholder: st.configured ? "A key is saved (type a new one to replace it)" : "Paste your OpenSubtitles API key" });
+  const user = h("input", { type: "text", name: "os_user", autocomplete: "off", spellcheck: "false", placeholder: st.login_configured ? "A login is saved" : "Username (needed to download)" });
+  const pass = h("input", { type: "password", name: "os_pass", autocomplete: "new-password", placeholder: st.login_configured ? "Password" : "Password" });
+  const auto = sw("auto_subtitles", st.auto, "Download missing subtitles automatically (one request a second, in the background)");
+  const langs = h("input", { type: "text", name: "subtitle_languages", value: (st.languages || []).join(", "), placeholder: "en, fr" });
+  const perDay = h("input", { type: "number", min: "0", name: "subtitles_per_day", value: st.per_day ?? 20 });
+  const given = () => {
+    const b = {};
+    if (key.value.trim()) b.api_key = key.value.trim();
+    if (user.value.trim()) { b.username = user.value.trim(); b.password = pass.value; }
+    return b;
+  };
+  const test = h("button.btn", { type: "button" }, "Test");
+  const save = h("button.btn.primary", { type: "button" }, "Save");
+  const remove = h("button.btn.danger", { type: "button", hidden: !st.configured && !st.login_configured }, "Remove key and login");
+  test.addEventListener("click", () => act(test, () => post("/library/subtitles/test", given()), "OpenSubtitles accepted them"));
+  save.addEventListener("click", () => act(save, async () => {
+    const b = given();
+    if (Object.keys(b).length) await put("/library/subtitles", b);
+    const cfg = await get("/config");
+    cfg.library = { ...cfg.library, auto_subtitles: auto.querySelector("input").checked,
+      subtitle_languages: langs.value.split(",").map((l) => l.trim()).filter(Boolean), subtitles_per_day: Math.max(0, Number(perDay.value) || 0) };
+    await put("/config", cfg);
+    view.navigate("/settings", true);
+  }, "Saved"));
+  remove.addEventListener("click", async () => {
+    if (!(await confirm("Remove the OpenSubtitles key", "Subtitle search and automatic downloads stop. Subtitles already downloaded stay.", "Remove"))) return;
+    await act(remove, () => put("/library/subtitles", { api_key: "", username: "" }), "Removed");
+    view.navigate("/settings", true);
+  });
+  return h("section.card.stack#subtitles", h("h3", "Subtitles"),
+    h("p.muted", "Jellyfin apps can search and download subtitles from OpenSubtitles, and the server can fetch missing ones. It needs your own free key at opensubtitles.com (account, then API consumers); downloads also need your username and password. They are kept in the system keyring and never shown again. Downloaded files stay in the server's data folder, never next to your media."),
+    h("p", h("strong", "Key: "), st.configured ? "set" : "not set", " · ", h("strong", "Login: "), st.login_configured ? "set" : "not set", st.used_today ? ` · ${st.used_today} downloaded today` : ""),
+    h("div.form-grid", h("div.full", field("API key", key, "Free key at opensubtitles.com")), field("Username", user), field("Password", pass)),
+    h("ul.plain.stack", h("li", auto)),
+    h("div.form-grid", field("Languages", langs, "Comma separated, for the automatic download"), field("At most per day", perDay, "OpenSubtitles limits downloads per day; 0 stops the job")),
+    h("div.row", test, save, remove));
+}
+
 export async function render(view) {
   view.title("Settings");
   const [config, status] = await Promise.all([get("/config"), get("/status")]);
@@ -165,6 +208,6 @@ export async function render(view) {
     h("p.note", "Videos with no picture of their own get a frame cut from them: episode thumbnails and, for movies and shows, a backdrop. Nothing is written next to your media. Run it now under Scheduled tasks.")),
   h("section.card.stack", h("h3", "Requests"), auto));
 
-  clear(view.body, form, h("p"), await metadataSection(view), accountSection(),
+  clear(view.body, form, h("p"), await metadataSection(view), await subtitlesSection(view), accountSection(),
     h("p.faint", `NOCTURNE server ${status.version}`));
 }
