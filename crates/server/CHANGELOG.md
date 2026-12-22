@@ -4,6 +4,14 @@ Changes to `nocturne-server`, released under tags `server-vX.Y.Z`. The desktop a
 
 ## [Unreleased]
 
+### Added
+- Settings > Metadata: save your free TMDB key (themoviedb.org > Settings > API) for movie posters, backdrops and details, with a Test button. The key lives only in the keyring and is never shown again; saving it scans the libraries for artwork (`GET`/`PUT /api/v1/library/metadata`, `POST .../metadata/test`).
+- The Dashboard and Library pages say when titles have no artwork and no TMDB key is set.
+- Gateway: local movies, shows and seasons without artwork get a generated placeholder poster (a colour from the title and its initial) for Jellyfin apps that draw SVG.
+
+### Fixed
+- Gateway: `/Items/Latest` groups new episodes under their show (one `Series` per show, newest first, `UserData.UnplayedItemCount` = episodes that arrived) as Jellyfin does, instead of listing single episodes.
+
 ## [0.8.0] - 2026-11-30
 
 NOCTURNE server becomes a media server of its own: it scans your folders, fetches details and artwork, converts what a device cannot play, serves the Jellyfin apps with no Jellyfin installed, and gives every person in the house their own account and role.
