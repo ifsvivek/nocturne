@@ -49,6 +49,26 @@ impl App {
                 chips.push((c, Message::Search(SMsg::Only(g))));
             }
         }
+        // Genre and decade chips: the values that split the hits (the genres arrive in a second read).
+        let facets = s.facets();
+        if !facets.is_empty() {
+            let bar = d.add(panel, "div.search-chips.search-facets");
+            for f in facets {
+                let on = s.facet.as_ref() == Some(&f);
+                let c = d.add(
+                    bar,
+                    if on {
+                        "a.search-chip.active"
+                    } else {
+                        "a.search-chip"
+                    },
+                );
+                d.focusable(c);
+                let l = d.add(c, "span.search-chip-label");
+                d.text(l, &f.label());
+                chips.push((c, Message::Search(SMsg::Facet((!on).then_some(f)))));
+            }
+        }
         let list = d.add(panel, "div.search-list");
         d.attr(list, "data-scrollbar", "vertical");
         let mut sel: Option<Id> = None;

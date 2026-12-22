@@ -952,6 +952,28 @@ impl Source {
         Ok(out)
     }
 
+    /// Genres of items by id (`GET Items?ids=&fields=Genres`, batched): search hits carry none.
+    pub async fn genres_of(&self, ids: &[String]) -> Result<HashMap<String, Vec<String>>, Failed> {
+        let mut out = HashMap::new();
+        for chunk in ids.chunks(50) {
+            let q = jf::ItemsQuery {
+                ids: chunk.to_vec(),
+                genres: true,
+                ..Default::default()
+            };
+            let r = self
+                .client
+                .items(&self.user, &q)
+                .await
+                .map_err(|_| Failed)?;
+            for i in r.items {
+                let m = Media::from_item_in(self.origin, &i);
+                out.insert(m.id, m.genres);
+            }
+        }
+        Ok(out)
+    }
+
     /// What the latest requests say about the connection.
     pub fn health(&self) -> jf::Health {
         self.client.health()
