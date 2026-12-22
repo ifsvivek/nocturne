@@ -86,8 +86,11 @@ pub enum Kind {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProviderIds {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub imdb: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tmdb: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tvdb: Option<String>,
 }
 
@@ -212,26 +215,32 @@ pub struct NfoRating {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Art {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub poster: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backdrop: Option<PathBuf>,
     /// Transparent title art (`logo.png` / `clearlogo.png`), read only.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub logo: Option<PathBuf>,
     /// `thumb.jpg`, `<file>-thumb.jpg`.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thumb: Option<PathBuf>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub landscape: Option<PathBuf>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub banner: Option<PathBuf>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clearart: Option<PathBuf>,
     /// `disc.png`, `discart.png`, `cdart.png`.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub disc: Option<PathBuf>,
 }
 
 impl Art {
+    fn is_empty(&self) -> bool {
+        *self == Art::default()
+    }
+
     /// The wide picture with the title on it, under either of its names.
     pub fn wide(&self) -> Option<&PathBuf> {
         self.thumb.as_ref().or(self.landscape.as_ref())
@@ -252,12 +261,17 @@ pub struct Item {
     /// Size + first/last 64 KiB; 0 if the file could not be read.
     pub hash: u64,
     pub first_seen: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub missing_since: Option<u64>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unavailable: bool,
     pub parsed: Parsed,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nfo: Option<Meta>,
+    #[serde(default, skip_serializing_if = "Art::is_empty")]
     pub art: Art,
     pub side_sig: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub probe: Option<Probe>,
 }
 
@@ -287,7 +301,7 @@ impl Item {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Root {
     pub path: PathBuf,
     pub available: bool,
@@ -297,7 +311,7 @@ pub struct Root {
 }
 
 /// Series-level sidecar data (`tvshow.nfo`, show and season art), keyed by the series folder.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ShowInfo {
     pub dir: PathBuf,
     pub meta: Option<Meta>,
@@ -536,10 +550,7 @@ impl Library {
     /// Load (and migrate) what is in `dir`; an empty library if nothing is there yet.
     pub fn open(dir: impl Into<PathBuf>) -> Result<Library, Error> {
         let dir = dir.into();
-        let index = match store::load_value(&dir.join("index.json"))? {
-            Some(v) => serde_json::from_value(store::migrate(v)?)?,
-            None => Index::default(),
-        };
+        let index = store::load_index(&dir.join("index.json"))?.unwrap_or_default();
         let mut lib = Library {
             overrides: store::load(&dir.join("overrides.json"))?.unwrap_or_default(),
             state: store::load(&dir.join("state.json"))?.unwrap_or_default(),
@@ -564,12 +575,17 @@ impl Library {
     ) -> Result<ScanReport, Error> {
         let now = now_secs();
         let rep = scan::scan(&mut self.index, roots, now, cancel, &mut on_progress);
-        if !rep.cancelled {
-            self.purge(|m| now.saturating_sub(m) > PURGE_AFTER_SECS)?;
+        let purged = if rep.cancelled {
+            0
+        } else {
+            self.purge(|m| now.saturating_sub(m) > PURGE_AFTER_SECS)?
+        };
+        // A scan that found nothing new leaves the index (tens of MiB on a big library) and the grouping alone.
+        if rep.changed || rep.cancelled || purged > 0 {
+            // Index first: it holds the id counter, which must be on disk before anything refers to new ids.
+            self.derive();
+            self.save_index()?;
         }
-        // Index first: it holds the id counter, which must be on disk before anything refers to new ids.
-        self.derive();
-        self.save_index()?;
         self.online_reconcile()?;
         Ok(rep)
     }
@@ -594,7 +610,8 @@ impl Library {
         if gone.is_empty() {
             return Ok(0);
         }
-        self.index.items.retain(|i| !gone.contains(&i.id));
+        let set: std::collections::HashSet<LocalId> = gone.iter().copied().collect();
+        self.index.items.retain(|i| !set.contains(&i.id));
         for id in &gone {
             self.overrides.items.remove(id);
             self.state.items.remove(id);
@@ -616,7 +633,7 @@ impl Library {
     }
 
     fn save_index(&self) -> Result<(), Error> {
-        store::save(&self.dir.join("index.json"), &self.index)
+        store::save_compact(&self.dir.join("index.json"), &self.index)
     }
     fn save_overrides(&self) -> Result<(), Error> {
         store::save(&self.dir.join("overrides.json"), &self.overrides)
@@ -638,6 +655,11 @@ impl Library {
         }
         note_walk();
         v.iter().find(|i| i.id == id)
+    }
+
+    /// What the show folder `dir` says about its series (`tvshow.nfo`, art), by the map [`Library::derive`] keeps.
+    fn show_at(&self, dir: &Path) -> Option<&ShowInfo> {
+        self.index.shows.get(*self.groups.show_idx.get(dir)?)
     }
 
     fn in_roots(&self, it: &Item) -> bool {
@@ -700,19 +722,10 @@ impl Library {
                 _ => {}
             }
         }
-        let live = self.live();
-        for s in self.series() {
+        for (s, eps) in self.series_parts() {
             if !self.is_generated(&s.art.backdrop) {
                 continue;
             }
-            let key = fold(&s.show);
-            let eps: Vec<(View, &Item)> = live
-                .iter()
-                .filter(|(v, _)| {
-                    v.kind == Kind::Episode && v.show.as_deref().is_some_and(|x| fold(x) == key)
-                })
-                .map(|(v, it)| (v.clone(), *it))
-                .collect();
             if let Some(it) =
                 Self::show_rep(&eps).filter(|it| it.media == Media::Video && !it.unavailable)
             {
@@ -740,6 +753,11 @@ impl Library {
     pub fn file_key(&self, id: LocalId) -> Option<String> {
         self.item(id)
             .map(|i| thumbs::key(&i.path, i.size, i.mtime_ns))
+    }
+
+    /// The size the last scan recorded for a file.
+    pub fn size_of(&self, id: LocalId) -> Option<u64> {
+        self.item(id).map(|i| i.size)
     }
 
     /// Present video files that have been probed, for the chapter picture and trickplay jobs.
@@ -883,12 +901,7 @@ impl Library {
             && v.art.logo.is_none()
             && let Some(d) = naming::show_dir(&it.path)
         {
-            v.art.logo = self
-                .index
-                .shows
-                .iter()
-                .find(|s| s.dir == d)
-                .and_then(|s| s.art.logo.clone());
+            v.art.logo = self.show_at(d).and_then(|s| s.art.logo.clone());
         }
         if let Some(m) = okey.and_then(|k| self.online_meta(&k)) {
             if let (Some(t), Kind::Movie | Kind::Episode) = (&m.title, v.kind) {
@@ -1023,20 +1036,48 @@ impl Library {
         v
     }
 
+    /// The ids of every browsable title of these kinds, in one pass.
+    pub fn ids_of(&self, kinds: &[Kind]) -> Vec<LocalId> {
+        self.live()
+            .into_iter()
+            .filter(|(v, _)| kinds.contains(&v.kind))
+            .map(|(v, _)| v.id)
+            .collect()
+    }
+
     pub fn series(&self) -> Vec<Series> {
+        self.series_parts().into_iter().map(|(s, _)| s).collect()
+    }
+
+    /// Every series with all its episodes that have a season, in season and episode order: one pass over the library, where asking [`Library::episodes`] per show and season walks it each time.
+    pub fn series_episodes(&self) -> Vec<(Series, Vec<View>)> {
+        self.series_parts()
+            .into_iter()
+            .map(|(s, eps)| {
+                let mut v: Vec<View> = eps
+                    .into_iter()
+                    .map(|(v, _)| v)
+                    .filter(|v| v.season.is_some())
+                    .collect();
+                v.sort_by_key(|v| (v.season, v.episode, v.id));
+                (s, v)
+            })
+            .collect()
+    }
+
+    fn series_parts(&self) -> Vec<(Series, Vec<(View, &Item)>)> {
         let mut groups: BTreeMap<String, Vec<(View, &Item)>> = BTreeMap::new();
         for (v, it) in self.live() {
             if let (Kind::Episode, Some(show)) = (v.kind, &v.show) {
                 groups.entry(fold(show)).or_default().push((v, it));
             }
         }
-        let mut out: Vec<Series> = groups
+        let mut out: Vec<(Series, Vec<(View, &Item)>)> = groups
             .into_values()
             .map(|eps| {
-                let info = eps.iter().find_map(|(_, it)| {
-                    let d = naming::show_dir(&it.path)?;
-                    self.index.shows.iter().find(|s| s.dir == d)
-                });
+                let info = eps
+                    .iter()
+                    .find_map(|(_, it)| self.show_at(naming::show_dir(&it.path)?));
                 let nfo = info.and_then(|s| s.meta.clone());
                 let meta = nfo.clone().unwrap_or_default();
                 let first = &eps[0].0;
@@ -1065,7 +1106,7 @@ impl Library {
                 let mut seasons: Vec<u32> = eps.iter().filter_map(|(v, _)| v.season).collect();
                 seasons.sort_unstable();
                 seasons.dedup();
-                Series {
+                let series = Series {
                     name: meta
                         .title
                         .clone()
@@ -1090,10 +1131,11 @@ impl Library {
                     details_from: om.map(|m| online::provider_label(&m.provider)),
                     people: om.map(|m| m.people.clone()).unwrap_or_default(),
                     meta: nfo,
-                }
+                };
+                (series, eps)
             })
             .collect();
-        out.sort_by_cached_key(|s| fold(&s.name));
+        out.sort_by_cached_key(|(s, _)| fold(&s.name));
         out
     }
 
@@ -1128,15 +1170,7 @@ impl Library {
             .iter()
             .filter(|i| self.make_view(i).show.is_some_and(|s| fold(&s) == key))
             .filter_map(|i| naming::show_dir(&i.path))
-            .find_map(|d| {
-                self.index
-                    .shows
-                    .iter()
-                    .find(|s| s.dir == d)?
-                    .season_posters
-                    .get(&season)
-                    .cloned()
-            })
+            .find_map(|d| self.show_at(d)?.season_posters.get(&season).cloned())
     }
 
     /// Every season of every show in one pass: `seasons`, `episodes`, `season_poster` and `season_nfo` each walk the library, so a list of all seasons asks this once. Keyed by the folded show name and the season number.
@@ -1157,7 +1191,7 @@ impl Library {
             if !done.insert((key.clone(), d)) {
                 continue;
             }
-            let Some(info) = self.index.shows.iter().find(|s| s.dir == d) else {
+            let Some(info) = self.show_at(d) else {
                 continue;
             };
             for (n, p) in &info.season_posters {
@@ -1241,7 +1275,7 @@ impl Library {
             (v.kind == Kind::Episode && v.show.as_deref().is_some_and(|s| fold(s) == key))
                 .then(|| naming::show_dir(&it.path))
                 .flatten()
-                .and_then(|d| self.index.shows.iter().find(|s| s.dir == d))
+                .and_then(|d| self.show_at(d))
         })
     }
 
@@ -1333,45 +1367,59 @@ impl Library {
         Ok(true)
     }
 
-    /// [`Library::probe`] every present video file that has no probe yet, saving the index once at the end (and every 50 files, so an interrupted run keeps its work). Returns how many were probed; 0 without ffprobe. Blocking.
-    pub fn probe_missing(&mut self, cancel: &AtomicBool) -> Result<usize, Error> {
-        if !probe::available() {
-            return Ok(0);
-        }
-        let todo: Vec<LocalId> = self
-            .index
+    /// The present video files that have no (complete) probe yet, with their paths, for a caller that runs ffprobe itself without holding the library (see [`Library::apply_probes`]). Empty files are left out: ffprobe cannot read them, so they would be tried again by every scan.
+    pub fn probe_todo(&self) -> Vec<(LocalId, PathBuf)> {
+        self.index
             .items
             .iter()
             .filter(|i| {
                 i.probe.as_ref().is_none_or(|p| p.chapters.is_none())
                     && i.missing_since.is_none()
                     && !i.unavailable
+                    && i.media == Media::Video
+                    && i.size > 0
             })
-            .filter(|i| i.media == Media::Video)
-            .map(|i| i.id)
-            .collect();
+            .map(|i| (i.id, i.path.clone()))
+            .collect()
+    }
+
+    /// Store probes made with [`Library::probe_todo`], regroup (the picture height decides which version is the best) and save the index once. Returns how many files they belong to.
+    pub fn apply_probes(&mut self, done: Vec<(LocalId, Probe)>) -> Result<usize, Error> {
         let mut n = 0;
-        for id in todo {
-            if cancel.load(std::sync::atomic::Ordering::Relaxed) {
-                break;
-            }
-            let Some(p) = self.item(id).and_then(|it| probe::probe(&it.path)) else {
-                continue;
-            };
-            if let Some(it) = self.index.items.iter_mut().find(|i| i.id == id) {
-                it.probe = Some(p);
+        for (id, p) in done {
+            if let Ok(i) = self.index.items.binary_search_by_key(&id, |i| i.id) {
+                self.index.items[i].probe = Some(p);
                 n += 1;
-            }
-            if n % 50 == 0 {
-                self.save_index()?;
             }
         }
         if n > 0 {
-            // The picture height decides which version is the best.
             self.derive();
             self.save_index()?;
         }
         Ok(n)
+    }
+
+    /// [`Library::probe`] every present video file that has no probe yet, saving the index at most once a minute and at the end (an interrupted run keeps its work). Returns how many were probed; 0 without ffprobe. Blocking; the server probes in small batches instead, without holding the library.
+    pub fn probe_missing(&mut self, cancel: &AtomicBool) -> Result<usize, Error> {
+        if !probe::available() {
+            return Ok(0);
+        }
+        let (mut n, mut done) = (0, vec![]);
+        let mut saved = std::time::Instant::now();
+        for (id, path) in self.probe_todo() {
+            if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                break;
+            }
+            let Some(p) = probe::probe(&path) else {
+                continue;
+            };
+            done.push((id, p));
+            if saved.elapsed().as_secs() >= 60 {
+                n += self.apply_probes(std::mem::take(&mut done))?;
+                saved = std::time::Instant::now();
+            }
+        }
+        Ok(n + self.apply_probes(done)?)
     }
 
     /// The `ffprobe` result of a file, if it was probed.

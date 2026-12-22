@@ -1045,3 +1045,68 @@ fn rich_nfo_people_dates_ids_and_sidecar_photos_without_touching_media() {
     );
     assert!(lib.season_nfo("Show", 2).is_none());
 }
+
+/// A scan that finds nothing new does not rewrite the index (tens of MiB on a big library), and a change does.
+#[test]
+fn an_unchanged_rescan_leaves_the_index_file_alone() {
+    use std::os::unix::fs::MetadataExt;
+    let f = fx();
+    put(&f.media, "Movies/Heat (1995)/Heat (1995).mkv");
+    put(&f.media, "Shows/Show/Season 01/Show - S01E01 - Pilot.mkv");
+    let mut lib = Library::open(&f.data).unwrap();
+    assert!(scan(&mut lib, &[&f.media]).changed);
+    let ino = |p: &Path| fs::metadata(p).unwrap().ino();
+    let before = ino(&f.data.join("index.json"));
+    let again = scan(&mut lib, &[&f.media]);
+    assert!(!again.changed && again.unchanged == 2);
+    assert_eq!(
+        ino(&f.data.join("index.json")),
+        before,
+        "no new file was written"
+    );
+    put(&f.media, "Movies/Alien (1979)/Alien (1979).mkv");
+    assert!(scan(&mut lib, &[&f.media]).changed);
+    assert_ne!(ino(&f.data.join("index.json")), before);
+    // The reopened library has all three.
+    let lib = Library::open(&f.data).unwrap();
+    assert_eq!(
+        lib.items(Kind::Movie).len() + lib.items(Kind::Episode).len(),
+        3
+    );
+}
+
+/// `series_episodes` is `series` plus `episodes` of every season in one pass.
+#[test]
+fn series_episodes_match_the_per_show_queries() {
+    let f = fx();
+    for rel in [
+        "Shows/Alpha/Season 01/Alpha - S01E02.mkv",
+        "Shows/Alpha/Season 01/Alpha - S01E01.mkv",
+        "Shows/Alpha/Season 02/Alpha - S02E01.mkv",
+        "Shows/Beta/Season 01/Beta - S01E01.mkv",
+        "Movies/Heat (1995)/Heat (1995).mkv",
+    ] {
+        put(&f.media, rel);
+    }
+    let mut lib = Library::open(&f.data).unwrap();
+    scan(&mut lib, &[&f.media]);
+    let all = lib.series_episodes();
+    assert_eq!(all.len(), 2);
+    for (s, eps) in &all {
+        let want: Vec<_> = s
+            .seasons
+            .iter()
+            .flat_map(|n| lib.episodes(&s.show, *n))
+            .map(|v| v.id)
+            .collect();
+        assert_eq!(
+            eps.iter().map(|v| v.id).collect::<Vec<_>>(),
+            want,
+            "{}",
+            s.name
+        );
+    }
+    assert_eq!(lib.series().len(), 2);
+    assert_eq!(lib.ids_of(&[Kind::Episode]).len(), 4);
+    assert_eq!(lib.ids_of(&[Kind::Movie, Kind::Episode]).len(), 5);
+}

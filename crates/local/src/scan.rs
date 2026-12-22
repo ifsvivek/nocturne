@@ -49,6 +49,8 @@ pub struct ScanReport {
     pub cancelled: bool,
     /// A folder that held indexed files could not be read (a network share that hiccuped): those files were not seen, so they were not marked missing. A folder that never held any (a `lost+found` you may not enter) does not count.
     pub partial: bool,
+    /// The index differs from the one on disk (a scan that found nothing new leaves the file alone).
+    pub changed: bool,
 }
 
 fn classify(path: &Path) -> Option<Media> {
@@ -533,8 +535,12 @@ fn walk(
                     continue;
                 }
                 let path = e.path();
-                // metadata() follows symlinks: broken links surface as warnings.
-                let m = match fs::metadata(&path) {
+                // A link is followed (broken links surface as warnings); anything else is stat'ed relative to the open folder, which is cheaper than a path lookup on a network share.
+                let m = match e.file_type() {
+                    Ok(t) if t.is_dir() || t.is_file() => e.metadata(),
+                    _ => fs::metadata(&path),
+                };
+                let m = match m {
                     Ok(m) => m,
                     Err(err) => {
                         warnings.push(format!("{}: {err}", path.display()));
@@ -666,14 +672,18 @@ fn show_infos(items: &[Item], scanned: &[PathBuf], warnings: &mut Vec<String>) -
         })
         .filter_map(|i| naming::show_dir(&i.path))
         .collect();
-    let mut season_dirs: HashMap<(&Path, u32), &Path> = HashMap::new();
+    let mut season_dirs: HashMap<&Path, HashMap<u32, &Path>> = HashMap::new();
     for i in items {
         if let (Parsed::Episode { season, .. }, Some(sd), Some(p)) =
             (&i.parsed, naming::show_dir(&i.path), i.path.parent())
             && sd != p
             && dirs.contains(sd)
         {
-            season_dirs.entry((sd, *season)).or_insert(p);
+            season_dirs
+                .entry(sd)
+                .or_default()
+                .entry(*season)
+                .or_insert(p);
         }
     }
     let mut out = Vec::new();
@@ -716,9 +726,10 @@ fn show_infos(items: &[Item], scanned: &[PathBuf], warnings: &mut Vec<String>) -
         };
         let meta = pick(&d, &["tvshow".into()], &["nfo"]).and_then(|p| read_nfo(&p));
         let season_meta = season_dirs
-            .iter()
-            .filter(|((sd, _), _)| *sd == dir)
-            .filter_map(|((_, n), p)| Some((*n, read_nfo(&p.join("season.nfo"))?)))
+            .get(dir)
+            .into_iter()
+            .flatten()
+            .filter_map(|(n, p)| Some((*n, read_nfo(&p.join("season.nfo"))?)))
             .collect();
         out.push(ShowInfo {
             dir: dir.to_path_buf(),
@@ -780,6 +791,7 @@ pub(crate) fn scan(
         .map(|(i, it)| (it.path.clone(), i))
         .collect();
     // A readable root can still be an unplugged drive's empty mountpoint: judge it before trusting the walk.
+    let mut dirty = false;
     let old_roots = std::mem::take(&mut index.roots);
     for (ri, p) in roots.iter().enumerate() {
         let indexed = index.items.iter().filter(|i| i.root == *p).count();
@@ -805,6 +817,7 @@ pub(crate) fn scan(
             dev: if ok { w.root_dev[ri] } else { recorded },
         });
     }
+    dirty |= old_roots != index.roots;
     w.found.retain(|f| w.root_ok[f.root]);
     let scanned: Vec<PathBuf> = index
         .roots
@@ -835,8 +848,7 @@ pub(crate) fn scan(
         };
         seen.insert(i);
         let it = &mut index.items[i];
-        it.missing_since = None;
-        it.unavailable = false;
+        dirty |= it.missing_since.take().is_some() | std::mem::replace(&mut it.unavailable, false);
         let same =
             it.size == f.size && it.mtime_ns == f.mtime_ns && it.ino == f.ino && it.dev == f.dev;
         // Whether a file is an extra can change with its neighbours (a film arrives next to its trailer).
@@ -862,6 +874,7 @@ pub(crate) fn scan(
         if (!same || side_sig(&nfo_path, &art, set_of(&sets, it)) != it.side_sig)
             && !(same && reparse)
         {
+            dirty = true;
             apply_sidecars(it, &w.dirs[f.dir], &sets, &mut rep.warnings);
         }
     }
@@ -925,18 +938,23 @@ pub(crate) fn scan(
     // Files whose root is not readable now (or no longer configured) are unavailable, not missing.
     for it in &mut index.items {
         if !scanned.contains(&it.root) {
-            it.unavailable = true;
+            dirty |= !std::mem::replace(&mut it.unavailable, true);
         }
     }
-    let kept = std::mem::take(&mut index.shows);
+    let old_shows = std::mem::take(&mut index.shows);
     index.shows = show_infos(&index.items, &scanned, &mut rep.warnings);
     index.shows.extend(
-        kept.into_iter()
-            .filter(|s| !scanned.iter().any(|r| s.dir.starts_with(r))),
+        old_shows
+            .iter()
+            .filter(|s| !scanned.iter().any(|r| s.dir.starts_with(r)))
+            .cloned(),
     );
+    dirty |= index.shows != old_shows;
     if rep.unavailable_roots.is_empty() && !rep.partial {
+        dirty |= index.parse_rev != naming::RULES_REV;
         index.parse_rev = naming::RULES_REV;
     }
+    rep.changed = dirty || rep.added + rep.updated + rep.moved + rep.missing > 0;
     progress(Progress { done: total, total });
     rep
 }
@@ -960,12 +978,21 @@ pub fn tree_signature(root: &Path) -> Option<u64> {
             Err(_) => return None,
         };
         for e in rd.flatten() {
-            let name = e.file_name().to_string_lossy().into_owned();
-            let p = e.path();
-            if extras::ignored_dir(&name) {
+            // The entry's own type (no stat): only folders and links need one, and files are most of the tree.
+            let Ok(t) = e.file_type() else { continue };
+            if t.is_file() {
                 continue;
             }
-            if let Ok(m) = fs::metadata(&p)
+            if extras::ignored_dir(&e.file_name().to_string_lossy()) {
+                continue;
+            }
+            let p = e.path();
+            let m = if t.is_dir() {
+                e.metadata()
+            } else {
+                fs::metadata(&p)
+            };
+            if let Ok(m) = m
                 && m.is_dir()
                 && visited.insert(ident::dir(&p, &m))
             {

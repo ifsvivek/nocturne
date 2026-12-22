@@ -16,6 +16,8 @@ pub(crate) struct Groups {
     dated: HashMap<String, String>,
     /// For every file of a title that has several: the versions, best first, each as its parts in order.
     files: HashMap<LocalId, Arc<Vec<Vec<LocalId>>>>,
+    /// Position of each show folder in `Index::shows`.
+    pub(crate) show_idx: HashMap<PathBuf, usize>,
 }
 
 /// One version of a film or episode ([`Library::versions`]).
@@ -65,6 +67,9 @@ impl Library {
     pub(crate) fn derive(&mut self) {
         self.index.sequels.clear();
         self.groups = Groups::default();
+        for (n, s) in self.index.shows.iter().enumerate() {
+            self.groups.show_idx.entry(s.dir.clone()).or_insert(n);
+        }
         self.derive_shows();
         self.groups.files = self.derive_files();
     }

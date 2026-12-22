@@ -9,6 +9,7 @@ All notable changes to the desktop app (`nocturne`, tags `app-vX.Y.Z`) are docum
 - Playback is direct play only: there is no transcoding, no quality menu and no burned-in subtitles, in the app and in the server's gateway. A file a device cannot decode does not play, and the player says so. ffmpeg is used only for thumbnails and previews, stream details and subtitle conversion.
 
 ### Changed
+- Local library: much faster on a library of 100,000 files. The index is written as compact JSON and only when a scan changed something, it is read without building a second copy in memory, a show's folder is found by a map instead of a walk through all shows (listing every episode took seconds), the change fingerprint no longer asks the disk about every file, and ffprobe skips empty files. Old index files load as before.
 - Playback is direct play only: the Quality menu (Q) and the automatic switch to a transcoded stream are gone. A file that cannot be played says so.
 
 ### Added
