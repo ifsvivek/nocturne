@@ -391,3 +391,55 @@ async fn subtitles_are_searched_downloaded_and_stored_in_the_data_dir() {
     assert_eq!(r.err(), Some(http::Err::Auth));
     assert_eq!(m.requests().len(), before);
 }
+
+#[tokio::test]
+async fn a_manual_match_fetches_that_title_and_misses_are_retried_on_demand() {
+    let m = serve(vec![
+        ("/3/search/movie", ok(r#"{"results":[]}"#)),
+        ("/3/movie/7", ok(r#"{"id":7,"title":"Heat","release_date":"1995-12-15","overview":"Cops.","poster_path":"/p.jpg"}"#)),
+        ("/img/w500/", vec![(200, JPEG.to_vec())]),
+    ])
+    .await;
+    let (_t, b) = build(SourceId(1), &["Films/Unfindable Name (1995).mkv"]);
+    let e = engine(&m);
+    let p = Providers {
+        tmdb_key: Some("K".into()),
+        ..Default::default()
+    };
+    // The name finds nothing: a miss, cached as tried.
+    let rep = e.run(&b, &p, |_| {}).await;
+    assert_eq!((rep.nothing, rep.matched), (1, 0), "{rep:?}");
+    let key = b.with(|l| l.online_targets(u64::MAX)[0].key.clone());
+    assert_eq!(
+        b.with(|l| l.search("Unfindable").remove(0)).art.poster,
+        None
+    );
+    let before = m.requests().len();
+    e.run(&b, &p, |_| {}).await;
+    assert_eq!(
+        m.requests().len(),
+        before,
+        "the miss is not asked again at once"
+    );
+    // An explicit refresh asks again.
+    b.with_mut(|l| l.online_retry_all()).unwrap();
+    assert_eq!(e.run(&b, &p, |_| {}).await.nothing, 1);
+    // The user's pick by hand is fetched by id, with its poster, and kept for later refreshes.
+    let c = nocturne_local::Candidate {
+        provider: "tmdb".into(),
+        id: "7".into(),
+        title: "Heat".into(),
+        ..Default::default()
+    };
+    b.with_mut(|l| l.choose_online_hit(&key, "Heat", c.clone()))
+        .unwrap();
+    let rep = e.run(&b, &p, |_| {}).await;
+    assert_eq!((rep.matched, rep.errors), (1, 0), "{rep:?}");
+    let v = b.with(|l| l.search("Heat").remove(0));
+    let poster = v.art.poster.unwrap();
+    assert_eq!(std::fs::read(&poster).unwrap(), JPEG);
+    assert_eq!(
+        b.with(|l| l.online_entry(&key).unwrap().chosen.clone()),
+        Some(c)
+    );
+}

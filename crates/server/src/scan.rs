@@ -448,6 +448,37 @@ impl Engine {
         }
     }
 
+    /// Details and artwork for one library now (what a scan does after its walk). `force`: misses and shows without a poster are asked again whatever the backoff says. Under the scan lock, so it never races a scan's writes to the index.
+    pub async fn refresh_art(self: &Arc<Self>, sh: &Shared, id: u64, force: bool) -> Res<()> {
+        let _one = self.scan.lock().await;
+        sh.db.get::<Library>(id)?.ok_or("no such library")?;
+        let dir = index_dir(sh, id);
+        let idx = tokio::task::spawn_blocking(move || {
+            let mut idx = nocturne_local::Library::open(&dir).map_err(|e| e.to_string())?;
+            if force {
+                idx.online_retry_all().map_err(|e| e.to_string())?;
+            }
+            Ok::<_, String>(idx)
+        })
+        .await
+        .map_err(|e| e.to_string())??;
+        self.meta
+            .enrich(&LocalBackend::new(source_id(id), idx))
+            .await;
+        crate::modules::gateway::libraries_changed(sh).await;
+        Ok(())
+    }
+
+    /// [`Self::refresh_art`] for every library (the "Refresh artwork" button, the `refresh_metadata` job, a new TMDB key).
+    pub async fn refresh_art_all(self: &Arc<Self>, sh: &Shared, force: bool) -> Res<()> {
+        for l in sh.db.all::<Library>()? {
+            if let Err(e) = self.refresh_art(sh, l.id, force).await {
+                crate::slog!("artwork of {}: {e}", l.name);
+            }
+        }
+        Ok(())
+    }
+
     /// Scan one library. Scans run one at a time.
     pub async fn scan_library(self: &Arc<Self>, sh: &Shared, id: u64) -> Res<ScanSummary> {
         let _one = self.scan.lock().await;
@@ -569,7 +600,7 @@ impl Engine {
                 };
                 let (dir, kind) = (index_dir(sh, id), lib.kind);
                 tokio::task::spawn_blocking(move || {
-                    name_in_index(&dir, kind, &files, &t.name, t.year)
+                    name_in_index(&dir, kind, &files, &t.name, t.year, None)
                 })
                 .await
                 .map_err(|e| e.to_string())??;
@@ -839,11 +870,12 @@ impl Engine {
         if name.is_empty() {
             return Err("the match needs a name".into());
         }
+        let hit_ids = hit.ids.clone();
         let (_, _, t) = self
             .adopt(
                 sh,
                 &lib,
-                (name.clone(), hit.year, hit.ids),
+                (name.clone(), hit.year, hit_ids.clone()),
                 &files,
                 &mut Have::load(sh)?,
             )
@@ -858,12 +890,45 @@ impl Engine {
             )?;
         }
         let (dir, files, year) = (index_dir(sh, lib.id), um.files.clone(), hit.year);
-        tokio::task::spawn_blocking(move || name_in_index(&dir, lib.kind, &files, &name, year))
-            .await
-            .map_err(|e| e.to_string())??;
+        let pick = candidate_of(&hit_ids, lib.kind, &name, year);
+        tokio::task::spawn_blocking(move || {
+            name_in_index(&dir, lib.kind, &files, &name, year, pick)
+        })
+        .await
+        .map_err(|e| e.to_string())??;
         crate::modules::gateway::libraries_changed(sh).await;
+        // Its details and artwork now, not at the next scan.
+        let (me, sh2) = (self.clone(), sh.clone());
+        tokio::spawn(async move {
+            let _ = me.refresh_art(&sh2, lib.id, false).await;
+        });
         Ok(t)
     }
+}
+
+/// The provider id of a hand-picked hit, as the online entry's choice (movies by TMDB, series by TVmaze or else TMDB).
+fn candidate_of(
+    ids: &Ids,
+    kind: MediaKind,
+    name: &str,
+    year: Option<u16>,
+) -> Option<nocturne_local::Candidate> {
+    let (provider, id) = match kind {
+        MediaKind::Movie => ("tmdb", ids.tmdb?),
+        MediaKind::Series => match (ids.tvmaze, ids.tmdb) {
+            (Some(i), _) => ("tvmaze", i),
+            (_, Some(i)) => ("tmdb", i),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    Some(nocturne_local::Candidate {
+        provider: provider.into(),
+        id: id.to_string(),
+        title: name.into(),
+        year,
+        overview: String::new(),
+    })
 }
 
 /// A manual match also names the files in the server's index (an override there, never a change to the files), so the gateway lists them as that movie or under that series.
@@ -873,6 +938,7 @@ fn name_in_index(
     files: &[ScannedFile],
     name: &str,
     year: Option<u16>,
+    pick: Option<nocturne_local::Candidate>,
 ) -> Res<()> {
     let mut l = nocturne_local::Library::open(dir).map_err(|e| e.to_string())?;
     let ids: Vec<nocturne_local::LocalId> = [Kind::Movie, Kind::Episode, Kind::Unmatched]
@@ -881,6 +947,20 @@ fn name_in_index(
         .filter(|v| files.iter().any(|f| f.path == v.path))
         .map(|v| v.id)
         .collect();
+    // The hit the user picked is what the details and artwork are fetched for, whatever the folder is called.
+    if let Some(c) = pick {
+        let keys: Vec<String> = match kind {
+            MediaKind::Movie => ids
+                .iter()
+                .map(|id| nocturne_local::online::item_key(*id))
+                .collect(),
+            _ => vec![nocturne_local::online::show_key(name)],
+        };
+        for k in keys {
+            l.choose_online_hit(&k, name, c.clone())
+                .map_err(|e| e.to_string())?;
+        }
+    }
     for id in ids {
         let same = l.override_of(id).is_some_and(|o| match kind {
             MediaKind::Movie => {

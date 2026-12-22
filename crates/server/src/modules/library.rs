@@ -56,6 +56,7 @@ impl Module for Library {
             .put("/libraries/{id}", LibraryManage, put_library)
             .delete("/libraries/{id}", LibraryManage, delete_library)
             .post("/libraries/{id}/scan", LibraryScan, scan_library)
+            .post("/refresh", LibraryScan, refresh_art)
             .get("/unmatched", LibraryManage, unmatched)
             .post("/unmatched/{id}/match", LibraryManage, match_unmatched)
             .get("/profiles", ProfilesManage, profiles)
@@ -210,6 +211,8 @@ async fn put_metadata(State(sh): State<Shared>, Json(b): Json<MetaPut>) -> ApiRe
     if k.is_some() {
         tokio::spawn(async move {
             let _ = e.run_job(&sh, Job::LibraryScan).await;
+            // Misses cached while there was no key (or a wrong one) are asked again now.
+            let _ = e.refresh_art_all(&sh, true).await;
         });
     }
     ok()
@@ -559,6 +562,21 @@ async fn title(State(sh): State<Shared>, Path(id): Path<u64>) -> ApiResult<Title
 
 async fn remove_title(State(sh): State<Shared>, Path(id): Path<u64>) -> ApiResult<Value> {
     eng(&sh)?.remove_title(&sh, id).await?;
+    ok()
+}
+
+/// `POST /library/refresh[?library=id]`: details and artwork of every library (or one), asking again whatever failed before (runs in the background).
+async fn refresh_art(State(sh): State<Shared>, Query(q): Query<LibQ>) -> ApiResult<Value> {
+    let e = eng(&sh)?;
+    if let Some(l) = q.library {
+        sh.db.get::<Lib>(l)?.ok_or_else(ApiErr::not_found)?;
+    }
+    tokio::spawn(async move {
+        let _ = match q.library {
+            Some(l) => e.refresh_art(&sh, l, true).await,
+            None => e.refresh_art_all(&sh, true).await,
+        };
+    });
     ok()
 }
 

@@ -4,6 +4,11 @@ Changes to `nocturne-server`, released under tags `server-vX.Y.Z`. The desktop a
 
 ## [Unreleased]
 
+### Fixed
+- Posters and details that never came: a title matched by hand now keeps the picked hit in the library's online index and has its details and artwork fetched right away and on every later refresh. A lookup that found nothing is asked again after 1 hour, then 6 hours, a day and weekly (it was cached for 30 days, and entries cached before are retried now). Every library gets its online index, the entries of shows and albums that left the library are dropped on the next scan, and saving a TMDB key asks again for everything that failed while there was none.
+### Added
+- Refresh artwork: `POST /library/refresh` (optionally `?library=id`), a button on the dashboard Library header and on a title page. It asks again for every miss and every poster that did not download, ignoring the backoff; the `refresh_metadata` job now does the same for the library folders.
+
 ## [0.8.1] - 2026-12-22
 
 ### Added

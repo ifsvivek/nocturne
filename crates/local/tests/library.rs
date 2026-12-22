@@ -811,3 +811,57 @@ fn the_tree_signature_follows_added_and_removed_folders() {
     assert_ne!(second, sig());
     assert!(nocturne_local::tree_signature(&f.media.join("nope")).is_none());
 }
+
+#[test]
+fn online_misses_back_off_retry_on_force_and_gone_names_are_pruned() {
+    use nocturne_local::{Candidate, online};
+    let f = fx();
+    put(&f.media, "Shows/Gone Show/Season 01/Gone Show - S01E01.mkv");
+    put(&f.media, "Shows/Kept Show/Season 01/Kept Show - S01E01.mkv");
+    let mut lib = Library::open(&f.data).unwrap();
+    scan(&mut lib, &[&f.media]);
+    assert!(!f.data.join("online.json").exists());
+    let (gone, kept) = (online::show_key("Gone Show"), online::show_key("Kept Show"));
+    let now = nocturne_local::now_secs();
+    let want = |l: &Library, k: &str| l.online_targets(now).iter().any(|t| t.key == k);
+    // A miss is quiet for an hour, then the backoff grows.
+    lib.put_online(&kept, "Kept Show", None, vec![], &[])
+        .unwrap();
+    lib.put_online(&gone, "Gone Show", None, vec![], &[])
+        .unwrap();
+    assert!(!want(&lib, &kept) && lib.online_entry(&kept).unwrap().fails == 1);
+    assert!(lib.online_targets(now + 3601).iter().any(|t| t.key == kept));
+    lib.put_online(&kept, "Kept Show", None, vec![], &[])
+        .unwrap();
+    assert!(
+        !lib.online_targets(now + 3601).iter().any(|t| t.key == kept),
+        "second miss waits 6 h"
+    );
+    // An explicit refresh asks again at once.
+    lib.online_retry_all().unwrap();
+    assert!(want(&lib, &kept));
+    // A pick by hand is stored, fetched next, and survives the fetch.
+    let c = Candidate {
+        provider: "tvmaze".into(),
+        id: "7".into(),
+        title: "Kept Show".into(),
+        ..Default::default()
+    };
+    lib.choose_online_hit(&kept, "Kept Show", c.clone())
+        .unwrap();
+    let t = lib
+        .online_targets(now)
+        .into_iter()
+        .find(|t| t.key == kept)
+        .unwrap();
+    assert_eq!(t.chosen, Some(c.clone()));
+    lib.put_online(&kept, "Kept Show", None, vec![], &[])
+        .unwrap();
+    assert_eq!(lib.online_entry(&kept).unwrap().chosen, Some(c));
+    // The show's folder goes away: its entry is pruned with the next prune, the other stays.
+    fs::remove_dir_all(f.media.join("Shows/Gone Show")).unwrap();
+    scan(&mut lib, &[&f.media]);
+    lib.purge_missing().unwrap();
+    assert!(lib.online_prune(now).unwrap() >= 1);
+    assert!(lib.online_entry(&gone).is_none() && lib.online_entry(&kept).is_some());
+}
