@@ -2,8 +2,10 @@
 use crate::naming;
 use nocturne_arr_types::{MediaKind, ParsedRelease};
 use nocturne_core::server::{Library, Title, Unit};
-use std::collections::HashSet;
+use regex::Regex;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
+use std::sync::LazyLock;
 
 const VIDEO: &[&str] = &[
     "mkv", "mp4", "m4v", "avi", "ts", "m2ts", "webm", "wmv", "mov", "mpg",
@@ -27,6 +29,317 @@ pub struct Plan {
     pub moves: Vec<Move>,
     /// Grabbed units no file was found for.
     pub missing: Vec<u64>,
+    /// Video files that could not be given an episode (file names).
+    pub unmatched: Vec<String>,
+    /// How many video files were considered (extras and tiny files excluded).
+    pub considered: usize,
+    /// Why numbering failed as a whole, when it did.
+    pub note: Option<String>,
+}
+
+macro_rules! re {
+    ($p:expr) => {{
+        static R: LazyLock<Regex> = LazyLock::new(|| Regex::new($p).unwrap());
+        &*R
+    }};
+}
+
+/// Smaller than this, a file with only a number in its name is an extra, not an episode.
+const MIN_EPISODE: u64 = 5 << 20;
+
+#[derive(PartialEq)]
+enum Kind {
+    Main,
+    Skip,
+    /// OVA / Special: season 0, only if the provider lists specials.
+    Special(Option<u32>),
+}
+
+/// Creditless openings, PVs, trailers, menus and the like are never episodes; OVA / Special files are season 0.
+fn classify(p: &Path) -> Kind {
+    let parent = p
+        .parent()
+        .and_then(|d| d.file_name())
+        .and_then(|n| n.to_str())
+        .unwrap_or("");
+    if re!(r"(?i)^(extras?|featurettes?|trailers?|creditless.*|menu|ncops?|nceds?|ops?|eds?|pv|cm|sample|bonus)$")
+        .is_match(parent)
+    {
+        return Kind::Skip;
+    }
+    let special = |s: &str| {
+        re!(r"(?i)^(?:specials?|ovas?|oads?)$")
+            .is_match(s)
+            .then_some(Kind::Special(None))
+    };
+    if let Some(k) = special(parent) {
+        return k;
+    }
+    // Group, quality and hash tags are not part of the name.
+    let s = stem(p).replace('_', " ");
+    let s = re!(r"\[[^\]]*\]|\([^)]*\)").replace_all(&s, " ");
+    if re!(r"(?i)(?:^|[^a-z])(?:ncop|nced|op|ed|pv|cm|creditless|trailer|preview|menu|extras?|featurettes?|sample)(?:[^a-z]|$)")
+        .is_match(&s)
+    {
+        return Kind::Skip;
+    }
+    // ponytail: only a trailing `OVA 02` / `SP1` counts, so a title with the word "Special" in it stays a title.
+    match re!(r"(?i)[\s._-](?:ova|oad|ona|specials?|sp)[\s._-]*(\d{0,3})\s*$").captures(&s) {
+        Some(c) => Kind::Special(c[1].parse().ok()),
+        None => Kind::Main,
+    }
+}
+
+enum Scope {
+    Season(u32),
+    /// Several seasons in one batch, numbered straight through.
+    Multi,
+    Unknown,
+}
+
+/// The season a release / folder / file name says: `2nd Season`, `Season 2`, `S02`, `Second Season`, `II`; several seasons (`S01+S02+S03`, `Seasons 1-3`, `Complete`) are `Multi`.
+fn scope(names: &[&str]) -> Scope {
+    const WORDS: [&str; 10] = [
+        "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth",
+        "tenth",
+    ];
+    let multi = re!(
+        r"(?i)\bs\d{1,2}\s*(?:[+&,]|-\s*s)\s*s?\d{1,2}\b|\bseasons?[\s._]*\d{1,2}\s*(?:[-+&,]|to)\s*\d{1,2}\b"
+    );
+    if names.iter().any(|n| multi.is_match(n)) {
+        return Scope::Multi;
+    }
+    for n in names {
+        let n = n.replace('_', " ");
+        if let Some(c) = re!(r"(?i)\b(\d{1,2})(?:st|nd|rd|th)[\s.-]+season\b")
+            .captures(&n)
+            .or_else(|| re!(r"(?i)\bseason[\s.]*(\d{1,2})\b").captures(&n))
+            .or_else(|| re!(r"(?i)(?:^|[\s.\[(-])s(\d{1,2})(?:[\s.\])-]|$)").captures(&n))
+            && let Ok(s) = c[1].parse()
+        {
+            return Scope::Season(s);
+        }
+        if let Some(c) = re!(r"(?i)\b(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth)[\s.-]+season\b").captures(&n)
+            && let Some(i) = WORDS.iter().position(|w| w.eq_ignore_ascii_case(&c[1]))
+        {
+            return Scope::Season(i as u32 + 1);
+        }
+        // ponytail: upper-case II..VI only; `X` or `V` alone would read too many titles as seasons.
+        let bare = re!(r"[\[(][^\])]*[\])]").replace_all(&n, " ");
+        if let Some(c) = re!(r"\s(II|III|IV|V|VI)(?:\s|$)").captures(&bare) {
+            let i = ["II", "III", "IV", "V", "VI"]
+                .iter()
+                .position(|r| *r == &c[1])
+                .unwrap();
+            return Scope::Season(i as u32 + 2);
+        }
+    }
+    if names
+        .iter()
+        .any(|n| re!(r"(?i)\b(?:complete|batch|all seasons)\b").is_match(n))
+    {
+        return Scope::Multi;
+    }
+    Scope::Unknown
+}
+
+struct Series<'a> {
+    pairs: Vec<(&'a Unit, &'a PathBuf)>,
+    unmatched: Vec<String>,
+    considered: usize,
+    note: Option<String>,
+}
+
+/// Give every video of a series download its (season, episode): the `SxxEyy` in its name, else its number read in the season the file / folder / release names (`2nd Season - 05`), else (a batch over several seasons) its absolute number counted through the title's episode list in order. Then pick the wanted units.
+fn series<'a>(
+    units: &'a [Unit],
+    all: &[Unit],
+    rel: &ParsedRelease,
+    vids: &[&'a (PathBuf, u64)],
+    parse: &dyn Fn(&str) -> ParsedRelease,
+) -> Series<'a> {
+    let order: BTreeSet<(u32, u32)> = all
+        .iter()
+        .filter_map(|u| match (u.season, u.episode) {
+            (Some(s @ 1..), Some(e)) => Some((s, e)),
+            _ => None,
+        })
+        .collect();
+    let order: Vec<_> = order.into_iter().collect();
+    let specials = all.iter().any(|u| u.season == Some(0));
+    let wanted: BTreeSet<u32> = units
+        .iter()
+        .filter_map(|u| u.season)
+        .filter(|s| *s > 0)
+        .collect();
+    let count = |s: u32| order.iter().filter(|(x, _)| *x == s).count() as u32;
+    let mut keys: HashMap<(u32, u32), &PathBuf> = HashMap::new();
+    let (mut abs, mut unmatched): (Vec<(&PathBuf, u32)>, Vec<&PathBuf>) = (vec![], vec![]);
+    let mut considered = 0;
+    for (p, size) in vids.iter().map(|v| (&v.0, v.1)) {
+        match classify(p) {
+            Kind::Skip => continue,
+            Kind::Special(n) => {
+                if let (true, Some(n)) = (specials, n) {
+                    keys.entry((0, n)).or_insert(p);
+                }
+                continue;
+            }
+            Kind::Main => {}
+        }
+        let name = stem(p);
+        let pr = parse(&name);
+        if let (Some(s), false) = (pr.season, pr.episodes.is_empty()) {
+            considered += 1;
+            for e in &pr.episodes {
+                keys.entry((s, *e)).or_insert(p);
+            }
+            continue;
+        }
+        let Some(n) =
+            nocturne_local::naming::absolute_number(&name).or(pr.episodes.first().copied())
+        else {
+            considered += 1;
+            unmatched.push(p);
+            continue;
+        };
+        if size < MIN_EPISODE && vids.len() > 1 {
+            continue;
+        }
+        considered += 1;
+        let dir = p
+            .parent()
+            .and_then(|d| d.file_name())
+            .and_then(|n| n.to_str());
+        let names: Vec<&str> = [Some(name.as_str()), dir].into_iter().flatten().collect();
+        let (sc, inferred) = match scope(&names) {
+            Scope::Unknown => match rel
+                .season
+                .or_else(|| (wanted.len() == 1).then(|| *wanted.first().unwrap()))
+            {
+                Some(s) => (Scope::Season(s), true),
+                None => (Scope::Multi, true),
+            },
+            s => (s, false),
+        };
+        match sc {
+            // A season the names did not state, with numbers past its episode count: absolute ones.
+            Scope::Season(s) if inferred && count(s) > 0 && n > count(s) => abs.push((p, n)),
+            Scope::Season(s) => {
+                keys.entry((s, n)).or_insert(p);
+            }
+            _ => abs.push((p, n)),
+        }
+    }
+    let mut note = None;
+    if !abs.is_empty() {
+        let mut seen = HashSet::new();
+        if order.is_empty() {
+            note = Some("the title lists no episodes to number the files against".to_string());
+        } else if abs.len() > order.len() || !abs.iter().all(|(_, n)| seen.insert(*n)) {
+            note = Some(format!(
+                "{} files are numbered straight through, but the title lists {} episodes and numbers repeat or exceed them",
+                abs.len(),
+                order.len()
+            ));
+        }
+        for (p, n) in abs {
+            match (note.is_none())
+                .then(|| order.get(n as usize - 1))
+                .flatten()
+            {
+                Some(k) => {
+                    keys.entry(*k).or_insert(p);
+                }
+                None => unmatched.push(p),
+            }
+        }
+    }
+    let name = |p: &PathBuf| {
+        p.file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("")
+            .to_string()
+    };
+    let mut pairs: Vec<_> = units
+        .iter()
+        .filter_map(|u| Some((u, *keys.get(&(u.season?, u.episode?))?)))
+        .collect();
+    // A single-episode download whose file name says nothing: its one video file.
+    if pairs.is_empty() && units.len() == 1 && vids.len() == 1 {
+        pairs.push((&units[0], &vids[0].0));
+        unmatched.clear();
+    }
+    Series {
+        pairs,
+        unmatched: unmatched.into_iter().map(name).collect(),
+        considered,
+        note,
+    }
+}
+
+/// A short summary for the queue (at most ~200 characters) and the full list as details, `None` when the summary says it all.
+pub fn report(units: &[Unit], plan: &Plan, problems: &[String]) -> (String, Option<String>) {
+    let label = |u: &Unit| match (u.season, u.episode) {
+        (Some(s), Some(e)) => format!("S{s:02}E{e:02}"),
+        _ => u.name.clone(),
+    };
+    let missing: Vec<_> = plan
+        .missing
+        .iter()
+        .filter_map(|id| units.iter().find(|u| u.id == *id))
+        .collect();
+    // (short part, full part) per kind of trouble.
+    let mut parts: Vec<(String, String)> = vec![];
+    let list = |v: &[String], n: usize| {
+        let more = if v.len() > n { ", ..." } else { "" };
+        format!("{}{more}", v[..v.len().min(n)].join(", "))
+    };
+    if let Some(n) = &plan.note {
+        parts.push((n.clone(), n.clone()));
+    }
+    if !plan.unmatched.is_empty() {
+        let head = format!(
+            "{} of {} files not matched: ",
+            plan.unmatched.len(),
+            plan.considered
+        );
+        parts.push((
+            format!("{head}{}", list(&plan.unmatched, 3)),
+            format!("{head}{}", plan.unmatched.join(", ")),
+        ));
+    }
+    if !missing.is_empty() {
+        let names: Vec<_> = missing.iter().map(|u| label(u)).collect();
+        let head = format!("{} of {} episodes not found: ", missing.len(), units.len());
+        let full: Vec<_> = missing
+            .iter()
+            .map(|u| format!("{} ({})", label(u), u.name))
+            .collect();
+        parts.push((
+            format!("{head}{}", list(&names, 4)),
+            format!("{head}{}", full.join(", ")),
+        ));
+    }
+    if !problems.is_empty() {
+        parts.push((
+            format!(
+                "{} files could not be placed: {}",
+                problems.len(),
+                problems[0]
+            ),
+            format!("could not be placed: {}", problems.join("; ")),
+        ));
+    }
+    let short: Vec<_> = parts.iter().map(|p| p.0.as_str()).collect();
+    let full: Vec<_> = parts.iter().map(|p| p.1.as_str()).collect();
+    let mut short = short.join("; ");
+    if short.chars().count() > 200 {
+        short = short.chars().take(199).collect::<String>() + "…";
+    }
+    let full = full.join("\n");
+    let details = (full != short).then_some(full);
+    (short, details)
 }
 
 fn ext(p: &Path) -> String {
@@ -58,6 +371,19 @@ pub fn plan(
     files: &[(PathBuf, u64)],
     parse: &dyn Fn(&str) -> ParsedRelease,
 ) -> Plan {
+    plan_in(title, lib, units, units, rel, files, parse)
+}
+
+/// `all`: every unit of the title (the provider's episode list), which absolute numbers count through.
+pub fn plan_in(
+    title: &Title,
+    lib: &Library,
+    units: &[Unit],
+    all: &[Unit],
+    rel: &ParsedRelease,
+    files: &[(PathBuf, u64)],
+    parse: &dyn Fn(&str) -> ParsedRelease,
+) -> Plan {
     let of = |exts: &[&str]| -> Vec<&(PathBuf, u64)> {
         let mut v: Vec<_> = files
             .iter()
@@ -67,6 +393,7 @@ pub fn plan(
         v
     };
     let mut pairs: Vec<(&Unit, &PathBuf)> = Vec::new();
+    let mut out = Plan::default();
     match title.kind {
         // ponytail: one file per movie / book (the largest); multi-part audiobooks import their largest part only. Import every part when a profile asks for it.
         MediaKind::Movie | MediaKind::Book => {
@@ -80,18 +407,16 @@ pub fn plan(
             }
         }
         MediaKind::Series => {
-            let vids = of(VIDEO);
-            for u in units {
-                let hit = vids.iter().find(|(p, _)| {
-                    let pr = parse(&stem(p));
-                    pr.season == u.season && u.episode.is_some_and(|e| pr.episodes.contains(&e))
-                });
-                // A single-episode download whose file name says nothing: its one video file.
-                let hit = hit.or_else(|| (units.len() == 1 && vids.len() == 1).then(|| &vids[0]));
-                if let Some((p, _)) = hit {
-                    pairs.push((u, p));
-                }
-            }
+            let found = series(
+                units,
+                all,
+                rel,
+                &of(VIDEO).into_iter().collect::<Vec<_>>(),
+                parse,
+            );
+            pairs = found.pairs;
+            (out.unmatched, out.considered, out.note) =
+                (found.unmatched, found.considered, found.note);
         }
         MediaKind::Music => {
             if let Some(u) = units.first() {
@@ -99,7 +424,6 @@ pub fn plan(
             }
         }
     }
-    let mut out = Plan::default();
     let mut used = HashSet::new();
     for (u, src) in &pairs {
         let mut dest = lib.root.join(target(title, lib, u, rel, src));
@@ -470,5 +794,266 @@ mod tests {
         );
         let leftovers = std::fs::read_dir(root.join("M (2020)")).unwrap().count();
         assert_eq!(leftovers, 1, "no temp file left");
+    }
+
+    // ------------------------------------------------------------ anime shapes
+
+    /// A parser that reads nothing: the numbers come from the file names.
+    fn blind(_: &str) -> ParsedRelease {
+        ParsedRelease::default()
+    }
+
+    /// Episode list `(season, count)` as the provider gives it; `Ep{n}` names.
+    fn episodes(seasons: &[(u32, u32)]) -> Vec<Unit> {
+        let mut v = vec![];
+        for (s, n) in seasons {
+            for e in 1..=*n {
+                v.push(unit(
+                    u64::from(s * 100 + e),
+                    &format!("Ep{e}"),
+                    Some(*s),
+                    Some(e),
+                ));
+            }
+        }
+        v
+    }
+
+    /// Sparse video files (no disk used) in a fresh download folder.
+    fn download(root: &Path, dir: &str, names: &[String]) -> Vec<(PathBuf, u64)> {
+        let d = root.join("dl").join(dir);
+        std::fs::create_dir_all(&d).unwrap();
+        names
+            .iter()
+            .map(|n| {
+                let p = d.join(n);
+                std::fs::File::create(&p)
+                    .unwrap()
+                    .set_len(50 << 20)
+                    .unwrap();
+                (p, 50 << 20)
+            })
+            .collect()
+    }
+
+    fn tree(root: &Path) -> Vec<String> {
+        fn walk(d: &Path, out: &mut Vec<String>) {
+            for e in std::fs::read_dir(d).unwrap().flatten() {
+                out.push(e.path().display().to_string());
+                if e.path().is_dir() {
+                    walk(&e.path(), out);
+                }
+            }
+        }
+        let mut v = vec![];
+        walk(root, &mut v);
+        v.sort();
+        v
+    }
+
+    fn run(
+        tmp: &Path,
+        all: &[Unit],
+        wanted: impl Fn(&Unit) -> bool,
+        dir: &str,
+        names: Vec<String>,
+    ) -> (Plan, Vec<Unit>, Vec<(PathBuf, u64)>) {
+        let files = download(tmp, dir, &names);
+        let units: Vec<Unit> = all.iter().filter(|u| wanted(u)).cloned().collect();
+        let l = lib(MediaKind::Series, &tmp.join("lib"));
+        let p = plan_in(
+            &title(MediaKind::Series, "Show"),
+            &l,
+            &units,
+            all,
+            &q(Quality::Bluray1080),
+            &files,
+            &blind,
+        );
+        (p, units, files)
+    }
+
+    fn src_of(p: &Plan, unit: u64) -> String {
+        let m = p.moves.iter().find(|m| m.unit == unit).unwrap();
+        m.src.file_name().unwrap().to_str().unwrap().to_string()
+    }
+
+    #[test]
+    fn season_in_the_release_name_applies_to_numbered_files_and_extras_are_ignored() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = "[sam] Fruits Basket (2019) 2nd Season v2 [BD 1080p FLAC]";
+        let mut names: Vec<String> = (1..=25)
+            .map(|n| {
+                format!(
+                    "[sam] Fruits Basket (2019) 2nd Season - {n:02} [BD 1080p FLAC] [8E903543].mkv"
+                )
+            })
+            .collect();
+        names.push(
+            "[sam] Fruits Basket (2019) 2nd Season - NCOP 02 [BD 1080p FLAC] [8E903544].mkv".into(),
+        );
+        let all = episodes(&[(1, 25), (2, 25), (3, 13)]);
+        let before = tree(tmp.path());
+        let (p, units, _) = run(tmp.path(), &all, |u| u.season == Some(2), dir, names);
+        assert_eq!(p.moves.len(), 25);
+        assert!(p.missing.is_empty() && p.unmatched.is_empty(), "{p:?}");
+        assert!(src_of(&p, 207).contains("- 07 ["));
+        assert!(
+            p.moves
+                .iter()
+                .all(|m| m.dest.starts_with(tmp.path().join("lib")))
+        );
+        assert!(p.moves[0].dest.to_str().unwrap().contains("Season 02"));
+        // Placing writes below the library root only; the download folder stays as it was.
+        let dl_before = tree(&tmp.path().join("dl"));
+        let root = tmp.path().join("lib");
+        for m in &p.moves {
+            place(&root, m, &HashSet::new()).unwrap();
+        }
+        assert_eq!(tree(&tmp.path().join("dl")), dl_before);
+        let after = tree(tmp.path());
+        assert!(after.iter().all(|f| before.contains(f)
+            || f.starts_with(&tmp.path().join("dl").display().to_string())
+            || f.starts_with(&root.display().to_string())));
+        // A second import does not touch what is there (not managed: refused, nothing overwritten).
+        assert!(place(&root, &p.moves[0], &HashSet::new()).is_err());
+        assert_eq!(report(&units, &p, &[]), (String::new(), None));
+    }
+
+    #[test]
+    fn batch_over_several_seasons_is_numbered_through_the_episode_list() {
+        let dir = "[Anime Time] Kaguya Sama - Love Is War (S01+S02+S03+OVA+PV) [BD][Dual Audio][1080p][HEVC 10bit x265][AAC][Eng Sub] [Batch]";
+        let mut names: Vec<String> = (1..=37)
+            .map(|n| format!("[Anime Time] Kaguya Sama - Love Is War - {n:02}.mkv"))
+            .collect();
+        for x in [
+            "OP", "ED", "PV", "NCOP", "NCED", "OVA - 01", "OVA - 02", "OP2", "ED2", "CM", "Menu",
+            "PV2", "NCOP2", "NCED2",
+        ] {
+            names.push(format!("[Anime Time] Kaguya Sama - Love Is War - {x}.mkv"));
+        }
+        assert_eq!(names.len(), 51);
+        let all = episodes(&[(1, 12), (2, 12), (3, 13)]);
+        // Every season wanted.
+        let tmp = tempfile::tempdir().unwrap();
+        let (p, ..) = run(tmp.path(), &all, |_| true, dir, names.clone());
+        assert_eq!(p.moves.len(), 37, "{p:?}");
+        assert!(p.unmatched.is_empty() && p.note.is_none(), "{p:?}");
+        assert!(src_of(&p, 101).ends_with("- 01.mkv"));
+        assert!(src_of(&p, 201).ends_with("- 13.mkv"));
+        assert!(src_of(&p, 313).ends_with("- 37.mkv"));
+        // Only the middle season wanted: just its files, the other ones are not an error.
+        let tmp = tempfile::tempdir().unwrap();
+        let (p, units, _) = run(
+            tmp.path(),
+            &all,
+            |u| u.season == Some(2),
+            dir,
+            names.clone(),
+        );
+        assert_eq!(p.moves.len(), 12);
+        assert!(src_of(&p, 212).ends_with("- 24.mkv"));
+        assert_eq!(report(&units, &p, &[]).0, "");
+        // The provider lists specials: an OVA file is season 0.
+        let mut with = all.clone();
+        with.push(unit(1, "Special", Some(0), Some(1)));
+        let tmp = tempfile::tempdir().unwrap();
+        let (p, ..) = run(tmp.path(), &with, |u| u.season == Some(0), dir, names);
+        assert_eq!(p.moves.len(), 1);
+        assert!(src_of(&p, 1).ends_with("OVA - 01.mkv"));
+    }
+
+    #[test]
+    fn inconsistent_numbering_stays_unmatched_with_a_short_reason() {
+        let dir = "Show (Complete)";
+        let names: Vec<String> = (1..=37).map(|n| format!("Show - {n:02}.mkv")).collect();
+        // The provider only knows 30 episodes: do not guess.
+        let all = episodes(&[(1, 12), (2, 18)]);
+        let tmp = tempfile::tempdir().unwrap();
+        let (p, units, _) = run(tmp.path(), &all, |_| true, dir, names);
+        assert!(p.moves.is_empty());
+        assert_eq!(p.unmatched.len(), 37);
+        assert!(p.note.is_some());
+        let (short, details) = report(&units, &p, &[]);
+        assert!(short.chars().count() <= 200, "{short}");
+        assert!(
+            short.contains("37 of 37 files not matched: Show - 01.mkv"),
+            "{short}"
+        );
+        let details = details.unwrap();
+        assert!(details.contains("Show - 37.mkv") && details.contains("S02E18 (Ep18)"));
+    }
+
+    #[test]
+    fn season_and_extra_name_reading() {
+        use Scope::*;
+        let sc = |n: &str| scope(&[n]);
+        assert!(matches!(sc("Fruits Basket 2nd Season - 01"), Season(2)));
+        assert!(matches!(sc("Show Season 3 [BD]"), Season(3)));
+        assert!(matches!(sc("Show.S02.1080p"), Season(2)));
+        assert!(matches!(sc("Show Second Season"), Season(2)));
+        assert!(matches!(sc("Kaguya-sama Love Is War III"), Season(3)));
+        assert!(matches!(sc("Show S01+S02+S03"), Multi));
+        assert!(matches!(sc("Show Seasons 1-3"), Multi));
+        assert!(matches!(sc("Show Complete"), Multi));
+        assert!(matches!(sc("Show - 01 [1080p]"), Unknown));
+        assert!(matches!(sc("Show - Season - 01"), Unknown));
+        let k = |n: &str| classify(Path::new(&format!("/dl/{n}")));
+        assert!(k("[G] Show - NCOP 02 [BD].mkv") == Kind::Skip);
+        assert!(k("Show - OP.mkv") == Kind::Skip);
+        assert!(k("Show - Creditless Ending.mkv") == Kind::Skip);
+        assert!(k("Show - 05.mkv") == Kind::Main);
+        assert!(k("Special A - 05.mkv") == Kind::Main);
+        assert!(k("Show - OVA 02.mkv") == Kind::Special(Some(2)));
+        assert!(classify(Path::new("/dl/Show/Extras/a.mkv")) == Kind::Skip);
+    }
+
+    #[test]
+    fn the_real_release_parser_gives_the_same_result_on_the_fansub_names() {
+        let real = |n: &str| crate::real::parse_as(n, MediaKind::Series);
+        let tmp = tempfile::tempdir().unwrap();
+        let all = episodes(&[(1, 12), (2, 12), (3, 13)]);
+        let names: Vec<String> = (1..=37)
+            .map(|n| format!("[Anime Time] Kaguya Sama - Love Is War - {n:02}.mkv"))
+            .collect();
+        let files = download(tmp.path(), "Kaguya (S01+S02+S03+OVA+PV) [Batch]", &names);
+        let p = plan_in(
+            &title(MediaKind::Series, "Show"),
+            &lib(MediaKind::Series, &tmp.path().join("lib")),
+            &all,
+            &all,
+            &q(Quality::Bluray1080),
+            &files,
+            &real,
+        );
+        assert_eq!(p.moves.len(), 37, "{p:?}");
+        let names: Vec<String> = (1..=25)
+            .map(|n| {
+                format!(
+                    "[sam] Fruits Basket (2019) 2nd Season - {n:02} [BD 1080p FLAC] [8E903543].mkv"
+                )
+            })
+            .collect();
+        let files = download(
+            tmp.path(),
+            "[sam] Fruits Basket (2019) 2nd Season v2 [BD 1080p FLAC]",
+            &names,
+        );
+        let u2 = all
+            .iter()
+            .filter(|u| u.season == Some(2))
+            .cloned()
+            .collect::<Vec<_>>();
+        let p = plan_in(
+            &title(MediaKind::Series, "Show"),
+            &lib(MediaKind::Series, &tmp.path().join("lib")),
+            &u2,
+            &all,
+            &q(Quality::Bluray1080),
+            &files,
+            &real,
+        );
+        assert_eq!(p.moves.len(), 12, "{p:?}");
+        assert!(src_of(&p, 205).contains("- 05 ["));
     }
 }

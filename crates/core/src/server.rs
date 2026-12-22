@@ -496,6 +496,9 @@ pub struct Grab {
     pub progress_at: u64,
     pub seeding_since: Option<u64>,
     pub message: Option<String>,
+    /// The long form of `message` (every file or episode left over), shown on demand.
+    #[serde(default)]
+    pub details: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

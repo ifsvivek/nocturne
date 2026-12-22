@@ -1477,6 +1477,7 @@ components:
         progress_at: {type: integer}
         seeding_since: {type: [integer, "null"]}
         message: {type: [string, "null"]}
+        details: {type: [string, "null"], description: "Long form of `message` (every episode or file left over after an import), shown on demand."}
     TorrentState: {type: string, enum: [queued, metadata, checking, downloading, seeding, paused, error]}
     TorrentStatus:
       type: object
