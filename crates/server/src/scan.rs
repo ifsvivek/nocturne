@@ -364,6 +364,12 @@ fn record_of(e: &Engine, files: &[&ScannedFile]) -> Option<FileRecord> {
     })
 }
 
+/// The episode that aired on the date in a file's name: a daily show's files name dates, and the provider numbers those episodes its own way.
+fn aired_unit<'a>(units: &'a [Unit], file: &Path) -> Option<&'a Unit> {
+    let date = nocturne_local::naming::air_date(file.file_stem()?.to_str()?)?;
+    units.iter().find(|u| u.air_date.as_ref() == Some(&date))
+}
+
 /// Put the found files on the title's units. A unit with a file NOCTURNE imported keeps it. Returns the changed units.
 fn assign(e: &Engine, kind: MediaKind, units: &mut [Unit], files: &[ScannedFile]) -> Vec<Unit> {
     let mut want: HashMap<u64, Vec<&ScannedFile>> = HashMap::new();
@@ -378,6 +384,10 @@ fn assign(e: &Engine, kind: MediaKind, units: &mut [Unit], files: &[ScannedFile]
                 let (Some(s), Some(ep)) = (f.season, f.episode) else {
                     continue;
                 };
+                if let Some(u) = aired_unit(units, &f.path) {
+                    want.entry(u.id).or_default().push(f);
+                    continue;
+                }
                 for n in ep..=f.episode_end.unwrap_or(ep).max(ep) {
                     if let Some(u) = units
                         .iter()
@@ -1182,6 +1192,18 @@ mod tests {
         ];
         let (h, alts) = pick("Solo Leveling", None, &hits).unwrap();
         assert_eq!((h.ids.tvmaze, alts.len()), (Some(6), 1));
+    }
+
+    #[test]
+    fn daily_episodes_match_by_air_date() {
+        let units = [
+            crate::fake::unit("A", Some(2024), Some(50), "2024-03-15"),
+            crate::fake::unit("B", Some(2024), Some(51), "2024-03-18"),
+        ];
+        let of = |f: &str| aired_unit(&units, Path::new(f)).map(|u| u.name.as_str());
+        assert_eq!(of("/m/Daily/Daily.2024.03.18.720p.mkv"), Some("B"));
+        assert_eq!(of("/m/Daily/Daily - 2024-03-19.mkv"), None);
+        assert_eq!(of("/m/Daily/Daily - S2024E50.mkv"), None);
     }
 
     #[test]
