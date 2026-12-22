@@ -29,7 +29,7 @@ cmd=${*:-scripts/ci-checks.sh}
 ssh "${ssh_opts[@]}" "$REMOTE" 'bash -s' <<EOF
 set -euo pipefail
 cd "\$HOME/$dest"
-export CARGO_TARGET_DIR="\$HOME/nocturne-ci/target" CARGO_TERM_COLOR=never
+export CARGO_TARGET_DIR="\$HOME/nocturne-ci/target" CARGO_TERM_COLOR=never NOCTURNE_SKIP_LIVE_PLAYERS=1
 export PATH="\$HOME/.cargo/bin:\$(ls -d \$HOME/.local/share/fnm/node-versions/*/installation/bin 2>/dev/null | tail -1):\$PATH"
 mirror="\$HOME/nocturne-ci/mirror.git"
 if [ -d "\$mirror" ]; then git -C "\$mirror" fetch -q --prune --tags origin '+refs/heads/*:refs/heads/*' || true

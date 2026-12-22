@@ -504,6 +504,10 @@ mod tests {
     /// without `vlc` or `ffmpeg`.
     #[test]
     fn live_vlc_drives_playback() {
+        // The build server has a VLC that cannot start playback headlessly: it sets this to skip real players.
+        if std::env::var_os("NOCTURNE_SKIP_LIVE_PLAYERS").is_some() {
+            return;
+        }
         let Some(path) = vlc_path() else {
             eprintln!("skip: vlc not installed");
             return;
