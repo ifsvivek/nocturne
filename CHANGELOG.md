@@ -24,6 +24,7 @@ All notable changes to the desktop app (`nocturne`, tags `app-vX.Y.Z`) are docum
 - **Breaking:** custom themes are gone: Theme Studio, the Themes page and gallery, CSS import, per-server themes, downloaded theme fonts and pictures, and drawing Home with a Jellyfin server's stylesheets, with the "remote CSS" switch, the safe-look shortcut (Ctrl+Shift+0) and `NOCTURNE_SAFE_THEME`. NOCTURNE has one built-in look with the three choices above. Your old settings file still loads, and `themes.toml` stays on your disk, unread. A server's own home sections (Settings > Sources) still work, in NOCTURNE's look.
 
 ### Fixed
+- First-run walkthrough: in an 800 px high window the last steps no longer touch the top edge (windows under 860 px scroll), and the three cards of "How NOCTURNE behaves" grow with narrow windows instead of cutting their text.
 - The player's controls no longer show a scroll bar at their right edge, and an online source has a green dot instead of one in the accent colour.
 - Local folders: two copies of one episode (`Show (2019) - S01E01.mkv` and `Show - S01E01 - Bluray-1080p.mkv`) are one episode, counted once in the season, the show and Latest, and the largest or highest-resolution copy plays. A show named like another show plus a sequel marker (`Mushoku Tensei III Isekai Ittara Honki Dasu` next to `Mushoku Tensei`; `II`..`VI`, `Season N`, `3rd Season`, `Final Season`) joins that show with the season the marker or the file names. An index is parsed again by the next scan.
 
