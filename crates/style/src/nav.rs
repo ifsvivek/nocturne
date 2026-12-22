@@ -1,5 +1,5 @@
 //! Scrolling, hit testing, focus order and spatial (arrow-key) navigation, all computed from the laid-out scene so they follow
-//! whatever a theme did to the layout. Which elements can take focus is the app's decision (`Node::focusable`), never CSS.
+//! whatever the layout is. Which elements can take focus is the app's decision (`Node::focusable`), never CSS.
 use crate::doc::Id;
 use crate::layout::Scene;
 use crate::text::Measure;

@@ -27,7 +27,7 @@ fn panel_style(_: &iced::Theme) -> container::Style {
             }
             .into(),
         ),
-        border: border(t::hairline_strong(), 1.0, t::r_panel()),
+        border: border(t::hairline_strong(), 1.0, t::R_PANEL),
         text_color: Some(t::text()),
         ..Default::default()
     }
@@ -70,7 +70,7 @@ fn row_look(s: Status, on: bool, kb: bool) -> Style {
     let bg = if on {
         Some(t::accent())
     } else if kb || hot {
-        Some(t::GLASS)
+        Some(t::hover())
     } else {
         None
     };
@@ -91,7 +91,7 @@ fn step_btn<'a>(glyph: &'static str, a: MenuAct) -> Element<'a, Msg> {
         .style(|s| {
             let hot = matches!(s, Status::Hovered | Status::Pressed);
             Style {
-                background: hot.then_some(Background::Color(t::GLASS)),
+                background: hot.then_some(Background::Color(t::hover())),
                 text_color: t::text(),
                 border: border(t::edge(), 1.0, 4.0),
                 shadow: Shadow::default(),
@@ -149,7 +149,7 @@ pub fn popover(p: &Player, pop: video::Pop) -> Element<'_, Msg> {
             .width(Length::Fill)
             .padding([t::S2, t::S3])
             .style(move |_| container::Style {
-                background: kb.then_some(Background::Color(t::GLASS)),
+                background: kb.then_some(Background::Color(t::hover())),
                 border: border(Color::TRANSPARENT, 0.0, 6.0),
                 ..Default::default()
             })
@@ -553,7 +553,7 @@ pub fn hdr_prompt(p: &Player) -> Option<Element<'_, Msg>> {
             .style(|s| {
                 let hot = matches!(s, Status::Hovered | Status::Pressed);
                 Style {
-                    background: hot.then_some(Background::Color(t::GLASS)),
+                    background: hot.then_some(Background::Color(t::hover())),
                     text_color: t::text(),
                     border: border(Color::TRANSPARENT, 0.0, 6.0),
                     shadow: Shadow::default(),

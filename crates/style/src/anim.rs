@@ -4,7 +4,7 @@
 use crate::doc::Id;
 use crate::paint::{ALL_APROPS, AProp, AnimSpec, Ease, Fill, Stop, StopPos, Xf};
 use crate::props::Computed;
-use nocturne_core::customize::value::Color;
+use crate::value::Color;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};

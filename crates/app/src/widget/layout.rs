@@ -20,7 +20,7 @@ pub fn empty_state<'a, M: 'a>(icon: &str, title: &str, body: &str) -> Element<'a
         .style(|_| container::Style {
             background: Some(t::raised().into()),
             border: style::border(t::hairline_strong(), 1.0, 28.0),
-            shadow: t::SHADOW_RAISED,
+            shadow: t::shadow_raised(),
             ..Default::default()
         });
     container(
@@ -54,44 +54,13 @@ pub fn band<'a, M: 'a>(content: impl Into<Element<'a, M>>) -> Element<'a, M> {
 
 /// Section heading: bold title + muted paragraph on the left, mono annotation on the right.
 pub fn section<'a, M: 'a>(title: &str, body: &str, meta: String) -> Element<'a, M> {
-    section_with(
-        title,
-        body,
-        meta,
-        &t::typo(&Default::default(), 28.0, iced::font::Weight::Bold),
-        t::page_pad(),
-        true,
-        None,
-    )
-}
-
-/// [`section`] with the title's typography (`.row-title`) and the row's horizontal inset.
-/// `details` off keeps only the title; `extra` (the row arrows) sits at the right end.
-pub fn section_with<'a, M: 'a>(
-    title: &str,
-    body: &str,
-    meta: String,
-    title_t: &t::Typo,
-    inset: f32,
-    details: bool,
-    extra: Option<Element<'a, M>>,
-) -> Element<'a, M> {
-    if !details {
-        let mut r = row![title_t.text(title, t::text()), space().width(Length::Fill)]
-            .align_y(Alignment::Center)
-            .spacing(t::S6);
-        if let Some(x) = extra {
-            r = r.push(x);
-        }
-        return container(r)
-            .padding([0.0, inset])
-            .width(Length::Fill)
-            .into();
-    }
     container(
         row![
             column![
-                title_t.text(title, t::text()),
+                text(title.to_string())
+                    .size(t::TITLE)
+                    .font(t::bold())
+                    .color(t::text()),
                 container(
                     text(body.to_string())
                         .size(t::BODY)
@@ -104,11 +73,10 @@ pub fn section_with<'a, M: 'a>(
             space().width(Length::Fill),
             mono(meta),
         ]
-        .extend(extra)
         .align_y(Alignment::End)
         .spacing(t::S6),
     )
-    .padding([0.0, inset])
+    .padding([0.0, t::PAGE_PAD])
     .width(Length::Fill)
     .into()
 }

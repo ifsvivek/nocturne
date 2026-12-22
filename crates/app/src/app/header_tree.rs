@@ -1,10 +1,8 @@
-//! The shared header as an element tree for the theme engine (`nocturne-style`): the same pieces as `header.rs`, emitted with the stage-1 vocabulary as classes (`.header`, `.header-brand`, `.header-nav`, `.header-link`, `.header-icons`, `.header-search`) so a selector keeps matching. Controls that carry their own widget behaviour (history buttons with tooltips, the library menus with their pop-overs, the avatar, the icon buttons) are slots: real Iced elements hosted at the rectangle of their node.
-use super::header::link_icon;
+//! The shared header as an element tree for the element-tree renderer (`nocturne-style`): the same pieces as `header.rs`, emitted with classes (`.header`, `.header-brand`, `.header-nav`, `.header-link`, `.header-icons`, `.header-search`). Controls that carry their own widget behaviour (history buttons with tooltips, the library menus with their pop-overs, the avatar, the icon buttons) are slots: real Iced elements hosted at the rectangle of their node.
 use super::home::HRow;
 use super::message::Message;
 use super::{App, GLOBALS};
 use crate::theme as t;
-use nocturne_core::customize::HeaderAlign;
 use nocturne_core::unified::Link;
 use nocturne_style::{Doc, Id};
 use std::collections::HashMap;
@@ -24,7 +22,6 @@ pub enum Slot {
         active: bool,
         focused: bool,
     },
-    People,
     Filter,
     Avatar,
     /// The library page's Sort button, Filters button and one button of the view switch (poster, thumb, list), with their pop-overs.
@@ -33,12 +30,6 @@ pub enum Slot {
     View(nocturne_core::libview::ViewKind),
     /// The search overlay's query field.
     SearchInput,
-    /// The small icon in front of a header link (`--header-link-icons: on`).
-    Icon {
-        name: &'static str,
-        side: u16,
-        lit: bool,
-    },
 }
 
 /// What a tree builder produces besides the elements: what a click does, how focusable nodes map to the Home focus model, the images and the slots.
@@ -67,16 +58,9 @@ pub struct Tree {
     pub builders: nocturne_style::Builders,
     /// The library grid: its container and the card data its builder reads.
     pub grid: Option<super::browse_tree::GridRef>,
-    /// The hero carousel's nodes the app edits in place (the fading-out layer, the progress fill).
-    pub hero_fx: HeroFx,
+    /// The hero slide that is fading out (edited in place, so its transition runs).
+    pub hero_fade: Option<Id>,
     next_image: u32,
-}
-
-/// Nodes of Home's hero that change while the scene stays (so their transitions run).
-#[derive(Clone, Copy, Default)]
-pub struct HeroFx {
-    pub fade: Option<Id>,
-    pub progress: Option<Id>,
 }
 
 /// One picture node waiting for (or showing) pixels: the cache key of the real image and of its blurhash stand-in.
@@ -117,16 +101,9 @@ impl Tree {
             done: Default::default(),
             builders: nocturne_style::Builders::new(),
             grid: None,
-            hero_fx: HeroFx::default(),
+            hero_fade: None,
             next_image: 1,
         }
-    }
-
-    pub fn image(&mut self, h: iced::widget::image::Handle) -> u32 {
-        let id = self.next_image;
-        self.next_image += 1;
-        self.images.insert(id, h);
-        id
     }
 
     /// A picture node's id: its handle (when decoded) goes in `images`, and `key` (with the blurhash stand-in's key) is remembered so that `Hosted::image_arrived` can fill it in later.
@@ -191,9 +168,7 @@ impl App {
             .and_then(|p| p.home.as_deref())
             .filter(|h| h.layout().get(h.row) == Some(&HRow::Nav))
             .map(|h| h.col);
-        let hp = t::parts(None, None);
-        let icons = hp.header.link_icons == Some(true);
-        let hh = t::header_h();
+        let hh = t::HEADER_H;
         let d = &mut tree.doc;
         let header = d.add(
             parent,
@@ -210,18 +185,7 @@ impl App {
         let left = d.add(bar, "div.header-left");
         let brand = d.add(left, "div.header-brand");
         let mut slots: Vec<(Id, Slot)> = vec![];
-        let mut icon_slots: Vec<(Id, Slot)> = vec![];
-        if t::header_back()
-            && self
-                .stack
-                .last()
-                .is_some_and(|p| p.view == super::View::Detail)
-        {
-            let n = d.add(brand, "div.slot.header-back");
-            d.inline(n, "width: 40px; height: 40px; margin-right: 10px");
-            slots.push((n, Slot::Back));
-        }
-        if !crate::couch::on() && t::header_item(t::HeaderItem::History) {
+        if !crate::couch::on() {
             for (s, last) in [(Slot::Back, false), (Slot::Forward, true)] {
                 let n = d.add(brand, "div.slot");
                 d.inline(
@@ -235,23 +199,7 @@ impl App {
             }
         }
         // In a very narrow window the brand gives its room to the links (otherwise the strip is a few px wide and its chevron covers "Home").
-        if self.eng_width() < 640.0 {
-        } else if hp.header_brand.shown() {
-            let b = &hp.header_brand;
-            let ty = t::typo(
-                &nocturne_core::customize::Text {
-                    font_size: b.font_size,
-                    font_weight: b.font_weight,
-                    color: b.color,
-                    ..Default::default()
-                },
-                t::BODY_LG,
-                iced::font::Weight::Bold,
-            );
-            let n = d.add(brand, "div.header-name");
-            d.text(n, &self.brand_text(b));
-            d.inline(n, &ty.css());
-        } else {
+        if self.win.width >= 640.0 {
             let m = d.add(brand, "div.slot");
             d.inline(m, "width: 22px; height: 22px");
             slots.push((m, Slot::Mark));
@@ -259,14 +207,7 @@ impl App {
             d.text(n, "NOCTURNE");
             d.inline(n, &format!("font-size: {}", px(t::BODY)));
         }
-        let nav = d.add(
-            left,
-            if hp.header.align == Some(HeaderAlign::Center) {
-                "nav.header-nav.header-nav-center"
-            } else {
-                "nav.header-nav"
-            },
-        );
+        let nav = d.add(left, "nav.header-nav");
         tree.nav = Some(nav);
         // Chevrons and fades at the ends of the strip when links are hidden past them.
         d.attr(nav, "data-chevrons", "");
@@ -311,12 +252,7 @@ impl App {
             if msg.is_none() {
                 // The menus keep their pop-over: the whole link is a slot.
                 let which = link;
-                let ty = t::typo(&hp.header_link, t::BODY, iced::font::Weight::Medium);
-                let w = text_w(
-                    &self.nav_label(&which),
-                    ty.size(),
-                    hp.header_link.font_weight.unwrap_or(500),
-                ) + 2.0 * t::S3;
+                let w = text_w(&self.nav_label(&which), t::BODY, 500) + 2.0 * t::S3;
                 d.inline(
                     a,
                     &format!("height: {}; width: {}; padding: 0", px(hh), px(w)),
@@ -340,24 +276,8 @@ impl App {
                 tree.cell(a, (0, n));
                 continue;
             }
-            let ty = t::typo(&hp.header_link, t::BODY, iced::font::Weight::Medium);
-            if icons && let Some(name) = link_icon(&link, libs) {
-                // The icon is SVG: a slot, tinted like the hand-written link does (lit when active or focused).
-                let side = ty.size() + 3.0;
-                let i = d.add(a, "span.header-icon");
-                d.inline(i, &format!("width: {0}; height: {0}; flex: none", px(side)));
-                icon_slots.push((
-                    i,
-                    Slot::Icon {
-                        name,
-                        side: side.round() as u16,
-                        lit: active || focused,
-                    },
-                ));
-            }
             let l = d.add(a, "span.header-label");
             d.text(l, &label);
-            d.inline(l, &ty.css());
             d.add(a, "i.header-dot");
             if let Some(m) = msg {
                 tree.act(a, m);
@@ -374,11 +294,6 @@ impl App {
                 + 12.0;
             d.inline(n, &format!("width: {}; height: 32px", px(w.min(220.0))));
             slots.push((n, Slot::Filter));
-        }
-        if hp.header_icons.hidden == Some(false) {
-            let n = d.add(right, "div.slot.header-people");
-            d.inline(n, "width: 22px; height: 22px");
-            slots.push((n, Slot::People));
         }
         if self.requests_available() {
             let s = d.add(right, "a.header-requests");
@@ -404,7 +319,7 @@ impl App {
             tree.act(s, Message::Requests(super::requests::Msg::PageOpen));
             d = &mut tree.doc;
         }
-        // The NOCTURNE server's pages: the Requests button's look (themes style both through `a.header-requests`).
+        // The NOCTURNE server's pages: the Requests button's look.
         if let Some(tab) = self.ns.tabs().first().copied() {
             let s = d.add(right, "a.header-requests.header-server");
             d.focusable(s);
@@ -419,9 +334,8 @@ impl App {
             tree.act(s, Message::Servers(super::servers::Msg::Open(tab)));
             d = &mut tree.doc;
         }
-        if t::header_item(t::HeaderItem::Search) {
+        {
             let s = d.add(right, "a.header-search");
-            d.essential(s);
             d.focusable(s);
             d.attr(s, "title", "Search (Ctrl+K or /)");
             let l = d.add(s, "span.header-search-label");
@@ -432,13 +346,12 @@ impl App {
             tree.act(s, Message::OpenSearch);
             d = &mut tree.doc;
         }
-        if t::header_item(t::HeaderItem::Account) {
+        {
             let n = d.add(right, "div.slot.header-account");
             d.inline(n, "width: 32px; height: 32px");
-            d.essential(n);
             slots.push((n, Slot::Avatar));
         }
-        for (n, s) in slots.into_iter().chain(icon_slots) {
+        for (n, s) in slots {
             tree.slot(n, s);
         }
         header
@@ -456,7 +369,7 @@ pub fn dims(h: &iced::widget::image::Handle) -> (u32, u32) {
 /// Width of `s` as the real shaper measures it (for slots whose Iced element sizes itself).
 pub(super) fn text_w(s: &str, size: f32, weight: u16) -> f32 {
     use nocturne_style::{FontChoice, TextStyle};
-    crate::widget::styled_preview::shape(
+    crate::widget::styled::shape(
         s,
         &TextStyle {
             size,

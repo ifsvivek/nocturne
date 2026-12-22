@@ -521,7 +521,7 @@ impl App {
 }
 
 impl App {
-    /// The hand-written page (no theme engine, `NOCTURNE_ENGINE_UI=0` or a server's own layout): the agenda as plain rows with the same controls.
+    /// The hand-written page (no element-tree engine, or `NOCTURNE_ENGINE_UI=0`): the agenda as plain rows with the same controls.
     pub(super) fn cal_fallback(&self) -> iced::Element<'_, Message> {
         use crate::style;
         use crate::theme as t;
@@ -627,9 +627,9 @@ impl App {
             }
         }
         #[cfg(feature = "theme-engine")]
-        let top = self.eng_header_h();
+        let top = t::HEADER_H;
         #[cfg(not(feature = "theme-engine"))]
-        let top = t::header_h();
+        let top = t::HEADER_H;
         container(
             column![
                 text("Calendar").size(t::HEADING).font(t::bold()),
@@ -647,8 +647,8 @@ impl App {
         )
         .padding(iced::Padding {
             top: top + t::S8,
-            left: t::page_pad(),
-            right: t::page_pad(),
+            left: t::PAGE_PAD,
+            right: t::PAGE_PAD,
             bottom: t::S6,
         })
         .into()

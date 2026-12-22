@@ -251,8 +251,6 @@ impl Preview {
                 Outcome::FindSubs(_) => "find-subs".into(),
                 Outcome::Download(_) => "download".into(),
                 Outcome::Back => "back".into(),
-                #[cfg(feature = "theme-engine")]
-                Outcome::SafeLook => "safe-look".into(),
             };
             eprintln!("OUTCOME {what}");
         }
@@ -336,7 +334,7 @@ impl Preview {
             .width(iced::Length::Fill)
             .height(theme::HEADER_H + 29.0)
             .padding([20.0, theme::PAGE_PAD])
-            .style(crate::style::fill(theme::header_bg())),
+            .style(crate::style::fill(theme::frame())),
         ]
         .into()
     }

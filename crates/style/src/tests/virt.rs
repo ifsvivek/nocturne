@@ -34,7 +34,6 @@ fn build(d: &Doc, css: &str, b: &Builders, vp: (f32, f32)) -> Scene {
     Scene::build(
         d.clone(),
         Rc::new(Sheet::parse(css)),
-        Rc::new(Fonts::new()),
         vp,
         Interaction::default(),
         None,

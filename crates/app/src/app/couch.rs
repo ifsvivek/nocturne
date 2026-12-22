@@ -112,7 +112,7 @@ impl App {
                         .padding([2.0, t::S2])
                         .style(|_| container::Style {
                             background: Some(t::control().into()),
-                            border: border(t::edge(), 1.0, t::r_xs() + 3.0),
+                            border: border(t::edge(), 1.0, t::R_XS + 3.0),
                             ..Default::default()
                         }),
                     text(*label)

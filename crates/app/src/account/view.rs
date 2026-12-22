@@ -201,7 +201,7 @@ fn connect_screen(a: &Accounts, now: Instant) -> El<'_> {
                     background: if on {
                         Some(t::accent_tint().into())
                     } else if matches!(st, Status::Hovered) {
-                        Some(t::GLASS.into())
+                        Some(t::hover().into())
                     } else {
                         None
                     },

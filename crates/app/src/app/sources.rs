@@ -49,7 +49,6 @@ impl App {
             SrcAct::Close => self.src_open = false,
             SrcAct::AddServer => {
                 self.src_open = false;
-                self.th.open = false;
                 self.account_back = Some(AccountBack::Ready);
                 self.phase = Phase::Account;
                 let t = self.ensure_accounts();
@@ -270,7 +269,6 @@ impl App {
             // Every source is gone: back to the first-run choice.
             self.stack.clear();
             self.src_open = false;
-            self.th.open = false;
             self.settings_open = false;
             self.setup = None;
             tasks.push(self.start_onboarding(crate::onboarding::Mode::Fresh));
@@ -313,7 +311,7 @@ impl App {
         )
         .center(Length::Fill)
         .padding(Padding {
-            top: t::header_h(),
+            top: t::HEADER_H,
             ..Padding::ZERO
         })
         .into()
@@ -337,7 +335,7 @@ impl App {
         ))
         .center(38)
         .style(|_| container::Style {
-            background: Some(t::GLASS.into()),
+            background: Some(t::hover().into()),
             border: border(t::hairline_strong(), 1.0, 19.0),
             ..Default::default()
         });
@@ -353,8 +351,6 @@ impl App {
         .width(Length::Fill);
         if let Some(n) = self.ui_note(Some(id)) {
             who = who.push(text(n).size(t::CAPTION).color(t::warn()));
-        } else if let Some(h) = self.ui_default_hint(Some(id)) {
-            who = who.push(text(h).size(t::CAPTION).color(t::text_secondary()));
         }
         let status = container(
             row![
@@ -451,8 +447,6 @@ impl App {
         .width(Length::Fill);
         if let Some(n) = self.ui_note(None) {
             who = who.push(text(n).size(t::CAPTION).color(t::warn()));
-        } else if let Some(h) = self.ui_default_hint(None) {
-            who = who.push(text(h).size(t::CAPTION).color(t::text_secondary()));
         }
         let now = self.ui_choice_label(None, self.ui_current(None));
         row![
@@ -503,14 +497,14 @@ impl App {
             .padding(Padding {
                 top: t::S6,
                 bottom: t::S4,
-                left: t::page_pad(),
-                right: t::page_pad(),
+                left: t::PAGE_PAD,
+                right: t::PAGE_PAD,
             }),
         );
-        page = page.push(container(rule()).padding([0.0, t::page_pad()]));
+        page = page.push(container(rule()).padding([0.0, t::PAGE_PAD]));
         if !self.dev && self.catalog.slots.len() > 1 {
             page = page
-                .push(container(column![self.all_ui_row(), rule()]).padding([0.0, t::page_pad()]));
+                .push(container(column![self.all_ui_row(), rule()]).padding([0.0, t::PAGE_PAD]));
         }
         if self.catalog.slots.is_empty() {
             page = page.push(
@@ -519,15 +513,15 @@ impl App {
                         .size(t::BODY)
                         .color(t::text_secondary()),
                 )
-                .padding([t::S6, t::page_pad()]),
+                .padding([t::S6, t::PAGE_PAD]),
             );
         }
         for s in &self.catalog.slots {
             page = page
-                .push(container(column![self.source_row(s), rule()]).padding([0.0, t::page_pad()]));
+                .push(container(column![self.source_row(s), rule()]).padding([0.0, t::PAGE_PAD]));
         }
         scroll(page.padding(Padding {
-            top: t::header_h() + t::S8,
+            top: t::HEADER_H + t::S8,
             bottom: t::S8,
             ..Padding::ZERO
         }))
@@ -732,7 +726,7 @@ impl App {
             .height(Length::Fill)
             .align_x(Alignment::Center)
             .padding(Padding {
-                top: t::header_h() + t::S2,
+                top: t::HEADER_H + t::S2,
                 ..Padding::ZERO
             })
             .into(),
@@ -884,7 +878,7 @@ impl App {
             .height(Length::Fill)
             .align_x(Alignment::Center)
             .padding(Padding {
-                top: t::header_h() + t::S2,
+                top: t::HEADER_H + t::S2,
                 ..Padding::ZERO
             })
             .into(),

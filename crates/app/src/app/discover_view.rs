@@ -45,7 +45,7 @@ fn kind_word(k: Kind) -> &'static str {
 }
 
 fn pad<'a>(e: impl Into<El<'a>>) -> El<'a> {
-    container(e).padding([t::S2, t::page_pad()]).into()
+    container(e).padding([t::S2, t::PAGE_PAD]).into()
 }
 
 impl App {
@@ -321,7 +321,7 @@ impl App {
         }
         let w = &self.rq.disc.wish;
         if let Some(n) = self.srv_note() {
-            page = page.push(container(dim(n)).padding([t::S2, t::page_pad()]));
+            page = page.push(container(dim(n)).padding([t::S2, t::PAGE_PAD]));
         }
         if w.entries.is_empty() {
             return page.push(crate::widget::empty_state(
@@ -332,7 +332,7 @@ impl App {
         }
         for e in &w.entries {
             page = page
-                .push(container(column![self.native_row(e), rule()]).padding([0.0, t::page_pad()]));
+                .push(container(column![self.native_row(e), rule()]).padding([0.0, t::PAGE_PAD]));
         }
         page
     }
@@ -364,7 +364,7 @@ impl App {
                     .spacing(t::S3)
                     .align_y(Alignment::Center),
                 )
-                .padding([t::S3, t::page_pad()]),
+                .padding([t::S3, t::PAGE_PAD]),
             );
         }
         let list = &self.rq.disc.srv;
@@ -379,7 +379,7 @@ impl App {
         for r in list {
             page = page.push(
                 container(column![self.srv_row(r, me.as_deref()), rule()])
-                    .padding([0.0, t::page_pad()]),
+                    .padding([0.0, t::PAGE_PAD]),
             );
         }
         page

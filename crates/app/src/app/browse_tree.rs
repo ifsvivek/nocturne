@@ -1,5 +1,5 @@
-//! The library, collection and favourites pages as an element tree for the theme engine (`nocturne-style`). Classes follow the stage-1 vocabulary: the scope `.page-library`, `.card*` for the cells (the same `card_doc` as Home's strips), plus `.page-head`, `.tabs`, `.tab`, `.toolbar`, `.az-letter`, `.library-panel` and `.library-grid` for the page's own parts. The grid is the engine's virtual container: one prototype card gives the cell metrics, and the scene asks [`GridData`] for the card of each row that comes into view. Sort, Filters and the view switch are slots (their pop-overs are the hand-written ones). The list view and the name tabs (genres, studios) stay hand-written.
-use super::browse::{BMsg, Browse, Metrics, grid_look, metrics};
+//! The library, collection and favourites pages as an element tree for the element-tree renderer (`nocturne-style`). Classes: the scope `.page-library`, `.card*` for the cells (the same `card_doc` as Home's strips), plus `.page-head`, `.tabs`, `.tab`, `.toolbar`, `.az-letter`, `.library-panel` and `.library-grid` for the page's own parts. The grid is the engine's virtual container: one prototype card gives the cell metrics, and the scene asks [`GridData`] for the card of each row that comes into view. Sort, Filters and the view switch are slots (their pop-overs are the hand-written ones). The list view and the name tabs (genres, studios) stay hand-written.
+use super::browse::{BMsg, Browse, Metrics, metrics};
 use super::cells::{badge, caption, mark_for};
 use super::header_tree::{Slot, Tree, px, text_w};
 use super::home::Geo;
@@ -54,7 +54,6 @@ pub(super) fn blank_card(i: usize) -> CardIn {
         index: i,
         progress: None,
         badge: None,
-        subtitle: false,
         mark: None,
         fav: false,
         played: false,
@@ -67,7 +66,7 @@ pub(super) fn blank_card(i: usize) -> CardIn {
 }
 
 /// The page's tabs and its parts as the stamp of what the grid's cards are built from.
-fn stamp(br: &Browse, m: &Metrics, extra: (u32, u32, bool, bool, bool)) -> u64 {
+fn stamp(br: &Browse, m: &Metrics, extra: (u32, bool, bool)) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     (br.len(), br.epoch, br.prefs.view as u8).hash(&mut h);
     (m.w.to_bits(), m.h.to_bits(), m.cols, extra).hash(&mut h);
@@ -89,23 +88,13 @@ fn stamp(br: &Browse, m: &Metrics, extra: (u32, u32, bool, bool, bool)) -> u64 {
 
 /// The geometry of the library grid's cards: what `Geo` says for a Home strip, from the page's metrics.
 pub(super) fn grid_geo(m: &Metrics, view: ViewKind) -> Geo {
-    let look = grid_look();
     Geo {
-        art: look.art(if view == ViewKind::Landscape {
+        art: if view == ViewKind::Landscape {
             Art::Landscape
         } else {
             Art::Poster
-        }),
+        },
         dims: (m.w, m.h),
-        look,
-        grid: true,
-        cols: m.cols,
-        inset: t::page_pad(),
-        hidden: false,
-        title_t: t::typo(&Default::default(), 28.0, iced::font::Weight::Bold),
-        details: false,
-        framed: false,
-        arrows: Default::default(),
     }
 }
 
@@ -148,21 +137,10 @@ impl App {
         m: &Metrics,
         geo: Geo,
         old: Option<&Rc<RefCell<GridData>>>,
-        jf: bool,
     ) -> Rc<RefCell<GridData>> {
         let several = self.several_sources();
         let writes = self.hooks.can_write();
-        let st = stamp(
-            br,
-            m,
-            (
-                self.scale.to_bits(),
-                t::page_pad().to_bits(),
-                several,
-                writes,
-                jf,
-            ),
-        );
+        let st = stamp(br, m, (self.scale.to_bits(), several, writes));
         if let Some(o) = old {
             let mut d = o.borrow_mut();
             if d.stamp == st {
@@ -171,11 +149,7 @@ impl App {
                 return o.clone();
             }
         }
-        let art = geo.look.art(if br.prefs.view == ViewKind::Landscape {
-            Art::Landscape
-        } else {
-            Art::Poster
-        });
+        let art = geo.art;
         let mut waiting: HashMap<String, Vec<usize>> = HashMap::new();
         let cards = (0..br.len())
             .map(|idx| {
@@ -193,15 +167,10 @@ impl App {
                     pic_id: GRID_PIC + idx as u32,
                     key: Some((key, blur)),
                     title: md.title.clone(),
-                    meta: if jf {
-                        super::jf::second_line(md)
-                    } else {
-                        caption(md)
-                    },
+                    meta: caption(md),
                     index: idx,
                     progress: md.progress(),
                     badge: badge(md),
-                    subtitle: false,
                     mark: several
                         .then(|| mark_for(&self.catalog, md, copies))
                         .flatten(),
@@ -253,7 +222,7 @@ impl App {
         let m = metrics(self.win.width, self.settings.density.card(), view, false);
         let geo = grid_geo(&m, view);
         let n = br.len();
-        let pad = t::page_pad();
+        let pad = t::PAGE_PAD;
         let mut tree = Tree::screen("library");
         tree.doc.nodes[0].classes.push("page-library".into());
         tree.doc.attr(0, "data-page", &pid.to_string());
@@ -262,7 +231,7 @@ impl App {
             &format!(
                 "height: {}; padding-top: {}",
                 px(self.win.height),
-                px(t::header_h() + t::S8)
+                px(t::HEADER_H + t::S8)
             ),
         );
         let d = &mut tree.doc;
@@ -395,7 +364,7 @@ impl App {
             );
         } else {
             let grid = virtual_grid(d, panel, &geo, n);
-            let data = self.grid_data(br, &m, geo, old, false);
+            let data = self.grid_data(br, &m, geo, old);
             tree.builders.insert(grid, grid_builder(data.clone()));
             // Pictures that already arrived are in the cards: the new tree's table starts with them.
             for c in data.borrow().cards.iter().flatten() {
@@ -429,7 +398,7 @@ mod tests {
         let panel = d.add(0, "div.library-panel");
         d.inline(
             panel,
-            &format!("height: 600px; margin: 0 {}", px(t::page_pad())),
+            &format!("height: 600px; margin: 0 {}", px(t::PAGE_PAD)),
         );
         let grid = virtual_grid(&mut d, panel, &geo, count);
         let data = Rc::new(RefCell::new(GridData {
@@ -466,7 +435,7 @@ mod tests {
                 assert_eq!(row2[1] - a[1], m.row_h, "{view:?} {w}: row pitch");
                 let last = at(m.cols - 1);
                 assert!(
-                    s.item_node(m.cols).is_some() && last[0] + last[2] <= w - t::page_pad(),
+                    s.item_node(m.cols).is_some() && last[0] + last[2] <= w - t::PAGE_PAD,
                     "{view:?} {w}: {} columns fit",
                     m.cols
                 );

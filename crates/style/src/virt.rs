@@ -292,7 +292,6 @@ impl Scene {
             let env = Env {
                 doc: &self.doc,
                 styles: &self.st.styles,
-                fonts: &self.fonts,
                 virt: &self.virt,
             };
             let g = grid_for(&env, c, width, measure);

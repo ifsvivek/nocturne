@@ -41,7 +41,6 @@ struct UserDoc {
 #[serde(rename_all = "PascalCase", default)]
 pub struct Branding {
     pub login_disclaimer: Option<String>,
-    pub custom_css: Option<String>,
 }
 
 impl Client {
@@ -85,6 +84,6 @@ mod tests {
         assert_eq!(u.configuration.ordered_views, ["b", "a"]);
         assert!(u.configuration.hide_played_in_latest);
         let b: Branding = serde_json::from_str(r#"{"SplashscreenEnabled":false}"#).unwrap();
-        assert!(b.custom_css.is_none() && b.login_disclaimer.is_none());
+        assert!(b.login_disclaimer.is_none());
     }
 }

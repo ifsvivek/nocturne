@@ -34,7 +34,7 @@ impl Default for State {
             pressed: false,
             hot: Animation::new(false)
                 .easing(Easing::EaseOut)
-                .duration(crate::motion::dur(t::button().0)),
+                .duration(crate::motion::dur(t::HOVER)),
         }
     }
 }
@@ -242,10 +242,7 @@ impl<'a, M: Clone + 'a> Widget<M, iced::Theme, iced::Renderer> for Press<'a, M> 
             let hot = matches!(now_status, Status::Hovered | Status::Pressed);
             if state.hot.value() != hot {
                 // Re-read the motion preference so a Settings change applies to live buttons.
-                state.hot = state
-                    .hot
-                    .clone()
-                    .duration(crate::motion::dur(t::button().0));
+                state.hot = state.hot.clone().duration(crate::motion::dur(t::HOVER));
                 state.hot.go_mut(hot, *now);
             }
             if state.hot.is_animating(*now) {
@@ -305,19 +302,7 @@ impl<'a, M: Clone + 'a> Widget<M, iced::Theme, iced::Renderer> for Press<'a, M> 
                 )
             }
         };
-        let k = match t::button().1 {
-            Some(s) if s > 1.0 => state.hot.interpolate(1.0, s, Instant::now()),
-            _ => 1.0,
-        };
-        if k > 1.001 {
-            let c = bounds.center();
-            let tr = iced::Transformation::translate(c.x, c.y)
-                * iced::Transformation::scale(k)
-                * iced::Transformation::translate(-c.x, -c.y);
-            renderer.with_transformation(tr, draw);
-        } else {
-            draw(renderer);
-        }
+        draw(renderer);
     }
 
     fn mouse_interaction(

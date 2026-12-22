@@ -45,8 +45,6 @@ mod detail_tree;
 #[cfg(feature = "theme-engine")]
 mod engine;
 mod geom;
-#[cfg(feature = "theme-engine")]
-mod jf_detail;
 pub mod model;
 mod overlays;
 mod photo;
@@ -141,9 +139,6 @@ pub enum Outcome {
     /// "Download to this computer" for this server item (the root asks where to).
     Download(Media),
     Back,
-    /// The paint widget saw the safe-look chord (the root runs the same action as its Themes page).
-    #[cfg(feature = "theme-engine")]
-    SafeLook,
 }
 
 #[derive(Clone)]
@@ -274,26 +269,7 @@ pub struct Detail {
     expanded: nocturne_core::expand::Expanded,
     #[cfg(feature = "theme-engine")]
     eng: Option<Box<engine::Host>>,
-    /// The Theme Studio's marks and pick state for the scene (set by the app while the Studio is open).
-    #[cfg(feature = "theme-engine")]
-    pub studio: Option<crate::widget::styled::Probe>,
-    /// Jellyfin layout mode: the server's base sheet and the branding and theme text over it (`None`: NOCTURNE's own page).
-    #[cfg(feature = "theme-engine")]
-    jf: Option<(std::sync::Arc<String>, String)>,
-    /// Font families the theme and the server's web client brought (registered with this page's engine by name).
-    #[cfg(feature = "theme-engine")]
-    fams: Vec<String>,
 }
-
-/// Jellyfin layout mode is on for the page in view: set by the app before a detail page opens, so that the poster the layout shows is requested with the first batch.
-#[cfg(feature = "theme-engine")]
-pub(crate) static JF_MODE: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
-
-/// The web client's icon font is loaded for the page in view (else the layout draws plain glyphs for its icons).
-#[cfg(feature = "theme-engine")]
-pub(crate) static JF_ICONS: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
 
 pub fn pic_key(m: &Media, art: Art, w: u32) -> String {
     let extra = if art == Art::Chapter {
@@ -352,12 +328,6 @@ impl Detail {
             expanded: Default::default(),
             #[cfg(feature = "theme-engine")]
             eng: engine::enabled().then(|| Box::new(engine::Host::new())),
-            #[cfg(feature = "theme-engine")]
-            studio: None,
-            #[cfg(feature = "theme-engine")]
-            jf: None,
-            #[cfg(feature = "theme-engine")]
-            fams: vec![],
         };
         let t = d.load();
         #[cfg(feature = "theme-engine")]
@@ -702,12 +672,7 @@ impl Detail {
         if m.logo.is_some() {
             wants.push((m.clone(), Art::Logo, 800));
         }
-        // Jellyfin layout mode shows the poster of every item beside the title.
-        #[cfg(feature = "theme-engine")]
-        let jf = JF_MODE.load(Ordering::Relaxed) || self.jf.is_some();
-        #[cfg(not(feature = "theme-engine"))]
-        let jf = false;
-        if geom::about_poster(&m) || jf {
+        if geom::about_poster(&m) {
             wants.push((m.clone(), Art::Poster, 480));
         }
         if let Some(p) = &self.photo {

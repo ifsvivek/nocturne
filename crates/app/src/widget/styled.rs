@@ -1,4 +1,4 @@
-//! The paint widget of the theme engine (`nocturne-style`): it draws a laid-out [`Scene`] (backgrounds with layered gradients,
+//! The paint widget of the element-tree renderer (`nocturne-style`): it draws a laid-out [`Scene`] (backgrounds with layered gradients,
 //! per-side borders, per-corner radii, outer and inset shadows, opacity, text with shadow, tracking and ellipsis, images with
 //! `object-fit`, transforms, clipping, scroll offsets, culling) and hosts **slots**: real Iced elements (a `text_input`, the
 //! video hole, a virtualised list) placed at the Taffy rectangle of the element that carries the slot and drawn in tree order,
@@ -12,7 +12,7 @@ use iced::advanced::text::{Alignment, Renderer as _, Text};
 use iced::advanced::widget::{Operation, Tree, tree};
 use iced::advanced::{Clipboard, Renderer as _, Shell, Widget, mouse, overlay};
 use iced::border;
-use iced::font::{Family, Style as FontStyle, Weight};
+use iced::font::{Style as FontStyle, Weight};
 use iced::gradient::{self, Gradient};
 use iced::keyboard::{self, Key, key::Named};
 use iced::widget::image::Handle;
@@ -21,12 +21,10 @@ use iced::{
     Background, Border, Color, Degrees, Element, Event, Font, Length, Pixels, Point, Rectangle,
     Shadow, Size, Transformation, Vector, alignment, window,
 };
-use nocturne_core::customize::value::Color as Rgba;
 use nocturne_style::paint::{self, Fill};
 use nocturne_style::taffy::style::Display;
-use nocturne_style::{Dir, FontChoice, Id, Scene};
+use nocturne_style::{Color as Rgba, Dir, FontChoice, Id, Scene, TextStyle};
 use std::collections::HashMap;
-use std::sync::Mutex;
 use std::time::Instant;
 
 /// What the widget reports; the app maps it into its own message type.
@@ -48,8 +46,6 @@ pub enum StyledEvent {
     Resize(Size),
     /// Keyboard navigation the slots did not use (Tab, arrows, Enter or Space).
     Nav(Nav),
-    /// The safe-mode chord (`nocturne_style::SAFE_CHORD`) was pressed; handled before any slot sees the key.
-    SafeMode,
     /// A frame while the scene animates (give the time to `Scene::tick`).
     Frame(Instant),
 }
@@ -62,22 +58,6 @@ pub enum Nav {
     Activate,
 }
 
-/// An outline the Theme Studio draws over an element (pick mode): `selected` is the chosen one, the other the element under the pointer.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Mark {
-    pub node: Id,
-    pub label: Option<String>,
-    pub selected: bool,
-}
-
-/// What the Theme Studio asks of a scene hosted outside `app/engine_ui.rs` (the detail page, the player's bar): the outlines to draw, whether picking is on (hosted widgets are then inert) and the width the docked panel takes from the window.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Probe {
-    pub marks: Vec<Mark>,
-    pub pick: bool,
-    pub dock: f32,
-}
-
 pub struct Styled<'a, M> {
     scene: SceneRef<'a>,
     slots: Vec<Element<'a, M>>,
@@ -86,11 +66,8 @@ pub struct Styled<'a, M> {
     by_node: HashMap<Id, usize>,
     images: Option<&'a HashMap<u32, Handle>>,
     on_event: Box<dyn Fn(StyledEvent) -> M + 'a>,
-    /// Tab, arrows, Enter, Space and the safe-look chord are this widget's (default); off, the keyboard belongs to the page around it.
+    /// Tab, arrows, Enter and Space are this widget's (default); off, the keyboard belongs to the page around it.
     keys: bool,
-    marks: Vec<Mark>,
-    /// Hosted slot widgets get no events (the Studio's pick mode selects them instead).
-    inert: bool,
 }
 
 #[derive(Default)]
@@ -107,7 +84,7 @@ struct State {
 /// How long the pointer rests on an element with a `title` before its tooltip shows (the hand-written tooltips' delay).
 const TIP_DELAY: std::time::Duration = std::time::Duration::from_millis(500);
 
-/// A scrollbar the app asked for with `data-scrollbar` on a scroll container: `vertical` is always shown while the content overflows (like the hand-written grids' bar), `hover-x` is the quiet 4 px bar of a horizontal strip, shown while the pointer is over it. A theme cannot hide either (the app's decision, like focusability).
+/// A scrollbar the app asked for with `data-scrollbar` on a scroll container: `vertical` is always shown while the content overflows (like the hand-written grids' bar), `hover-x` is the quiet 4 px bar of a horizontal strip, shown while the pointer is over it.
 struct Bar {
     node: Id,
     vertical: bool,
@@ -152,8 +129,6 @@ impl<'a, M: 'a> Styled<'a, M> {
             images: None,
             on_event: Box::new(on_event),
             keys: true,
-            marks: vec![],
-            inert: false,
         }
     }
 
@@ -168,29 +143,9 @@ impl<'a, M: 'a> Styled<'a, M> {
         self
     }
 
-    /// Whether the widget takes the keyboard (Tab, arrows, Enter, Space, the safe-look chord). The player's controls leave it to the page.
+    /// Whether the widget takes the keyboard (Tab, arrows, Enter, Space). The player's controls leave it to the page.
     pub fn keys(mut self, on: bool) -> Self {
         self.keys = on;
-        self
-    }
-
-    /// Slot widgets stop taking events, so a click on one selects its element (the Theme Studio's pick mode).
-    pub fn inert(mut self, on: bool) -> Self {
-        self.inert = on;
-        self
-    }
-
-    /// Marks and inertness from a [`Probe`].
-    pub fn probe(self, p: Option<&Probe>) -> Self {
-        match p {
-            Some(p) => self.marks(p.marks.clone()).inert(p.pick),
-            None => self,
-        }
-    }
-
-    /// Outlines drawn over the scene (the Theme Studio's pick mode).
-    pub fn marks(mut self, marks: Vec<Mark>) -> Self {
-        self.marks = marks;
         self
     }
 
@@ -217,48 +172,47 @@ fn weight_of(w: u16) -> Weight {
     }
 }
 
-/// Iced wants a `'static` family name: names are interned (a bounded few; more fall back to the interface font).
-fn intern(name: &str) -> Option<&'static str> {
-    static NAMES: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
-    let mut v = NAMES.lock().ok()?;
-    if let Some(n) = v.iter().find(|n| **n == name) {
-        return Some(*n);
-    }
-    if v.len() >= 64 {
-        return None;
-    }
-    let leaked: &'static str = Box::leak(name.to_owned().into_boxed_str());
-    v.push(leaked);
-    Some(leaked)
-}
-
 /// The Iced font for a resolved text style (public so the app's measure function shapes with the same face).
 pub fn font_for(weight: u16, italic: bool, choice: &FontChoice) -> Font {
     let w = weight_of(weight);
     let mut f = match choice {
         FontChoice::Default => theme::font(w),
-        FontChoice::Serif => Font {
-            family: Family::Serif,
-            weight: w,
-            ..Font::DEFAULT
-        },
         FontChoice::Monospace => Font {
             weight: w,
             ..theme::MONO
-        },
-        FontChoice::Named(n) => match intern(n) {
-            Some(n) => Font {
-                family: Family::Name(n),
-                weight: w,
-                ..Font::DEFAULT
-            },
-            None => theme::font(w),
         },
     };
     if italic {
         f.style = FontStyle::Italic;
     }
     f
+}
+
+/// Plain ASCII text is shaped the way the hand-written pages' `text()` widgets shape it (Iced's basic shaping), so a label measures and lands on the same pixels; anything else (accents, emoji, scripts, the tracked labels' hair spaces) needs the advanced shaper.
+fn shaping_of(s: &str) -> Shaping {
+    if s.is_ascii() {
+        Shaping::Basic
+    } else {
+        Shaping::Advanced
+    }
+}
+
+/// The real text shaper (cosmic-text through Iced) as the engine's measure function; a [`nocturne_style::MeasureCache`] sits in front of it.
+pub fn shape(text: &str, st: &TextStyle, max: Option<f32>) -> (f32, f32) {
+    use iced::advanced::text::Paragraph as _;
+    let p = iced::advanced::graphics::text::Paragraph::with_text(Text {
+        content: text,
+        bounds: Size::new(max.unwrap_or(f32::INFINITY), f32::INFINITY),
+        size: Pixels(st.size),
+        line_height: LineHeight::Relative(st.line_height),
+        font: font_for(st.weight, st.italic, &st.font),
+        align_x: Alignment::Default,
+        align_y: alignment::Vertical::Top,
+        shaping: shaping_of(text),
+        wrapping: Wrapping::Word,
+    });
+    let b = p.min_bounds();
+    (b.width, b.height)
 }
 
 // ---- colours and shapes ----
@@ -284,64 +238,7 @@ fn gradient_bg(f: &Fill, w: f32, h: f32, opacity: f32) -> Option<Background> {
             }
             Some(Background::Gradient(Gradient::Linear(g)))
         }
-        // Drawn as an image by `draw_raster`.
-        Fill::Raster(_) => None,
     }
-}
-
-thread_local! {
-    /// Rasterised radial / repeating gradients by (gradient, size). Bounded; never rebuilt while the box keeps its size.
-    static RASTERS: std::cell::RefCell<HashMap<(u64, u32, u32), Handle>> = Default::default();
-}
-
-/// A radial or repeating gradient as an image layer. The raster is cached per box size; smooth (non-repeating) ones snap the size up to 32 px steps so a resize does not rasterise on every frame, and long edges are capped at 1600 px.
-fn draw_raster(
-    r: &mut iced::Renderer,
-    g: &paint::Raster,
-    rect: Rectangle,
-    rad: [f32; 4],
-    opacity: f32,
-    clip: Rectangle,
-) {
-    use iced::advanced::image::Renderer as _;
-    let Some(vis) = inter(clip, rect) else {
-        return;
-    };
-    let q = |v: f32| {
-        let v = if g.repeat {
-            v.round()
-        } else {
-            (v / 32.0).ceil() * 32.0
-        };
-        (v.max(1.0) as u32).min(1600)
-    };
-    let (bw, bh) = (q(rect.width), q(rect.height));
-    let h = RASTERS.with(|c| {
-        let mut c = c.borrow_mut();
-        if c.len() >= 32 && !c.contains_key(&(g.id, bw, bh)) {
-            c.clear();
-        }
-        c.entry((g.id, bw, bh))
-            .or_insert_with(|| {
-                let px = paint::rasterize(
-                    g,
-                    rect.width.max(1.0) * bw as f32 / rect.width.max(1.0),
-                    rect.height.max(1.0) * bh as f32 / rect.height.max(1.0),
-                    bw,
-                    bh,
-                );
-                Handle::from_rgba(bw, bh, px)
-            })
-            .clone()
-    });
-    r.draw_image(
-        iced::advanced::image::Image {
-            border_radius: radius(rad),
-            ..iced::advanced::image::Image::new(h).opacity(opacity)
-        },
-        rect,
-        vis,
-    );
 }
 
 fn radius(r: [f32; 4]) -> border::Radius {
@@ -390,11 +287,6 @@ fn layered_subtrees<M>(w: &Styled<'_, M>) -> Vec<bool> {
     has
 }
 
-/// The loaded background picture of node `n`.
-fn bg_pic(s: &Scene, n: Id) -> Option<std::sync::Arc<super::pics::Pic>> {
-    super::pics::get(s.style(n).pic_url.as_deref()?)
-}
-
 fn image_order<M>(w: &Styled<'_, M>) -> (Vec<u32>, Vec<u32>, usize) {
     let s: &Scene = &w.scene;
     let n = s.doc.len();
@@ -415,7 +307,7 @@ fn image_order<M>(w: &Styled<'_, M>) -> (Vec<u32>, Vec<u32>, usize) {
         }
         let node = &s.doc.nodes[i];
         let has_img = matches!((node.image, w.images), (Some(img), Some(images)) if images.contains_key(&img.id));
-        if has_img || (node.image.is_none() && bg_pic(s, i).is_some()) {
+        if has_img {
             count += 1;
         }
         stack.push((i, true));
@@ -456,7 +348,6 @@ impl<M> Styled<'_, M> {
         let draws_image = s.doc.nodes[n]
             .image
             .is_some_and(|i| self.images.is_some_and(|m| m.contains_key(&i.id)));
-        let draws_pic = !draws_image && bg_pic(s, n).is_some();
         let here = ps.k == lo;
         let eff = s.eff(n);
         let opacity = eff.opacity.unwrap_or(c.opacity);
@@ -491,9 +382,7 @@ impl<M> Styled<'_, M> {
                 // An image is its own pass; the text of a node is drawn with the quads before it.
                 if draws_image && ps.k == lo + 1 {
                     self.paint_content(r, n, rect, opacity, &eff, clip, true);
-                } else if draws_pic && ps.k == lo + 1 {
-                    self.paint_pic(r, n, rect, opacity, clip);
-                } else if here && !draws_pic || draws_pic && ps.k == lo + 2 {
+                } else if here {
                     self.paint_content(r, n, rect, opacity, &eff, clip, false);
                 }
             }
@@ -647,13 +536,7 @@ impl<M> Styled<'_, M> {
             );
         }
         let layers = eff.bg.as_ref().unwrap_or(&c.bg);
-        // Layers written above a loaded picture are drawn after it (`paint_pic`).
-        let above = if bg_pic(s, n).is_some() {
-            c.pic_above.min(layers.len())
-        } else {
-            0
-        };
-        for f in layers[above..].iter().rev() {
+        for f in layers.iter().rev() {
             if let Some(bg) = gradient_bg(f, rect.width, rect.height, opacity) {
                 r.fill_quad(
                     Quad {
@@ -769,66 +652,6 @@ impl<M> Styled<'_, M> {
         let _ = clip;
     }
 
-    /// The `url()` picture of the node's background: placed by `background-size`, `-position` and `-repeat`, clipped to the box.
-    fn paint_pic(
-        &self,
-        r: &mut iced::Renderer,
-        n: Id,
-        rect: Rectangle,
-        opacity: f32,
-        clip: Rectangle,
-    ) {
-        use iced::advanced::svg::Renderer as _;
-        let s: &Scene = &self.scene;
-        let c = s.style(n);
-        let (Some(p), Some(pic), Some(vis)) = (c.pic(), bg_pic(s, n), inter(clip, rect)) else {
-            return;
-        };
-        let (iw, ih) = match &pic.data {
-            super::pics::Data::Raster(_) => (pic.w as f32, pic.h as f32),
-            super::pics::Data::Vector(h) => {
-                let z = r.measure_svg(h);
-                (z.width as f32, z.height as f32)
-            }
-        };
-        let layers = s.eff(n).bg.clone();
-        let layers = layers.as_ref().unwrap_or(&c.bg);
-        for [x, y, w, h] in paint::pic_rects(&p, rect.width, rect.height, iw, ih, c.font_size) {
-            let at = Rectangle::new(Point::new(rect.x + x, rect.y + y), Size::new(w, h));
-            match &pic.data {
-                super::pics::Data::Raster(hd) => r.draw_image(
-                    iced::advanced::image::Image {
-                        border_radius: radius(c.radius),
-                        ..iced::advanced::image::Image::new(hd.clone()).opacity(opacity)
-                    },
-                    at,
-                    vis,
-                ),
-                super::pics::Data::Vector(hd) => r.draw_svg(
-                    iced::advanced::svg::Svg::new(hd.clone()).opacity(opacity),
-                    at,
-                    vis,
-                ),
-            }
-        }
-        for f in layers[..c.pic_above.min(layers.len())].iter().rev() {
-            if let Some(bg) = gradient_bg(f, rect.width, rect.height, opacity) {
-                r.fill_quad(
-                    Quad {
-                        bounds: rect,
-                        border: Border {
-                            radius: radius(c.radius),
-                            ..Border::default()
-                        },
-                        shadow: Shadow::default(),
-                        snap: false,
-                    },
-                    bg,
-                );
-            }
-        }
-    }
-
     /// Image and text.
     #[allow(clippy::too_many_arguments)]
     fn paint_content(
@@ -896,7 +719,7 @@ impl<M> Styled<'_, M> {
                        w: f32,
                        color: Color,
                        align: Alignment| {
-            let shaping = crate::widget::styled_preview::shaping_of(&content, &ts.font);
+            let shaping = shaping_of(&content);
             r.fill_text(
                 Text {
                     content,
@@ -994,7 +817,7 @@ impl<M> Styled<'_, M> {
                         font,
                         align_x: al,
                         align_y: alignment::Vertical::Top,
-                        shaping: crate::widget::styled_preview::shaping_of(&shown, &ts.font),
+                        shaping: shaping_of(&shown),
                         wrapping: if one_line {
                             Wrapping::None
                         } else {
@@ -1078,10 +901,10 @@ impl<M> Styled<'_, M> {
                 );
             }
         }
-        // The focus ring can never be removed by a theme; it may only be recoloured (`outline-color`, `--nocturne-focus`).
+        // The focus ring (`outline-color`, `--nocturne-focus`).
         let it = s.interaction;
         if it.focus == Some(n) && it.focus_visible {
-            let ring = c.outline_color.map_or(theme::ACCENT, |c| col(c, 1.0));
+            let ring = c.outline_color.map_or(theme::ring(), |c| col(c, 1.0));
             let w = 2.0;
             r.fill_quad(
                 Quad {
@@ -1210,94 +1033,6 @@ impl<M> Styled<'_, M> {
         None
     }
 
-    /// The Theme Studio's outlines: a box around the element and a label with its tag and classes.
-    fn paint_marks(&self, r: &mut iced::Renderer, b: Rectangle, vis: Rectangle) {
-        for mk in &self.marks {
-            if mk.node >= self.scene.doc.len() {
-                continue;
-            }
-            let sr = self.scene.screen_rect(mk.node);
-            let rect = Rectangle::new(
-                Point::new(b.x + sr[0], b.y + sr[1]),
-                Size::new(sr[2].max(2.0), sr[3].max(2.0)),
-            );
-            let ink = if mk.selected {
-                theme::accent()
-            } else {
-                theme::text()
-            };
-            r.with_layer(vis, |r| {
-                r.fill_quad(
-                    Quad {
-                        bounds: rect,
-                        border: Border {
-                            color: ink,
-                            width: if mk.selected { 2.0 } else { 1.0 },
-                            radius: border::radius(0.0),
-                        },
-                        shadow: Shadow::default(),
-                        snap: false,
-                    },
-                    Color {
-                        a: if mk.selected { 0.10 } else { 0.07 },
-                        ..ink
-                    },
-                );
-                let Some(label) = &mk.label else {
-                    return;
-                };
-                let ts = nocturne_style::TextStyle {
-                    size: theme::MICRO,
-                    weight: 400,
-                    italic: false,
-                    font: FontChoice::Monospace,
-                    line_height: 1.3,
-                    lines: None,
-                    letter_spacing: 0.0,
-                    ellipsis: false,
-                };
-                let (tw, th) = crate::widget::styled_preview::shape(label, &ts, None);
-                let (w, h) = (tw + 8.0, th + 4.0);
-                // Above the box when there is room, inside its top edge otherwise.
-                let y = if rect.y - h >= vis.y {
-                    rect.y - h
-                } else {
-                    rect.y
-                };
-                let x = rect.x.clamp(vis.x, (vis.x + vis.width - w).max(vis.x));
-                r.fill_quad(
-                    Quad {
-                        bounds: Rectangle::new(Point::new(x, y), Size::new(w, h)),
-                        border: Border::default(),
-                        shadow: Shadow::default(),
-                        snap: false,
-                    },
-                    ink,
-                );
-                r.fill_text(
-                    Text {
-                        content: label.clone(),
-                        bounds: Size::new(tw + 1.0, th),
-                        size: Pixels(ts.size),
-                        line_height: LineHeight::Relative(ts.line_height),
-                        font: font_for(400, false, &FontChoice::Monospace),
-                        align_x: Alignment::Left,
-                        align_y: alignment::Vertical::Top,
-                        shaping: Shaping::Advanced,
-                        wrapping: Wrapping::None,
-                    },
-                    Point::new(x + 4.0, y + 2.0),
-                    if mk.selected {
-                        theme::on_accent()
-                    } else {
-                        theme::frame()
-                    },
-                    vis,
-                );
-            });
-        }
-    }
-
     /// A small tooltip under the element (the look of the hand-written `tip`): drawn over everything in the window, so it can leave the scene's own box (a header is only as tall as its bar).
     fn paint_tip(&self, tree: &Tree, r: &mut iced::Renderer, b: Rectangle, window: Rectangle) {
         let st = tree.state.downcast_ref::<State>();
@@ -1317,7 +1052,7 @@ impl<M> Styled<'_, M> {
             letter_spacing: 0.0,
             ellipsis: false,
         };
-        let (tw, th) = crate::widget::styled_preview::shape(text, &ts, None);
+        let (tw, th) = crate::widget::styled::shape(text, &ts, None);
         let (padx, pady) = (theme::S2, theme::S1);
         let (w, h) = (tw + 2.0 * padx + 2.0, th + 2.0 * pady + 2.0);
         let rect = self.scene.screen_rect(n);
@@ -1332,7 +1067,7 @@ impl<M> Styled<'_, M> {
                     border: Border {
                         color: theme::hairline_strong(),
                         width: 1.0,
-                        radius: border::radius(theme::r_xs()),
+                        radius: border::radius(theme::R_XS),
                     },
                     shadow: Shadow::default(),
                     snap: false,
@@ -1610,28 +1345,15 @@ impl<M: Clone> Widget<M, iced::Theme, iced::Renderer> for Styled<'_, M> {
         viewport: &Rectangle,
     ) {
         let b = layout.bounds();
-        // The safe-mode chord comes before everything, slots included.
-        if let Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) = event
-            && self.keys
-            && modifiers.control()
-            && modifiers.shift()
-            && matches!(key.as_ref(), Key::Character("0" | ")"))
-        {
-            shell.publish((self.on_event)(StyledEvent::SafeMode));
-            shell.capture_event();
-            return;
-        }
         // Slots, topmost first.
         let st = tree.state.downcast_mut::<State>();
         let (hover, pressed, size) = (st.hover, st.pressed, st.size);
-        let inert = self.inert;
         for ((el, t), l) in self
             .slots
             .iter_mut()
             .zip(tree.children.iter_mut())
             .zip(layout.children())
             .rev()
-            .filter(|_| !inert)
         {
             el.as_widget_mut()
                 .update(t, event, l, cursor, renderer, clipboard, shell, viewport);
@@ -1813,7 +1535,6 @@ impl<M: Clone> Widget<M, iced::Theme, iced::Renderer> for Styled<'_, M> {
             .iter()
             .zip(&tree.children)
             .zip(layout.children())
-            .filter(|_| !self.inert)
             .map(|((el, t), l)| {
                 el.as_widget()
                     .mouse_interaction(t, l, cursor, viewport, renderer)
@@ -1881,7 +1602,6 @@ impl<M: Clone> Widget<M, iced::Theme, iced::Renderer> for Styled<'_, M> {
         self.paint_bars(tree, r, b, vis);
         self.paint_chevrons(r, b, cursor, vis);
         self.paint_tip(tree, r, b, *viewport);
-        self.paint_marks(r, b, vis);
         if stats_on() {
             eprintln!(
                 "engine: draw {} us ({} images, {} passes)",
@@ -1920,7 +1640,7 @@ impl<'a, M: Clone + 'a> From<Styled<'a, M>> for Element<'a, M> {
 #[cfg(test)]
 mod stale_state_tests {
     use super::*;
-    use nocturne_style::{Builders, Doc, Fonts, Interaction, Sheet, approx};
+    use nocturne_style::{Builders, Doc, Interaction, Sheet, approx};
     use std::rc::Rc;
 
     fn scene(n: usize) -> Scene {
@@ -1931,7 +1651,6 @@ mod stale_state_tests {
         Scene::build(
             d,
             Rc::new(Sheet::parse("div { height: 10px }")),
-            Rc::new(Fonts::new()),
             (100.0, 100.0),
             Interaction::default(),
             None,

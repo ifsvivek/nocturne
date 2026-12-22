@@ -11,7 +11,7 @@ use nocturne_core::source::{ConnectError, Media, Source, SourceId};
 use nocturne_jellyfin_user::Session;
 use std::time::Instant;
 
-/// Which of the engine's scenes an event belongs to: the whole Home page (header included), the header alone on other pages, the library page's body, or the search overlay. `Detail` and `Bar` (the player's controls) are hosted by their own modules; only the Theme Studio names them.
+/// Which of the engine's scenes an event belongs to: the whole Home page (header included), the header alone on other pages, the library page's body, or the search overlay.
 #[cfg(feature = "theme-engine")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Which {
@@ -19,8 +19,6 @@ pub enum Which {
     Header,
     Page,
     Search,
-    Detail,
-    Bar,
 }
 
 /// Which fan-out on the Home page an answer belongs to.
@@ -132,20 +130,10 @@ pub enum Message {
     Tick(Instant),
     Frame(Instant),
     Resized(Size),
-    /// An event of the theme engine's Home or header widget.
+    /// An event of the element-tree renderer's Home or header widget.
     #[cfg(feature = "theme-engine")]
     Eng(Which, crate::widget::styled::StyledEvent),
-    /// A picture a stylesheet's `url()` names arrived (or failed).
-    #[cfg(feature = "theme-engine")]
-    Pic(String, Option<std::sync::Arc<crate::widget::pics::Pic>>),
-    /// The Theme Studio's panel and pick mode.
-    #[cfg(feature = "theme-engine")]
-    Studio(super::studio::Msg),
-    /// The hero carousel of the engine's Home: previous (-1) or next (1) slide, a dot, the description's open state, and the facts the timer pauses on (window focus, a pressed pointer).
-    #[cfg(feature = "theme-engine")]
-    HeroStep(isize),
-    #[cfg(feature = "theme-engine")]
-    HeroGoto(usize),
+    /// The hero of the engine's Home: the description's open state, and the facts the timer pauses on (window focus, a pressed pointer).
     #[cfg(feature = "theme-engine")]
     HeroToggle,
     #[cfg(feature = "theme-engine")]
@@ -194,11 +182,8 @@ pub enum Message {
     Loaded(Handoff<super::catalog::Loaded>),
     /// One source's answer for Home page `pid` (libraries, continue watching, next up), to request `epoch`.
     Fan(u64, FanKind, u64, SourceId, Option<Vec<Media>>),
-    /// A server's own layout and branding (Server UI); `None` when the read failed.
+    /// A server's own layout (Server UI); `None` when the read failed.
     ServerUi(SourceId, Option<nocturne_core::server_ui::ServerUi>),
-    /// The icon font of a server's web client reached the text shaper.
-    #[cfg(feature = "theme-engine")]
-    JfFont(SourceId),
     /// The home-sections editor's save finished.
     SectionsSaved(SourceId, bool),
     /// One library's latest items on Home page `pid`: (pid, request epoch, source, library id, items).
@@ -260,7 +245,6 @@ pub enum Message {
     HomeScroll(f32, f32),
     HomeStrip(usize, f32),
     /// A row's arrow was pressed: strip index and direction (-1 back, 1 forward).
-    HomeStripPage(usize, f32),
     Browse(u64, super::browse::BMsg),
     Search(super::search::SMsg),
     /// The stored login of a server, to build its write hooks (played / favourite).
@@ -296,7 +280,6 @@ pub enum Message {
     Downloads(super::downloads::Msg),
     CycleFilter,
     OpenSources,
-    Themes(super::themes::Msg),
     /// Debug builds only (`NOCTURNE_KEYS=view-thumb@ms`): set the library view once the page in view has its first items; tries left. Unlike the `v` key it does not depend on the page being loaded when it fires.
     DebugView(nocturne_core::libview::ViewKind, u8),
     /// Debug builds only: a window capture for `NOCTURNE_SNAP`.

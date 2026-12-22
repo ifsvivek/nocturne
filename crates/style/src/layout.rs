@@ -3,15 +3,14 @@
 use crate::anim::{Anims, Eff};
 use crate::cascade::{Budget, Cx, Failure, Interaction, Styler, flags};
 use crate::doc::{Doc, Id};
-use crate::fonts::Fonts;
 use crate::props::{Computed, Ctx, Op, Transform};
 use crate::sheet::{Sheet, Val};
 use crate::text::{self, Block, Measure, TextStyle};
+use crate::value::Color;
 use crate::virt::{self, Builders};
 use crate::warn::{Kind, Report};
-use nocturne_core::customize::value::Color;
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use taffy::geometry::Size;
@@ -20,9 +19,6 @@ use taffy::style::{AvailableSpace, Dimension, Display, LengthPercentageAuto, Pos
 use taffy::{NodeId, TaffyTree};
 
 pub use crate::text::approx;
-
-/// Smallest an essential control can be made by a theme.
-pub const FLOOR_MIN_PX: f32 = 24.0;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Timing {
@@ -50,16 +46,15 @@ pub struct Scroll {
 pub struct Env<'a> {
     pub doc: &'a Doc,
     pub styles: &'a [Rc<Computed>],
-    pub fonts: &'a Fonts,
     pub virt: &'a virt::State,
 }
 
-pub fn text_style(c: &Computed, fonts: &Fonts) -> TextStyle {
+pub fn text_style(c: &Computed) -> TextStyle {
     TextStyle {
         size: c.font_size,
         weight: c.weight,
         italic: c.italic,
-        font: fonts.resolve(&c.family),
+        font: crate::fonts::resolve(&c.family),
         line_height: c.line_height_ratio(),
         lines: c.lines,
         letter_spacing: c.letter_spacing,
@@ -75,16 +70,9 @@ pub fn shown<'a>(text: &'a str, c: &Computed) -> Cow<'a, str> {
     }
 }
 
-/// The natural size of a replaced element: the app's image, or the picture an `img` shows through `content: url()` once it is loaded.
-fn natural(doc: &Doc, styles: &[Rc<Computed>], i: Id) -> Option<(u32, u32)> {
-    let node = &doc.nodes[i];
-    node.image.map(|m| (m.w, m.h)).or_else(|| {
-        if node.tag == "img" {
-            super::paint::pic_dims(styles[i].pic_url.as_deref()?)
-        } else {
-            None
-        }
-    })
+/// The natural size of a replaced element: the app's image.
+fn natural(doc: &Doc, i: Id) -> Option<(u32, u32)> {
+    doc.nodes[i].image.map(|m| (m.w, m.h))
 }
 
 fn node_measure(
@@ -95,7 +83,7 @@ fn node_measure(
     measure: &mut Measure,
 ) -> Size<f32> {
     let node = &env.doc.nodes[i];
-    if let Some((iw, ih)) = natural(env.doc, env.styles, i) {
+    if let Some((iw, ih)) = natural(env.doc, i) {
         let (iw, ih) = (iw.max(1) as f32, ih.max(1) as f32);
         // The sizes the style asks for are folded into the available space, not into `known`: read them from the style.
         let st = &env.styles[i].layout.size;
@@ -141,7 +129,7 @@ fn node_measure(
         AvailableSpace::MinContent => Some(0.0),
         AvailableSpace::MaxContent => None,
     };
-    let ts = text_style(c, env.fonts);
+    let ts = text_style(c);
     let t = shown(t, c);
     let (tw, th) = if ts.needs_block() {
         let b = text::block(&t, &ts, w, measure);
@@ -186,8 +174,7 @@ pub struct Scene {
     pub doc: Doc,
     pub sheet: Rc<Sheet>,
     pub(crate) st: Styler,
-    pub fonts: Rc<Fonts>,
-    fonts_gen: u32,
+
     pub viewport: (f32, f32),
     /// The box an absolutely positioned node is placed against when it is not its parent (the nearest positioned ancestor).
     cb: HashMap<Id, Id>,
@@ -207,7 +194,7 @@ pub struct Scene {
     blocks: HashMap<Id, Rc<Block>>,
     pub scroll: Scroll,
     pub anims: Anims,
-    /// Notes from the scene itself (essential floor, limits); [`Scene::warnings`] adds the sheet's and the cascade's.
+    /// Notes from the scene itself (limits); [`Scene::warnings`] adds the sheet's and the cascade's.
     pub report: Report,
     pub timing: Timing,
     tree: TaffyTree<Leaf>,
@@ -224,8 +211,6 @@ pub struct Scene {
     needs_layout: bool,
     touched: Vec<Id>,
     budget: Option<Duration>,
-    floor_min: HashSet<Id>,
-    floor_reported: HashSet<Id>,
     pub(crate) virt: virt::State,
     /// Nodes `0..base_len` are the app's tree plus generated leaves; the rest are virtual items.
     pub(crate) base_len: usize,
@@ -250,7 +235,6 @@ impl Scene {
     pub fn build(
         mut doc: Doc,
         sheet: Rc<Sheet>,
-        fonts: Rc<Fonts>,
         viewport: (f32, f32),
         it: Interaction,
         budget: Option<Duration>,
@@ -278,11 +262,9 @@ impl Scene {
             virt: virt::State::new(&doc, builders),
             base_len: n,
             real_len,
-            fonts_gen: fonts.generation(),
             doc,
             sheet,
             st,
-            fonts,
             viewport,
             cb: HashMap::new(),
             interaction: it,
@@ -308,8 +290,6 @@ impl Scene {
             needs_layout: true,
             touched: vec![],
             budget,
-            floor_min: HashSet::new(),
-            floor_reported: HashSet::new(),
         };
         let t1 = Instant::now();
         s.layout_all(measure);
@@ -326,7 +306,7 @@ impl Scene {
     }
 
     pub fn text_style(&self, i: Id) -> TextStyle {
-        text_style(&self.st.styles[i], &self.fonts)
+        text_style(&self.st.styles[i])
     }
 
     /// Lines of text that is placed by the engine (clamp, ellipsis, letter-spacing); `None` for text the renderer wraps.
@@ -405,13 +385,7 @@ impl Scene {
         if node.virt.is_some() {
             st.display = Display::Block;
         }
-        if self.floor_min.contains(&i) {
-            st.min_size = Size {
-                width: LengthPercentageAuto::length(FLOOR_MIN_PX),
-                height: LengthPercentageAuto::length(FLOOR_MIN_PX),
-            };
-        }
-        if let Some((iw, ih)) = natural(&self.doc, &self.st.styles, i)
+        if let Some((iw, ih)) = natural(&self.doc, i)
             && st.size.width == Dimension::auto()
             && st.size.height == Dimension::auto()
             && st.aspect_ratio.is_none()
@@ -632,13 +606,12 @@ impl Scene {
         let env = Env {
             doc: &self.doc,
             styles: &self.st.styles,
-            fonts: &self.fonts,
             virt: &self.virt,
         };
         run(&mut self.tree, self.vp_node, &env, measure);
     }
 
-    /// Lay out and collect rectangles; applies the essential floor (a second pass when a size had to be forced).
+    /// Lay out and collect rectangles (again when the virtual rows in view changed).
     pub(crate) fn layout_all(&mut self, measure: &mut Measure) {
         for _ in 0..4 {
             if self.tree_dirty || self.nodes.len() != self.doc.len() {
@@ -654,16 +627,11 @@ impl Scene {
             self.needs_layout = false;
             self.run_layout(measure);
             self.collect(measure);
-            let mut again = self.enforce_floor_sizes();
-            if self.sync_virtual(measure) {
-                again = true;
-            }
-            if !again {
+            if !self.sync_virtual(measure) {
                 break;
             }
             self.tree_dirty = true;
         }
-        self.nudge_essentials();
         self.clamp_scroll();
     }
 
@@ -736,7 +704,7 @@ impl Scene {
             let Some(t) = &self.doc.nodes[i].text else {
                 continue;
             };
-            let ts = text_style(c, &self.fonts);
+            let ts = text_style(c);
             if ts.needs_block() {
                 let [_, _, w, _] = self.rects[i];
                 let ins = self.insets[i];
@@ -748,94 +716,6 @@ impl Scene {
                 );
                 self.blocks.insert(i, Rc::new(b));
             }
-        }
-    }
-
-    /// Essential controls smaller than the floor get a minimum size (the caller lays out again).
-    fn enforce_floor_sizes(&mut self) -> bool {
-        if !self.sheet.has_user {
-            return false;
-        }
-        let mut again = false;
-        for i in 0..self.doc.len() {
-            if !self.doc.nodes[i].essential || self.is_hidden(i) {
-                continue;
-            }
-            let [_, _, w, h] = self.rects[i];
-            if (w < FLOOR_MIN_PX || h < FLOOR_MIN_PX) && self.floor_min.insert(i) {
-                self.floor_note(
-                    i,
-                    "made it smaller than 24 px; it was given a 24 px minimum",
-                );
-                again = true;
-            }
-        }
-        again
-    }
-
-    fn floor_note(&mut self, i: Id, what: &str) {
-        if self.floor_reported.insert(i) || what.contains("moved") {
-            let d = self.doc.describe(i);
-            self.report.add(
-                Kind::Floor,
-                format!("a rule {what} on `{d}`, an essential control"),
-            );
-        }
-    }
-
-    /// Essential controls that ended up (mostly) outside the window are moved to the nearest place where they are visible.
-    fn nudge_essentials(&mut self) {
-        let (vw, vh) = self.viewport;
-        let page_h = self.rects[0][3].max(vh);
-        for i in 0..self.doc.len() {
-            if !self.doc.nodes[i].essential || self.is_hidden(i) {
-                continue;
-            }
-            // Inside a clipping ancestor the position is the container's business.
-            let mut clipped = false;
-            let mut fixed = false;
-            let mut up = Some(i);
-            while let Some(a) = up {
-                let c = &self.st.styles[a];
-                if a != 0
-                    && a != i
-                    && (c.layout.overflow.x != taffy::style::Overflow::Visible
-                        || c.layout.overflow.y != taffy::style::Overflow::Visible)
-                {
-                    clipped = true;
-                }
-                fixed |= c.fixed;
-                up = self.doc.nodes[a].parent;
-            }
-            if clipped {
-                continue;
-            }
-            let [x, y, w, h] = self.rects[i];
-            let (ymax, yh) = if fixed { (vh, vh) } else { (page_h, page_h) };
-            let _ = yh;
-            let vis = |a: f32, len: f32, max: f32| -> f32 {
-                if len <= 0.0 {
-                    return 1.0;
-                }
-                ((a + len).min(max) - a.max(0.0)).max(0.0) / len
-            };
-            if vis(x, w, vw) * vis(y, h, ymax) >= 0.5 {
-                continue;
-            }
-            let fit =
-                |a: f32, len: f32, max: f32| -> f32 { a.clamp(0.0, (max - len).max(0.0)) - a };
-            let (dx, dy) = (fit(x, w, vw), fit(y, h, ymax));
-            self.shift_subtree(i, dx, dy);
-            self.floor_note(i, "moved it off screen; it was moved back into view");
-        }
-    }
-
-    fn shift_subtree(&mut self, i: Id, dx: f32, dy: f32) {
-        let mut stack = vec![i];
-        while let Some(n) = stack.pop() {
-            self.rects[n][0] += dx;
-            self.rects[n][1] += dy;
-            stack.extend(self.kids[n].iter().copied());
         }
     }
 
@@ -902,14 +782,6 @@ impl Scene {
         }
     }
 
-    /// A new font set (a family arrived, or the installed list changed): text is measured again.
-    pub fn set_fonts(&mut self, fonts: Rc<Fonts>, measure: &mut Measure) {
-        self.fonts = fonts;
-        self.fonts_gen = self.fonts.generation();
-        self.tree_dirty = true;
-        self.layout_all(measure);
-    }
-
     fn restyle_with(
         &mut self,
         f: &[u8],
@@ -950,12 +822,7 @@ impl Scene {
         if paint_lists && !self.tree_dirty {
             self.build_kids();
         }
-        if self.tree_dirty || self.needs_layout || self.fonts_gen != self.fonts.generation() {
-            if self.fonts_gen != self.fonts.generation() {
-                // New faces change every text measurement.
-                self.tree_dirty = true;
-            }
-            self.fonts_gen = self.fonts.generation();
+        if self.tree_dirty || self.needs_layout {
             self.layout_all(measure);
             up.relaid = true;
         }
@@ -983,7 +850,7 @@ impl Scene {
         Ok(())
     }
 
-    /// Start, keep or stop the `@keyframes` animation of each node (only opacity, transform and colour are animated; an essential control is never animated).
+    /// Start, keep or stop the `@keyframes` animation of each node (only opacity, transform and colour are animated).
     fn sync_runs(&mut self, ids: impl IntoIterator<Item = Id>, now: Instant) {
         if self.sheet.keyframes.is_empty() {
             return;
@@ -1009,10 +876,7 @@ impl Scene {
                 }
                 ok
             };
-            let spec = c
-                .anim
-                .as_ref()
-                .filter(|_| shown && !self.doc.nodes[id].essential);
+            let spec = c.anim.as_ref().filter(|_| shown);
             let kf = spec.and_then(|a| self.sheet.keyframes.get(&a.name).cloned());
             let spec = kf.as_ref().and(spec);
             let base = Eff {
@@ -1095,7 +959,6 @@ impl Scene {
                         // Virtual items are appended to their container's children beyond the app's own nodes.
                         && a.children.iter().filter(|&&k| k < self.real_len).eq(b.children.iter())
                         && a.focusable == b.focusable
-                        && a.essential == b.essential
                         && a.slot == b.slot
                         && a.image == b.image
                         && a.virt == b.virt

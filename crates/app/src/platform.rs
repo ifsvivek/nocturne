@@ -8,7 +8,7 @@ use iced::window::{
     self,
     raw_window_handle::{RawDisplayHandle, RawWindowHandle},
 };
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 /// What the window system gave the video surface to attach to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -215,6 +215,121 @@ fn kde_reduces(text: &str) -> bool {
     false
 }
 
+/// The desktop's colour scheme: 0 not known yet, 1 dark, 2 light.
+static SCHEME: AtomicU8 = AtomicU8::new(0);
+static SCHEME_CHANGED: AtomicBool = AtomicBool::new(false);
+
+fn set_scheme(light: bool) {
+    let new = 1 + u8::from(light);
+    if SCHEME.swap(new, Ordering::Relaxed) != new {
+        SCHEME_CHANGED.store(true, Ordering::Relaxed);
+    }
+}
+
+/// The desktop prefers light windows. Before the first answer (asked for at launch) this waits up to 200 ms once, so the window does not open in the wrong mode; a desktop that never answers counts as dark.
+pub fn system_light() -> bool {
+    for _ in 0..40 {
+        match SCHEME.load(Ordering::Relaxed) {
+            0 => std::thread::sleep(std::time::Duration::from_millis(5)),
+            v => return v == 2,
+        }
+    }
+    // Too slow: dark until the watcher says otherwise.
+    let _ = SCHEME.compare_exchange(0, 1, Ordering::Relaxed, Ordering::Relaxed);
+    false
+}
+
+/// The scheme changed since the last call: the look must be worked out again.
+pub fn scheme_changed() -> bool {
+    SCHEME_CHANGED.swap(false, Ordering::Relaxed)
+}
+
+// ponytail: Windows and macOS do not report their colour scheme yet; "System" is dark there.
+#[cfg(not(target_os = "linux"))]
+pub fn watch_color_scheme() {
+    set_scheme(false);
+}
+
+/// Read the desktop's colour scheme and follow its changes on a thread of its own (the settings portal over D-Bus; Iced's own detection cannot tell "no preference" from "no portal" and loses the value when a Wayland window opens).
+#[cfg(target_os = "linux")]
+pub fn watch_color_scheme() {
+    std::thread::spawn(|| {
+        if portal_scheme().is_err() {
+            set_scheme(prefers_light(None));
+        }
+    });
+}
+
+#[cfg(target_os = "linux")]
+fn portal_scheme() -> zbus::Result<()> {
+    use zbus::zvariant::OwnedValue;
+    const NS: &str = "org.freedesktop.appearance";
+    const KEY: &str = "color-scheme";
+    let bus = zbus::blocking::Connection::session()?;
+    let portal = zbus::blocking::Proxy::new(
+        &bus,
+        "org.freedesktop.portal.Desktop",
+        "/org/freedesktop/portal/desktop",
+        "org.freedesktop.portal.Settings",
+    )?;
+    // Listening starts before the read, so no change falls between them.
+    let changes = portal.receive_signal("SettingChanged")?;
+    let value: OwnedValue = portal
+        .call("ReadOne", &(NS, KEY))
+        .or_else(|_| portal.call("Read", &(NS, KEY)))?;
+    set_scheme(prefers_light(scheme_value(&value)));
+    for m in changes {
+        let body = m.body();
+        if let Ok((ns, key, v)) = body.deserialize::<(String, String, OwnedValue)>()
+            && ns == NS
+            && key == KEY
+        {
+            set_scheme(prefers_light(scheme_value(&v)));
+        }
+    }
+    Ok(())
+}
+
+/// The number in a portal answer (the older `Read` wraps it in a second variant).
+#[cfg(target_os = "linux")]
+fn scheme_value(v: &zbus::zvariant::Value<'_>) -> Option<u32> {
+    match v {
+        zbus::zvariant::Value::U32(n) => Some(*n),
+        zbus::zvariant::Value::Value(v) => scheme_value(v),
+        _ => None,
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn prefers_light(portal: Option<u32>) -> bool {
+    let gnome = std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|d| d.contains("GNOME"));
+    light_from(portal, std::env::var("GTK_THEME").ok(), gnome, || {
+        let o = std::process::Command::new("gsettings")
+            .args(["get", "org.gnome.desktop.interface", "gtk-theme"])
+            .output()
+            .ok()?;
+        o.status
+            .success()
+            .then(|| String::from_utf8_lossy(&o.stdout).into_owned())
+    })
+}
+
+/// The portal's word (1 dark, 2 light) counts first, then `GTK_THEME`, then the GTK theme setting. "No preference" is GNOME's name for its light style; elsewhere nothing said means the app's own default, dark.
+fn light_from(
+    portal: Option<u32>,
+    gtk_env: Option<String>,
+    gnome: bool,
+    gtk_setting: impl FnOnce() -> Option<String>,
+) -> bool {
+    let dark = |s: &str| s.to_ascii_lowercase().contains("dark");
+    match (portal, gtk_env.filter(|s| !s.is_empty())) {
+        (Some(1), _) => false,
+        (Some(2), _) => true,
+        (_, Some(t)) => !dark(&t),
+        _ => gnome && !gtk_setting().is_some_and(|t| dark(&t)),
+    }
+}
+
 static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
 
 /// Called first thing in `main`: the reference for the startup timing numbers.
@@ -242,6 +357,22 @@ mod tests {
         assert!(session_problem_in(|k| k == "WAYLAND_DISPLAY").is_none());
         assert!(session_problem_in(|k| k == "WAYLAND_SOCKET").is_none());
         assert!(session_problem_in(|_| true).is_none());
+    }
+
+    #[test]
+    fn the_colour_scheme_comes_from_the_portal_then_gtk() {
+        let set = |s: &str| Some(s.to_string());
+        let none = || None;
+        assert!(!light_from(Some(1), set("Adwaita"), true, none));
+        assert!(light_from(Some(2), set("Adwaita:dark"), false, none));
+        // No portal, or no preference.
+        for p in [None, Some(0)] {
+            assert!(light_from(p, set("Adwaita"), false, none));
+            assert!(!light_from(p, set("Adwaita:dark"), true, none));
+            assert!(light_from(p, None, true, || set("'Adwaita'")));
+            assert!(!light_from(p, None, true, || set("'Yaru-dark'")));
+            assert!(!light_from(p, set(""), false, none), "nothing said: dark");
+        }
     }
 
     #[test]

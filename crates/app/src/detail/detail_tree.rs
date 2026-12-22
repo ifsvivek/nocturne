@@ -1,4 +1,4 @@
-//! The detail page as an element tree for the theme engine (`nocturne-style`). The tree carries the vocabulary a theme can style: `.page-detail`, `.detail` (the hero) with `.detail-backdrop`, `.detail-logo`, `.detail-title`, `.detail-meta`, `.detail-genres`, `.detail-text`, `.detail-actions`, the buttons (`.button`, `.button-primary`, `.button-icon`), `.detail-facts`, `.detail-tags`, `.detail-about`, `.section` with `.section-title` (seasons, episodes, cast and crew, chapters, similar items), `.episode`, `.poster`, `.detail-info`, with data attributes (`data-kind`, `data-region`, `data-watched`, `data-expanded`, `data-section`). The default sheet (`crates/style/themes/default.css`) draws today's page from the `--nocturne-*` tokens; geometry that the hand-written page fixes (hero height, band heights, card sizes) comes from `geom` as inline styles, so both pages agree. Interactive leaves keep the page's own focus model: every focusable node maps to a `(DRow, index)` of `Focus`, so the arrows, Enter and the hover behave as before.
+//! The detail page as an element tree for the element-tree renderer (`nocturne-style`). Its classes: `.page-detail`, `.detail` (the hero) with `.detail-backdrop`, `.detail-logo`, `.detail-title`, `.detail-meta`, `.detail-genres`, `.detail-text`, `.detail-actions`, the buttons (`.button`, `.button-primary`, `.button-icon`), `.detail-facts`, `.detail-tags`, `.detail-about`, `.section` with `.section-title` (seasons, episodes, cast and crew, chapters, similar items), `.episode`, `.poster`, `.detail-info`, with data attributes (`data-kind`, `data-region`, `data-watched`, `data-expanded`, `data-section`). The default sheet (`crates/style/themes/default.css`) draws today's page from the `--nocturne-*` tokens; geometry that the hand-written page fixes (hero height, band heights, card sizes) comes from `geom` as inline styles, so both pages agree. Interactive leaves keep the page's own focus model: every focusable node maps to a `(DRow, index)` of `Focus`, so the arrows, Enter and the hover behave as before.
 use super::geom;
 use super::model::{self, DAct, DRow, Sec};
 use super::{Detail, Load, Msg, pic_key};
@@ -62,14 +62,6 @@ impl DTree {
     /// An `<img>` node of `class` under `parent` for `h`, `None` when the picture is not usable.
     pub(super) fn pic(&mut self, parent: Id, class: &str, h: &Handle) -> Id {
         self.pic_inner(parent, class, h)
-    }
-
-    /// Register a decoded picture for a node of a card built elsewhere; returns its id in the widget's image table.
-    pub(super) fn reg(&mut self, h: &Handle) -> u32 {
-        let id = self.next_image;
-        self.next_image += 1;
-        self.images.insert(id, h.clone());
-        id
     }
 
     fn pic_inner(&mut self, parent: Id, class: &str, h: &Handle) -> Id {
@@ -150,7 +142,7 @@ impl Detail {
         let mut t_ = DTree::new(kind_attr(m.kind));
         let full = self.full.as_ref().cloned().unwrap_or_default();
         t_.doc.add(0, "div.detail-top");
-        // The sizes the hand-written page fixes are tokens on the page, so a theme can change the rule that uses them.
+        // The sizes the hand-written page fixes are tokens on the page.
         t_.doc.inline(
             0,
             &format!(
@@ -243,20 +235,12 @@ impl Detail {
         let hero = t_.doc.add(0, "section.detail.detail-hero");
         t_.doc.attr(hero, "data-kind", kind_attr(m.kind));
         let art = geom::hero_art(m);
-        // Iced cannot blur an image: a theme's backdrop blur shows the item's blurhash stand-in.
         let (sharp, soft) = (self.img(m, art, 1920), self.blur(m, art));
-        let sharp = if t::backdrop_blur() > 0.0 && soft.is_some() {
-            None
-        } else {
-            sharp
-        };
         let a = t_.doc.add(hero, "div.detail-art");
         t_.doc.add(a, "div.detail-fill");
         match (sharp, soft) {
             (Some(i), _) | (None, Some(i)) => {
-                let i = t_.pic(a, "img.detail-backdrop", i);
-                t_.doc
-                    .inline(i, &format!("opacity: {}", t::backdrop_opacity()));
+                t_.pic(a, "img.detail-backdrop", i);
             }
             _ => {
                 t_.doc.add(a, "div.detail-backdrop.detail-backdrop-empty");
@@ -289,71 +273,11 @@ impl Detail {
             let l = t_.doc.add(mk, "div.detail-mark-label");
             t_.doc.text(l, &k.label);
         }
-        // The line of facts: kind, rating, year, runtime, certification; and the genres.
+        // Only the kind: the facts line below the hero has the year and the runtime, the tags have the genres.
         let chips = t_.doc.add(col, "div.detail-chips");
-        let meta = t_.doc.add(chips, "div.detail-meta");
-        // The text twice: tracked capitals (the default look) and plain, for themes that set the facts as a line of text (the default sheet hides the plain one and the rating's star).
-        let chip = |d: &mut Doc, parent: Id, class: &str, s: &str| {
-            let c = d.add(parent, class);
-            let l = d.add(c, "span.chip-label");
-            d.text(l, &tracked(s));
-            let (star, plain) = match s.strip_prefix('\u{2605}') {
-                Some(r) => (true, r.trim_start()),
-                None => (false, s),
-            };
-            if star {
-                let st = d.add(c, "span.chip-star");
-                d.text(st, "\u{2605}");
-            }
-            let mut cs = plain.chars();
-            let cap: String = cs
-                .next()
-                .map(|f| f.to_uppercase().chain(cs).collect())
-                .unwrap_or_default();
-            let p = d.add(c, "span.chip-plain");
-            d.text(p, &cap);
-        };
-        chip(
-            &mut t_.doc,
-            meta,
-            "div.chip.accent.detail-kind",
-            &m.kind_label(),
-        );
-        if let Some(r) = m.rating {
-            chip(
-                &mut t_.doc,
-                meta,
-                "div.chip.detail-rating",
-                &format!("\u{2605} {r:.1}"),
-            );
-        }
-        if let Some(y) = m.year {
-            chip(&mut t_.doc, meta, "div.chip.detail-year", &y.to_string());
-        }
-        if let Some(r) = m.runtime_min {
-            chip(
-                &mut t_.doc,
-                meta,
-                "div.chip.detail-runtime",
-                &fmt_runtime(r),
-            );
-        }
-        if let Some(c) = self
-            .full
-            .as_ref()
-            .and_then(|f| f.official_rating.as_deref())
-        {
-            chip(&mut t_.doc, meta, "div.chip.detail-cert", c);
-        }
-        let genres = t_.doc.add(chips, "div.detail-genres");
-        for gname in m.genres.iter().take(3) {
-            chip(&mut t_.doc, genres, "div.chip.detail-genre", gname);
-        }
-        // The parent's name above the title (the series of an episode); the eyebrow already says it, so the default sheet hides this line.
-        if let Some(parent) = m.series_name.as_deref().filter(|_| m.kind != Kind::Series) {
-            let n = t_.doc.add(col, "div.detail-parent");
-            t_.doc.text(n, parent);
-        }
+        let c = t_.doc.add(chips, "div.chip.accent.detail-kind");
+        let l = t_.doc.add(c, "span.chip-label");
+        t_.doc.text(l, &tracked(&m.kind_label()));
         // The title: the logo art when the item has one, else text.
         let size = (w / 26.0).clamp(40.0, 72.0);
         let logo = m
@@ -412,11 +336,9 @@ impl Detail {
     }
 
     fn title_node(&self, t_: &mut DTree, parent: Id, size: f32) {
-        let p = t::parts(Some(nocturne_core::customize::Page::Detail), None);
-        let ty = t::typo(&p.detail_title, size, iced::font::Weight::Bold).with_line(1.08);
         let n = t_.doc.add(parent, "div.detail-title");
         t_.doc.text(n, &self.media.title);
-        t_.doc.inline(n, &ty.css());
+        t_.doc.inline(n, &format!("font-size: {}", px(size)));
     }
 
     fn actions_nodes(&self, t_: &mut DTree, parent: Id) {
@@ -472,16 +394,6 @@ impl Detail {
         if m.kind == Kind::Book {
             let n = t_.doc.add(row, "div.detail-note-inline");
             t_.doc.text(n, "Not playable in NOCTURNE yet.");
-        }
-        // The chosen version as a line of its own for themes that show the track block (hidden by default: the Versions button says it).
-        if list.len() > 1
-            && let Some(v) = list.get(self.picked(&list))
-            && !v.detail.is_empty()
-        {
-            let tracks = t_.doc.add(parent, "div.detail-tracks");
-            let n = t_.doc.add(tracks, "div.detail-track");
-            t_.doc.attr(n, "data-track", "version");
-            t_.doc.text(n, &v.detail);
         }
     }
 
@@ -577,8 +489,7 @@ impl Detail {
                 self.blur(m, Art::Poster),
                 &m.title,
             );
-            t_.doc
-                .inline(p, &format!("border-radius: {}", px(t::r_xs())));
+            t_.doc.inline(p, &format!("border-radius: {}", px(t::R_XS)));
         }
         let left = t_.doc.add(band, "div.detail-about-col");
         if let Some(tag) = &f.tagline {
@@ -978,7 +889,7 @@ impl Detail {
         self.skeleton_row(
             t_,
             boxed,
-            t::page_pad(),
+            t::PAGE_PAD,
             cw + 25.0,
             geom::strip_h(s),
             "poster",

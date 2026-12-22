@@ -369,7 +369,7 @@ fn list_row<'a>(a: &Admin, i: usize, it: &Item, on: bool) -> El<'a> {
                 background: if on {
                     Some(t::accent_tint().into())
                 } else if matches!(s, Status::Hovered) {
-                    Some(t::GLASS.into())
+                    Some(t::hover().into())
                 } else {
                     None
                 },
@@ -467,7 +467,7 @@ fn list<'a>(a: &Admin, m: &Model) -> El<'a> {
                     .padding(t::S2)
                     .style(|_| iced::widget::container::Style {
                         background: Some(t::surface().into()),
-                        border: border(t::hairline(), 1.0, t::r_xs()),
+                        border: border(t::hairline(), 1.0, t::R_XS),
                         ..Default::default()
                     }),
             );
@@ -556,7 +556,7 @@ fn view_only_banner<'a>() -> El<'a> {
     .padding([t::S3, t::S4])
     .style(|_| iced::widget::container::Style {
         background: Some(t::accent_tint().into()),
-        border: border(t::hairline_strong(), 1.0, t::r_panel()),
+        border: border(t::hairline_strong(), 1.0, t::R_PANEL),
         ..Default::default()
     })
     .into()
@@ -712,7 +712,7 @@ fn dialog<'a>(a: &Admin) -> Option<El<'a>> {
                     t::hairline_strong()
                 },
                 1.0,
-                t::r_panel(),
+                t::R_PANEL,
             ),
             ..Default::default()
         });

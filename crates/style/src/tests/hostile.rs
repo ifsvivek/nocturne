@@ -158,7 +158,6 @@ fn restyle_over_budget_ends_in_a_failure_not_a_hang() {
     let r = Scene::build(
         d,
         Rc::new(Sheet::parse(".x { width: 1px }")),
-        Rc::new(Fonts::new()),
         (800.0, 600.0),
         Interaction::default(),
         Some(Duration::from_nanos(1)),

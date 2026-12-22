@@ -64,7 +64,6 @@ impl App {
         // Settings, Themes and Sources are drawn above the Admin page: step out of them first, or the header lights up Admin while they stay on screen.
         self.settings_open = false;
         self.src_open = false;
-        self.th.open = false;
         self.folders = None;
         self.menu = false;
         if self.adm.is_some() {

@@ -184,7 +184,7 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for Track<'_, M> {
                 c,
             );
         };
-        quad(b.x, b.width, y, th, t::PROGRESS_TRACK, true);
+        quad(b.x, b.width, y, th, t::track(), true);
         let fx = b.x + b.width * self.frac;
         if self.cache > self.frac {
             quad(
@@ -195,7 +195,7 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for Track<'_, M> {
                 // Buffered range: a thinner, lighter line so it never reads as playback progress.
                 Color {
                     a: 0.35,
-                    ..Color::WHITE
+                    ..t::on_picture().text
                 },
                 false,
             );

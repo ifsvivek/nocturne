@@ -98,7 +98,7 @@ pub fn screen(sp: &SyncPlay, win: Size) -> El<'_> {
                 .padding(t::S3)
                 .style(|_| iced::widget::container::Style {
                     background: None,
-                    border: border(t::hairline_strong(), 1.0, t::r_panel()),
+                    border: border(t::hairline_strong(), 1.0, t::R_PANEL),
                     ..Default::default()
                 })
                 .into(),
@@ -243,7 +243,7 @@ fn browse(sp: &SyncPlay, gate: Gate) -> El<'_> {
                             border: border(
                                 if sel { t::accent() } else { t::hairline() },
                                 1.0,
-                                t::r_panel(),
+                                t::R_PANEL,
                             ),
                             shadow: Shadow::default(),
                             snap: false,

@@ -7,10 +7,10 @@ use iced::{Alignment, Color, Element};
 use nocturne_core::catalog::{Slot, Status};
 use nocturne_core::profile::ProfileKind;
 
-/// Dot colour of a source status: calm blue when fine, amber when unreachable, red when signed out.
+/// Dot colour of a source status: green when fine, amber when unreachable, red when signed out.
 pub fn status_color(s: &Status) -> Color {
     match s {
-        Status::Online => t::accent_text(),
+        Status::Online => t::ok(),
         Status::Connecting | Status::Indexing { .. } => t::text_secondary(),
         Status::Offline { .. } => t::warn(),
         Status::SignedOut => t::danger(),

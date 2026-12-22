@@ -426,7 +426,7 @@ impl App {
                 container(space())
                     .width(Length::Fill)
                     .height(Length::Fill)
-                    .style(style::fill(iced::Color::from_rgba8(0x07, 0x08, 0x0c, 0.69))),
+                    .style(style::scrim),
             )
             .on_press(Message::Search(SMsg::Close))
             .into(),
@@ -453,7 +453,7 @@ pub(super) fn hit_row<'a>(content: El<'a>, on: bool, m: Message) -> El<'a> {
             background: if on {
                 Some(t::accent_tint().into())
             } else if matches!(s, Status::Hovered | Status::Pressed) {
-                Some(t::GLASS.into())
+                Some(t::hover().into())
             } else {
                 None
             },

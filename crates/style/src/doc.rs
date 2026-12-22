@@ -49,8 +49,6 @@ pub struct Node {
     pub depth: u16,
     /// The app decides what can take keyboard focus, never CSS.
     pub focusable: bool,
-    /// Back, search, settings, player controls: a theme cannot hide, fade, shrink or move these off screen.
-    pub essential: bool,
     /// A real Iced element is hosted at this node's rectangle (`widget/styled.rs`).
     pub slot: Option<u32>,
     /// A replaced element: an image the app draws (`widget/styled.rs`); the box is measured from its intrinsic size.
@@ -135,21 +133,6 @@ impl Doc {
 
     pub fn focusable(&mut self, n: Id) -> Id {
         self.nodes[n].focusable = true;
-        n
-    }
-
-    /// Mark an element the theme cannot take away; also exposes `[data-essential]` to selectors.
-    pub fn essential(&mut self, n: Id) -> Id {
-        self.nodes[n].essential = true;
-        if !self.nodes[n]
-            .attrs
-            .iter()
-            .any(|(k, _)| k == "data-essential")
-        {
-            self.nodes[n]
-                .attrs
-                .push(("data-essential".into(), String::new()));
-        }
         n
     }
 

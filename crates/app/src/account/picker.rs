@@ -90,7 +90,7 @@ pub fn view<'a, M: Clone + 'a>(
             .height(PIC - 4.0)
             .center(PIC - 4.0)
             .style(|_| iced::widget::container::Style {
-                background: Some(t::GLASS.into()),
+                background: Some(t::hover().into()),
                 border: border(t::NONE, 0.0, PIC / 2.0),
                 ..Default::default()
             })

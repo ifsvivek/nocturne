@@ -7,12 +7,15 @@ use crate::app::message::Message;
 use iced::futures::{SinkExt, Stream};
 use std::time::Duration;
 
-/// A message-free poll of the termination flag and the "another launch wants focus" flag.
+/// A message-free poll of the termination flag and the "another launch wants focus" flag, and of a change of the desktop's colour scheme.
 pub fn wakes() -> impl Stream<Item = ()> {
     iced::stream::channel(1, async |mut out| {
         loop {
             tokio::time::sleep(Duration::from_millis(500)).await;
-            if crate::platform::term_requested() || crate::single::activate_pending() {
+            if crate::platform::term_requested()
+                || crate::single::activate_pending()
+                || crate::platform::scheme_changed()
+            {
                 let _ = out.send(()).await;
             }
         }

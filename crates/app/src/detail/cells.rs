@@ -59,7 +59,7 @@ pub(super) fn tile<'a>(
             g(initial(title))
                 .font(t::MONO)
                 .size(28)
-                .color(t::INITIAL_TINT),
+                .color(t::initial_tint()),
         )
         .center(Length::Fill)
         .into(),
@@ -96,7 +96,7 @@ pub(super) struct Cell<'a> {
 /// Poster or still with its title and caption (home rows, strips).
 pub(super) fn poster_cell<'a>(c: Cell<'a>) -> El<'a> {
     let focused = c.focused;
-    let mut layers: Vec<El<'a>> = vec![tile(c.img, c.blur, c.title, t::r_card())];
+    let mut layers: Vec<El<'a>> = vec![tile(c.img, c.blur, c.title, t::R_CARD)];
     if !focused {
         layers.push(
             container(space())
@@ -239,7 +239,7 @@ pub(super) fn episode_card<'a>(
         meta.insert(meta.len().min(1), format!("\u{2605} {r:.1}"));
     }
     let mut layers: Vec<El<'a>> = vec![
-        tile(img, blur, &e.title, t::r_card()),
+        tile(img, blur, &e.title, t::R_CARD),
         container(
             container(g("\u{25B6}").size(16).color(t::on_accent()))
                 .width(44)
@@ -284,7 +284,7 @@ pub(super) fn episode_card<'a>(
     }
     let thumb = container(Stack::with_children(layers).width(w).height(h)).style(move |_| {
         container::Style {
-            border: border(if on { t::accent() } else { t::NONE }, 1.0, t::r_card()),
+            border: border(if on { t::accent() } else { t::NONE }, 1.0, t::R_CARD),
             ..Default::default()
         }
     });
@@ -362,7 +362,7 @@ pub(super) fn list_row<'a>(
         sub.push("watched \u{2713}".into());
     }
     sub.retain(|s| !s.is_empty());
-    let mut still: Vec<El<'a>> = vec![tile(img, blur, &e.title, t::r_card())];
+    let mut still: Vec<El<'a>> = vec![tile(img, blur, &e.title, t::R_CARD)];
     if let Some(p) = e.progress() {
         still.push(progress_over(p));
     }
@@ -396,13 +396,13 @@ pub(super) fn list_row<'a>(
     let r = Press::new(line)
         .width(Length::Fill)
         .height(super::geom::ROW_H)
-        .padding([t::S3, t::page_pad()])
+        .padding([t::S3, t::PAGE_PAD])
         .on_press(Msg::ListOpen(idx))
         .style(move |s| {
             let bg = if on {
                 Some(t::accent_tint())
             } else if matches!(s, Status::Hovered | Status::Pressed) {
-                Some(t::GLASS)
+                Some(t::hover())
             } else {
                 None
             };

@@ -75,6 +75,7 @@ fn run() -> iced::Result {
     platform::mark_start();
     theme::pick_family();
     platform::probe_motion_pref();
+    platform::watch_color_scheme();
     // Loading ~1000 system fonts takes a few hundred ms and would otherwise run after the window
     // and GPU are up; do it on a thread alongside them.
     std::thread::spawn(|| {
@@ -82,11 +83,6 @@ fn run() -> iced::Result {
         timing::mark("fonts loaded");
     });
     platform::install_term_handlers();
-    // Feature `theme-engine` only: the element-tree theme engine on a static Home screen (see widget/styled_preview.rs).
-    #[cfg(feature = "theme-engine")]
-    if std::env::var("NOCTURNE_PREVIEW").as_deref() == Ok("theme-engine") {
-        return widget::styled_preview::run();
-    }
     // Debug builds only: run the player page alone on a local file (see player/preview.rs).
     #[cfg(debug_assertions)]
     if std::env::var("NOCTURNE_PREVIEW").as_deref() == Ok("player") {
@@ -116,9 +112,6 @@ fn run() -> iced::Result {
     // Config (and .env) is read once, before any other thread exists. (Not for the player preview:
     // it never touches the configured server.)
     let cfg = nocturne_jellyfin::Config::load().ok();
-    // The saved global theme, before the first frame (and the only moment its font family is read).
-    let (th, lay) = nocturne_core::customize::Store::load().resolve_all(None);
-    theme::set(&th, &lay);
     let app = iced::application(move || App::boot(cfg.clone()), App::update, App::view)
         .title(App::title)
         .subscription(App::subscription)

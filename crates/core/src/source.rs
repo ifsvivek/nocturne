@@ -554,22 +554,12 @@ impl Source {
         self.media(self.client.libraries(&self.user).await)
     }
 
-    /// What the server's own UI is made of (home sections, library order, branding), for Server
-    /// UI mode. Branding is public and optional: without it only the CSS and disclaimer are empty.
+    /// What the server's own Home is made of (sections, library order), for Server UI mode.
     pub async fn server_ui(&self) -> Result<crate::server_ui::ServerUi, Failed> {
         let prefs = self.client.display_prefs(&self.user).await;
         let cfg = self.client.user_config(&self.user).await;
-        let branding = self.client.branding().await.unwrap_or_default();
         match (prefs, cfg) {
-            (Ok(p), Ok(c)) => {
-                let mut ui = crate::server_ui::ServerUi::new(&p, &c, &branding);
-                if let Some(w) = crate::webcss::fetch(&self.client, &self.scope).await {
-                    ui.web_css = Some(w.css.into());
-                    ui.web_font = w.font.map(|(f, b)| (f, b.into()));
-                    ui.plugins = w.plugins.map(Into::into);
-                }
-                Ok(ui)
-            }
+            (Ok(p), Ok(c)) => Ok(crate::server_ui::ServerUi::new(&p, &c)),
             _ => Err(Failed),
         }
     }

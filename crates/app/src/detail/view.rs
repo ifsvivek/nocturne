@@ -104,7 +104,7 @@ impl Detail {
         }
         if !full.info.is_empty() {
             page = page.push(band(
-                container(info_table(full)).padding([t::S8, t::page_pad()]),
+                container(info_table(full)).padding([t::S8, t::PAGE_PAD]),
             ));
         }
         page = page.push(space().height(t::S8 * 2.0));
@@ -124,19 +124,12 @@ impl Detail {
         let h = geom::hero_h(self.win);
         let w = self.win.width;
         let art = geom::hero_art(m);
-        // Iced cannot blur an image: a theme's backdrop blur shows the item's blurhash stand-in.
         let (sharp, soft) = (self.img(m, art, 1920), self.blur(m, art));
-        let sharp = if t::backdrop_blur() > 0.0 && soft.is_some() {
-            None
-        } else {
-            sharp
-        };
         let backdrop: El = match (sharp, soft) {
             (Some(i), _) | (None, Some(i)) => image(i.clone())
                 .width(Length::Fill)
                 .height(Length::Fill)
                 .content_fit(ContentFit::Cover)
-                .opacity(t::backdrop_opacity())
                 .into(),
             _ => cells::tile(None, None, "", 0.0),
         };
@@ -248,7 +241,7 @@ impl Detail {
                 .height(Length::Fill)
                 .align_y(Alignment::End)
                 .padding(Padding {
-                    left: t::page_pad(),
+                    left: t::PAGE_PAD,
                     bottom: t::S8,
                     ..Padding::ZERO
                 })
@@ -260,10 +253,11 @@ impl Detail {
     }
 
     fn title_text(&self, size: f32) -> El<'_> {
-        let p = t::parts(Some(nocturne_core::customize::Page::Detail), None);
-        t::typo(&p.detail_title, size, iced::font::Weight::Bold)
-            .with_line(1.08)
-            .text(&self.media.title, t::text())
+        text(&self.media.title)
+            .size(size)
+            .font(t::bold())
+            .line_height(1.08)
+            .color(t::on_picture().text)
             .into()
     }
 
@@ -366,7 +360,7 @@ impl Detail {
             line = line.push(mono(format!("{n} items")));
         }
         container(line)
-            .padding([0.0, t::page_pad()])
+            .padding([0.0, t::PAGE_PAD])
             .height(geom::FACTS_H)
             .center_y(geom::FACTS_H)
             .into()
@@ -390,7 +384,7 @@ impl Detail {
                             background: Some(Background::Color(if on {
                                 t::accent_tint()
                             } else {
-                                t::GLASS
+                                t::hover()
                             })),
                             text_color: if link {
                                 t::accent_text()
@@ -415,8 +409,8 @@ impl Detail {
         }
         container(row(r).spacing(t::S2).wrap().vertical_spacing(t::S2))
             .padding(Padding {
-                left: t::page_pad(),
-                right: t::page_pad(),
+                left: t::PAGE_PAD,
+                right: t::PAGE_PAD,
                 bottom: t::S4,
                 top: t::S3,
             })
@@ -441,13 +435,10 @@ impl Detail {
             .unwrap_or_else(|| "No description available.".into());
         left = left.push(
             container(
-                t::typo(
-                    &t::parts(Some(nocturne_core::customize::Page::Detail), None).detail_text,
-                    t::BODY_LG,
-                    iced::font::Weight::Normal,
-                )
-                .with_line(1.6)
-                .text(&overview, t::text_secondary()),
+                text(overview)
+                    .size(t::BODY_LG)
+                    .line_height(1.6)
+                    .color(t::text_secondary()),
             )
             .max_width(760),
         );
@@ -471,7 +462,7 @@ impl Detail {
                     self.img(m, Art::Poster, 480),
                     self.blur(m, Art::Poster),
                     &m.title,
-                    t::r_xs(),
+                    t::R_XS,
                 ))
                 .width(180)
                 .height(240),
@@ -479,7 +470,7 @@ impl Detail {
         }
         let h = geom::about_h(m, f, self.win.width);
         container(r.push(left).push(right))
-            .padding([t::S6, t::page_pad()])
+            .padding([t::S6, t::PAGE_PAD])
             .height(h)
             .clip(true)
             .into()
@@ -529,7 +520,7 @@ impl Detail {
                 }));
             }
             head = head.push(column![
-                container(tabs).padding([0.0, t::page_pad()]).height(36),
+                container(tabs).padding([0.0, t::PAGE_PAD]).height(36),
                 rule()
             ]);
         }
@@ -582,7 +573,7 @@ impl Detail {
                     }
                     page = page.push(
                         container(line)
-                            .padding([0.0, t::page_pad()])
+                            .padding([0.0, t::PAGE_PAD])
                             .height(geom::card_h(w)),
                     );
                 }
@@ -629,7 +620,7 @@ impl Detail {
         }
         // The first cell's picture lines up with the page margin (cells carry their own padding).
         let strip = scrollable(container(cells_row).padding(Padding {
-            left: t::page_pad() - t::S3,
+            left: t::PAGE_PAD - t::S3,
             ..Padding::ZERO
         }))
         .id(strip_id(s))
@@ -672,7 +663,7 @@ pub(super) fn info_table<'a>(f: &Full) -> El<'a> {
             tbl = tbl.push(rule()).push(stream_row(s));
         }
         d = d.push(container(tbl).style(|_| container::Style {
-            border: border(t::hairline(), 1.0, t::r_panel()),
+            border: border(t::hairline(), 1.0, t::R_PANEL),
             ..Default::default()
         }));
     }

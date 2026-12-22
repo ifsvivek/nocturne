@@ -1,21 +1,18 @@
-//! The detail page on the theme engine (feature `theme-engine`): owns the engine, the scene built from `detail_tree.rs` and its interaction state (hover, focus, scroll); builds the scene when the page's data changes (never per frame), and maps pointer and keyboard events to the page's own messages and keys, so the page keeps one focus model (`Focus`) whether it is drawn by the engine or by the hand-written widgets. `NOCTURNE_ENGINE_UI=0` shows the hand-written page.
+//! The detail page on the element-tree renderer (feature `theme-engine`): owns the engine, the scene built from `detail_tree.rs` and its interaction state (hover, focus, scroll); builds the scene when the page's data changes (never per frame), and maps pointer and keyboard events to the page's own messages and keys, so the page keeps one focus model (`Focus`) whether it is drawn by the engine or by the hand-written widgets. `NOCTURNE_ENGINE_UI=0` shows the hand-written page.
 use super::detail_tree::DTree;
 use super::model::DRow;
-use super::{Detail, Msg, Outcome};
+use super::{Detail, Msg};
+use crate::app::engine_ui::sheet_css;
 use crate::keys::Key;
-use crate::widget::styled::{Nav, Styled, StyledEvent};
-use crate::widget::styled_preview::shape;
+use crate::widget::styled::{Nav, Styled, StyledEvent, shape};
 use iced::{Element, Task};
 use nocturne_style::{Builders, Dir, Engine, Interaction, MeasureCache, Scene, TextStyle};
 use std::time::Instant;
 
 pub(super) struct Host {
     engine: Engine,
-    /// The sheet the engine was last built from (tokens of the active theme and the default rules).
+    /// The sheet the engine was last built from (tokens of the current look and the built-in rules).
     sheet: String,
-    user: Option<String>,
-    /// The base sheet's address and the text that went over it, when the layout mode built the user layer.
-    jf_key: Option<(usize, String)>,
     cache: MeasureCache,
     scene: Option<Scene>,
     tree: Option<DTree>,
@@ -32,18 +29,10 @@ pub(super) fn enabled() -> bool {
 
 impl Host {
     pub(super) fn new() -> Self {
-        let sheet = sheet();
-        let user = std::env::var("NOCTURNE_ENGINE_CSS")
-            .ok()
-            .filter(|_| cfg!(debug_assertions))
-            .and_then(|p| std::fs::read_to_string(p).ok());
-        let mut engine = Engine::new(&sheet);
-        engine.set_user_css(user.as_deref());
+        let sheet = sheet_css();
         Self {
-            engine,
+            engine: Engine::new(&sheet),
             sheet,
-            user,
-            jf_key: None,
             cache: MeasureCache::new(),
             scene: None,
             tree: None,
@@ -55,11 +44,6 @@ impl Host {
             on_toggle: false,
         }
     }
-}
-
-/// The app's sheet (tokens of the active theme, default rules, hover and focus rules) plus the page's own derived tokens.
-fn sheet() -> String {
-    crate::app::engine_ui::sheet_css()
 }
 
 fn warm() {
@@ -82,40 +66,9 @@ fn warm() {
 }
 
 impl Detail {
-    /// The user stylesheet of the active theme (layered over the default sheet), or none.
-    pub fn set_user_css(&mut self, css: Option<String>) {
-        let changed = match self.eng.as_mut() {
-            Some(h) if h.user != css => {
-                h.engine.set_user_css(css.as_deref());
-                h.user = css;
-                true
-            }
-            _ => false,
-        };
-        if changed {
-            self.eng_sync(false);
-        }
-    }
-
-    /// The fetched font families the page's text may name (the theme's web fonts, the web client's icon font).
-    pub fn set_fams(&mut self, fams: Vec<String>) {
-        if self.fams != fams {
-            self.fams = fams;
-            self.eng_sync(false);
-        }
-    }
-
-    /// Jellyfin layout mode for this page: the server's base sheet and the branding and theme text (`None` leaves the mode).
-    pub fn set_jf(&mut self, jf: Option<(std::sync::Arc<String>, String)>) {
-        let same = match (&self.jf, &jf) {
-            (Some((a, x)), Some((b, y))) => std::sync::Arc::ptr_eq(a, b) && x == y,
-            (None, None) => true,
-            _ => false,
-        };
-        if !same {
-            self.jf = jf;
-            self.eng_sync(false);
-        }
+    /// The look changed: draw the page with the new colours.
+    pub fn relook(&mut self) {
+        self.eng_sync(false);
     }
 
     /// Is the page drawn by the engine right now?
@@ -139,34 +92,12 @@ impl Detail {
     pub(super) fn eng_sync(&mut self, reveal: bool) {
         let Some(mut h) = self.eng.take() else { return };
         warm();
-        let jf = self.jf.is_some();
-        let sheet = if jf {
-            crate::app::jf::UA.to_string()
-        } else {
-            sheet()
-        };
+        let sheet = sheet_css();
         if sheet != h.sheet {
-            let safe = h.engine.safe_mode();
             h.engine = Engine::new(&sheet);
-            h.engine.set_safe_mode(safe);
-            h.engine.set_compat(!jf);
-            h.engine.set_user_css(h.user.as_deref());
-            h.jf_key = None;
             h.sheet = sheet;
         }
-        for f in &self.fams {
-            if !h.engine.fonts_mut().has(f) {
-                h.engine.fonts_mut().register(f);
-            }
-        }
-        if let Some((base, text)) = &self.jf {
-            let key = (std::sync::Arc::as_ptr(base) as usize, text.clone());
-            if h.jf_key.as_ref() != Some(&key) {
-                h.engine.set_user_css(Some(&format!("{base}\n{text}")));
-                h.jf_key = Some(key);
-            }
-        }
-        let tree = if jf { self.jf_tree() } else { self.tree() };
+        let tree = self.tree();
         let cell = self.focus_cell();
         let toggle = h.on_toggle.then_some(tree.toggle).flatten();
         h.on_toggle = toggle.is_some();
@@ -181,14 +112,10 @@ impl Detail {
             &Builders::new(),
             &mut |text, st, max| cache.measure(text, st, max, &mut shape),
         );
-        for n in h.engine.take_notices() {
-            eprintln!("engine: {n}");
-        }
         if let Some(sc) = keep {
             scene.scroll = sc;
             scene.clamp_scroll();
         }
-        crate::widget::pics::want_scene(&scene);
         // Debug aid (QA): `NOCTURNE_ENGINE_DUMP=detail` prints every node of the page with its box.
         if std::env::var("NOCTURNE_ENGINE_DUMP").as_deref() == Ok("detail") {
             for i in 0..scene.doc.len() {
@@ -355,10 +282,6 @@ impl Detail {
                 Task::none()
             }
             StyledEvent::Nav(nav) => self.eng_nav(nav),
-            StyledEvent::SafeMode => {
-                self.outcomes.push(Outcome::SafeLook);
-                Task::none()
-            }
             StyledEvent::Frame(now) => {
                 if let Some(sc) = self.eng.as_mut().and_then(|h| h.scene.as_mut()) {
                     sc.tick(now);
@@ -429,17 +352,7 @@ impl Detail {
     pub(super) fn eng_view(&self) -> Option<Element<'_, Msg>> {
         let h = self.eng.as_ref()?;
         let (scene, tree) = (h.scene.as_ref()?, h.tree.as_ref()?);
-        Some(
-            Styled::new(scene, Msg::Eng)
-                .images(&tree.images)
-                .probe(self.studio.as_ref())
-                .into(),
-        )
-    }
-
-    /// The built scene (for the Theme Studio's inspector).
-    pub fn eng_scene(&self) -> Option<&Scene> {
-        self.eng.as_ref()?.scene.as_ref()
+        Some(Styled::new(scene, Msg::Eng).images(&tree.images).into())
     }
 }
 
@@ -571,33 +484,5 @@ mod tests {
                 .toggle
                 .is_none()
         );
-    }
-
-    #[test]
-    fn tab_reaches_the_description_toggle_and_enter_opens_it() {
-        let mut d = page(&"word ".repeat(200));
-        // The default look keeps the toggle out of sight (and out of the tab order); a theme shows it.
-        d.set_user_css(Some(".detail-more { display: block }".into()));
-        // Actions are the first stops, then the toggle follows the visual order (it sits above the buttons).
-        for _ in 0..8 {
-            if d.eng.as_ref().unwrap().on_toggle {
-                break;
-            }
-            let _ = d.eng_nav(Nav::Next);
-        }
-        assert!(d.eng.as_ref().unwrap().on_toggle);
-        let _ = d.eng_nav(Nav::Activate);
-        assert!(d.expanded.is_open(&d.expand_key()));
-    }
-
-    #[test]
-    fn the_starters_apply_without_a_single_warning() {
-        for (name, css) in nocturne_style::STARTERS {
-            let mut d = page(&"word ".repeat(200));
-            d.set_user_css(Some((*css).into()));
-            let r = d.eng.as_ref().unwrap().scene.as_ref().unwrap().warnings();
-            assert!(r.is_empty(), "{name}: {r:?}");
-            assert_eq!(classes(&d, "detail-hero"), 1);
-        }
     }
 }
