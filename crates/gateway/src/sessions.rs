@@ -648,6 +648,15 @@ impl Hub {
         }
     }
 
+    /// Whether the token has an open socket.
+    pub fn online(&self, token_id: &str) -> bool {
+        self.natives
+            .lock()
+            .unwrap()
+            .get(token_id)
+            .is_some_and(Native::online)
+    }
+
     /// Mark the token active (a socket frame or a command arrived).
     pub fn touch(&self, token_id: &str) {
         if let Some(n) = self.natives.lock().unwrap().get_mut(token_id) {

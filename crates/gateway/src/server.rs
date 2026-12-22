@@ -162,6 +162,7 @@ pub fn build(state: &State) -> (Router, Vec<RouteInfo>) {
     let r = crate::collections::routes(r);
     let r = crate::sessions::routes(r);
     let r = crate::ws::routes(r);
+    let r = crate::syncplay::routes(r);
     let r = crate::web::routes(r);
     let (router, table) = r.finish();
     // Jellyfin routes ignore case (`/system/info/public` works against a real server and clients use it): the path is put into the registered spelling before routing.

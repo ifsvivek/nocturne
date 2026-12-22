@@ -50,6 +50,7 @@ pub mod sessions;
 pub mod state;
 pub mod stream;
 pub mod subtitles;
+pub mod syncplay;
 pub mod tls;
 pub mod transcode;
 pub mod trickplay;

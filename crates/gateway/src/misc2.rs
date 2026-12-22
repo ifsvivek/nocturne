@@ -1,7 +1,6 @@
 //! Small routes native clients call at start-up or on a detail page (docs/dev/PARITY.md row 30): time, media folders, the root folder, image infos, fonts, theme media, extra parts, instant mix, upcoming episodes, trailers and years.
 //! Item-bound lists are the server's own answer for an item of a server and an empty list for a local item. Nothing here transcodes or writes.
 //! Behaviour and API shapes follow the Jellyfin OpenAPI document; no code is taken from Jellyfin.
-use crate::auth::{iso, unix_now};
 use crate::idmap::{Gid, Member, key_merge};
 use crate::items::{self, client_token, json_out};
 use crate::lists::{Query, enc, encode_query};
@@ -25,8 +24,10 @@ fn empty_result() -> Value {
 }
 
 /// `GET /GetUtcTime`: clients use it to measure the clock offset.
+/// In milliseconds: SyncPlay clients align their players by it.
 async fn utc_time() -> Json<Value> {
-    let now = iso(unix_now());
+    use nocturne_jellyfin_user::syncplay::{format_utc, now_ms};
+    let now = format_utc(now_ms());
     Json(json!({"RequestReceptionTime": now, "ResponseTransmissionTime": now}))
 }
 
