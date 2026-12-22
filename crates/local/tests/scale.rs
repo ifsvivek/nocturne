@@ -12,7 +12,9 @@ fn run(shape: Shape, bound: Option<f64>) {
     let media = t.path().join("media");
     let data = t.path().join("data");
     let roots: Vec<PathBuf> = vec![media.clone()];
-    let (_, d) = timed(&format!("generate {} files", shape.files()), || make(&media, &shape));
+    let (_, d) = timed(&format!("generate {} files", shape.files()), || {
+        make(&media, &shape)
+    });
     let _ = d;
     let scan = |l: &mut Library| l.scan(&roots, &AtomicBool::new(false), |_| {}).unwrap();
 
@@ -29,7 +31,9 @@ fn run(shape: Shape, bound: Option<f64>) {
     for i in 0..50 {
         extra_movie(&media, i, "x");
     }
-    let (_, plus) = timed("rescan, 50 files added", || assert_eq!(scan(&mut lib).added, 50));
+    let (_, plus) = timed("rescan, 50 files added", || {
+        assert_eq!(scan(&mut lib).added, 50)
+    });
     drop(lib);
     let (lib, open) = timed("open index", || Library::open(&data).unwrap());
     let (movies, list) = timed("items(Movie)", || lib.items(Kind::Movie));
@@ -40,7 +44,9 @@ fn run(shape: Shape, bound: Option<f64>) {
     timed("recently_added(30)", || lib.recently_added(30));
     timed("libraries()", || lib.libraries());
     timed("thumb_jobs()", || lib.thumb_jobs());
-    timed("episodes(show 0, season 1)", || lib.episodes(&scale::show_name(0), 1));
+    timed("episodes(show 0, season 1)", || {
+        lib.episodes(&scale::show_name(0), 1)
+    });
     println!("SCALE peak RSS {} MiB", peak_rss_mib());
     if let Some(k) = bound {
         let ms = |d: Duration| d.as_secs_f64() * 1000.0;

@@ -186,3 +186,29 @@ Limits of the check, for the DTO track:
 - Jellyfin's spec marks very few properties `required` (only UserItemDataDto, UserPolicy and CastReceiverApplication have any); strictness comes from non-nullable types, so the check also flags `null` for a non-nullable property and any wrong JSON type, including a float where an integer is expected.
 - Answers the fixture cannot produce are not covered: `/Items/{id}/Images` (ImageInfo) yielded no sample, `Chapters`, `People`, `Trickplay` and `MediaStreams` are checked only where the local DTO emits them, and proxied items carry the upstream server's fields unchanged. When G2 adds fields, the same rig checks them at once; a new violation fails the test.
 - Maps (`ImageTags`, `ImageBlurHashes`, `ProviderIds`) are checked as plain objects, not per value.
+
+## Performance findings
+
+Measured 2026-12-23 on the generated scale fixture (152,000 files: 8,000 films, 1,500 shows of 8 seasons of 12 episodes; release build, `server2`; method and the rest in [PERFORMANCE.md](PERFORMANCE.md)). The local crate and the server were fixed; the hot spots below are in the gateway and the app's source, which were not touched.
+
+Cost of one call of each library query after the fixes (every one of them builds the views of the whole library, so a handler that calls one per item, per season or per show multiplies it):
+
+| Call | One call | Called per |
+|---|---|---|
+| `Library::items(kind)`, `recently_added`, `libraries()` | 0.10 to 0.16 s | request |
+| `Library::series()` | 0.22 s | request |
+| `Library::season_rows()` | 0.27 s | request (once per list, fine) |
+| `Library::search(term)` | 0.28 s | request |
+| `Library::episodes(show, season)` / `seasons(show)` | 0.18 s | show or season |
+| `Library::season_poster(show, season)` | one `make_view` per indexed file, about 0.15 to 0.3 s (not timed separately) | season |
+| `Library::series_nfo(show)` / `season_nfo(show, season)` | one pass (`live()`), about 0.15 to 0.2 s (not timed separately) | show or season |
+
+Hot spots by file (suggested fix after each):
+
+- `crates/core/src/local.rs:520`, `:524`: a series lookup by id is `lib.series().into_iter().find(...)` followed by `lib.seasons(show)`: two library passes for one series. Fix: a `Library::series_of(show)` that builds one series from its own episodes, and `seasons` from that.
+- `crates/core/src/local.rs:124`, `:493`, `:509`, `:613-616`, `:747-752`: `episodes(show, season)` and `season_poster(show, n)` per season and per request. A show of 8 seasons costs 8 to 16 passes (1.5 to 3 s on a library of this size). Fix: ask `Library::series_episodes()` once per request and cut it, or add `episodes_of(show)` returning every season (one pass over the one show's files by the folded name).
+- `crates/core/src/local.rs:537`: `recently_added(usize::MAX)` sorts and builds every view for a "latest" list that shows 20. Fix: `recently_added(n)` already truncates; ask for `n`, not for everything.
+- `crates/gateway/src/local_dto.rs:1196-1204`: `lib.episodes(show, n)` once per season while listing a series' episodes; `:1430`: `season_poster` once per season; `:82` and `:437`: `lib.series()` per request. Fix as above, and keep the `season_rows` map (one pass per list) that `local_dto.rs:36` already builds for the season lists.
+- `crates/gateway/src/local_people.rs:115`: `lib.series().iter().find_map(...)` per person lookup. Fix: look the series up by its show folder, not through the full list.
+- A cache of the views behind a generation counter (rebuilt when the index, the overrides or the online store change, not on every request) would make all of these O(1); the library has the pieces (`derive()` is the one place that runs after every change to the items) but the online store and the overrides also change what a view shows, so each of their writers would have to bump the counter. Not done here.
+- The gateway's own tests (`a_list_does_not_walk_the_library_per_item`, 10,000 episodes) count walks, which is right; add the same counter to a season list and a person lookup.

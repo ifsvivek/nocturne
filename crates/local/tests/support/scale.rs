@@ -4,17 +4,53 @@
 use std::{fs, path::Path};
 
 const ADJ: [&str; 40] = [
-    "Silent", "Crimson", "Hidden", "Last", "Broken", "Golden", "Distant", "Burning", "Frozen", "Lost",
-    "Midnight", "Savage", "Gentle", "Hollow", "Electric", "Paper", "Iron", "Velvet", "Wild", "Pale",
-    "Rising", "Fallen", "Secret", "Endless", "Quiet", "Bitter", "Bright", "Dark", "Lonely", "Sacred",
-    "Stolen", "Wicked", "Tender", "Restless", "Scarlet", "Silver", "Winter", "Summer", "Autumn", "Neon",
+    "Silent", "Crimson", "Hidden", "Last", "Broken", "Golden", "Distant", "Burning", "Frozen",
+    "Lost", "Midnight", "Savage", "Gentle", "Hollow", "Electric", "Paper", "Iron", "Velvet",
+    "Wild", "Pale", "Rising", "Fallen", "Secret", "Endless", "Quiet", "Bitter", "Bright", "Dark",
+    "Lonely", "Sacred", "Stolen", "Wicked", "Tender", "Restless", "Scarlet", "Silver", "Winter",
+    "Summer", "Autumn", "Neon",
 ];
 const NOUN: [&str; 40] = [
-    "River", "Garden", "Empire", "Harbor", "Mirror", "Kingdom", "Letter", "Winter", "Shadow", "Island",
-    "Highway", "Orchard", "Station", "Lantern", "Horizon", "Compass", "Cathedral", "Voyage", "Thunder",
-    "Whisper", "Frontier", "Archive", "Carnival", "Fortress", "Meadow", "Promise", "Signal", "Tide",
-    "Vessel", "Witness", "Anthem", "Bridge", "Canyon", "Dynasty", "Echo", "Forest", "Glacier", "Hotel",
-    "Jungle", "Library",
+    "River",
+    "Garden",
+    "Empire",
+    "Harbor",
+    "Mirror",
+    "Kingdom",
+    "Letter",
+    "Winter",
+    "Shadow",
+    "Island",
+    "Highway",
+    "Orchard",
+    "Station",
+    "Lantern",
+    "Horizon",
+    "Compass",
+    "Cathedral",
+    "Voyage",
+    "Thunder",
+    "Whisper",
+    "Frontier",
+    "Archive",
+    "Carnival",
+    "Fortress",
+    "Meadow",
+    "Promise",
+    "Signal",
+    "Tide",
+    "Vessel",
+    "Witness",
+    "Anthem",
+    "Bridge",
+    "Canyon",
+    "Dynasty",
+    "Echo",
+    "Forest",
+    "Glacier",
+    "Hotel",
+    "Jungle",
+    "Library",
 ];
 const TAIL: [&str; 5] = ["", " Returns", " Rising", " Origins", " Legacy"];
 
@@ -29,11 +65,26 @@ pub struct Shape {
 
 impl Shape {
     /// The target: 8,000 films and 1,500 shows of 8 seasons of 12 episodes (about 153,000 files).
-    pub const FULL: Shape = Shape { movies: 8000, shows: 1500, seasons: 8, episodes: 12 };
+    pub const FULL: Shape = Shape {
+        movies: 8000,
+        shows: 1500,
+        seasons: 8,
+        episodes: 12,
+    };
     /// A tenth of it, for runs that must stay short.
-    pub const TENTH: Shape = Shape { movies: 800, shows: 150, seasons: 8, episodes: 12 };
+    pub const TENTH: Shape = Shape {
+        movies: 800,
+        shows: 150,
+        seasons: 8,
+        episodes: 12,
+    };
     /// About 3,000 files, small enough for the normal test gate.
-    pub const SMALL: Shape = Shape { movies: 1000, shows: 50, seasons: 5, episodes: 8 };
+    pub const SMALL: Shape = Shape {
+        movies: 1000,
+        shows: 50,
+        seasons: 5,
+        episodes: 8,
+    };
 
     pub fn files(&self) -> usize {
         self.movies + self.shows * self.seasons * self.episodes
@@ -50,7 +101,12 @@ impl Shape {
 }
 
 pub fn movie_name(i: usize) -> String {
-    format!("{} {}{}", ADJ[i % 40], NOUN[(i / 40) % 40], TAIL[(i / 1600) % 5])
+    format!(
+        "{} {}{}",
+        ADJ[i % 40],
+        NOUN[(i / 40) % 40],
+        TAIL[(i / 1600) % 5]
+    )
 }
 
 pub fn movie_year(i: usize) -> u16 {
@@ -58,7 +114,12 @@ pub fn movie_year(i: usize) -> u16 {
 }
 
 pub fn show_name(i: usize) -> String {
-    format!("The {} {}{}", NOUN[i % 40], ADJ[(i / 40) % 40], TAIL[(i / 1600) % 5])
+    format!(
+        "The {} {}{}",
+        NOUN[i % 40],
+        ADJ[(i / 40) % 40],
+        TAIL[(i / 1600) % 5]
+    )
 }
 
 fn touch(p: &Path) {
@@ -100,8 +161,14 @@ pub fn peak_rss_mib() -> u64 {
     fs::read_to_string("/proc/self/status")
         .ok()
         .and_then(|s| {
-            s.lines()
-                .find_map(|l| l.strip_prefix("VmHWM:")?.trim().strip_suffix("kB")?.trim().parse::<u64>().ok())
+            s.lines().find_map(|l| {
+                l.strip_prefix("VmHWM:")?
+                    .trim()
+                    .strip_suffix("kB")?
+                    .trim()
+                    .parse::<u64>()
+                    .ok()
+            })
         })
         .map_or(0, |kb| kb / 1024)
 }
