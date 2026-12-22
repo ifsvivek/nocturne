@@ -19,6 +19,17 @@ async function removeDialog(item) {
   return true;
 }
 
+// The long list behind a short message, collapsed until asked for.
+function details(text) {
+  const pre = h("pre.faint.wrap-any.details", { hidden: true }, text);
+  const b = h("button.btn.small", { type: "button" }, "Show details");
+  b.addEventListener("click", () => {
+    pre.hidden = !pre.hidden;
+    b.textContent = pre.hidden ? "Show details" : "Hide details";
+  });
+  return h("div", b, pre);
+}
+
 export async function render(view) {
   view.title("Queue");
   let tab = "queue";
@@ -56,7 +67,8 @@ export async function render(view) {
       h("td", h("div.row.nowrap", art(g.title, item.title_name, "thumb"),
         h("div.grow", h("a", { href: `/library/${g.title}`, "data-link": true }, item.title_name),
           h("div.release-title.faint", g.release.title),
-          g.message ? h("div", { class: g.state === "failed" ? "danger-text" : "warn-text" }, g.message) : null))),
+          g.message ? h("div", { class: g.state === "failed" ? "danger-text" : "warn-text" }, g.message) : null,
+          g.details ? details(g.details) : null))),
       h("td", h("span.badge", { class: cls }, s && s.state === "paused" ? "Paused" : label)),
       h("td", bar, pctText),
       speed, eta,

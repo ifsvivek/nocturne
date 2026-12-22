@@ -691,6 +691,7 @@ mod tests {
             progress_at: 1000,
             seeding_since: Some(1000),
             message: None,
+            details: None,
         }
     }
 
