@@ -4,6 +4,9 @@ All notable changes to the desktop app (`nocturne`, tags `app-vX.Y.Z`) are docum
 
 ## [Unreleased]
 
+### Added
+- One installer script, `scripts/get-nocturne.sh`, served at `https://nocturne.ifsvivek.in/install.sh` (`curl -fsSL https://nocturne.ifsvivek.in/install.sh | sh`): asks whether to install the desktop app, the server or both, adds the signed repository on Arch, Debian/Ubuntu and Fedora (release tarballs with sha256 and signature checks elsewhere), shows every command first, starts the server's service and prints the dashboard link, offers the optional extras, and uninstalls. `--dry-run` prints only.
+
 ## [0.7.6] - 2026-11-30
 
 The desktop app can now take all of its media from a NOCTURNE server, and is released on its own from this version on.

@@ -7,6 +7,8 @@ echo "== fmt";    cargo fmt --all -- --check
 echo "== clippy"; cargo clippy --workspace --all-targets --locked -- -D warnings
 echo "== test";   cargo test --workspace --locked
 
+echo "== installer"; scripts/test-get-nocturne.sh | tail -1
+
 echo "== licences"
 if command -v cargo-deny >/dev/null; then cargo deny check licenses bans sources
 else echo "cargo-deny not installed: skipped (install: cargo install cargo-deny --locked)"; fi

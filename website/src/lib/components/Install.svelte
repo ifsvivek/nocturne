@@ -1,5 +1,5 @@
 <script>
-  import { RELEASED, REPO, RELEASES, VERSION, SERVER_VERSION, SEPARATE, APP_TAG, SERVER_RELEASE, shipped, SPLIT, DEB_SERVER, RPM_SERVER, serverAsset } from "#lib/site.js";
+  import { RELEASED, SITE, REPO, RELEASES, VERSION, SERVER_VERSION, SEPARATE, APP_TAG, SERVER_RELEASE, shipped, SPLIT, DEB_SERVER, RPM_SERVER, serverAsset } from "#lib/site.js";
   import Next from "./Next.svelte";
   // [needs, detail, status, version that ships the detail (marked until VERSION reaches it)]
   const flatpak = shipped("0.6.0") ? "Flatpak is not available yet" : "Flatpak is being evaluated";
@@ -25,6 +25,14 @@
       <h2 id="install-h" class="scene-title">{RELEASED ? "Now showing on Linux" : "Coming soon to Linux"}</h2>
       {#if !RELEASED}<p class="lede mx-auto mt-6">Install commands and download links appear here with the first release.</p>{/if}
     </header>
+
+    {#if RELEASED}
+      <div class="reveal mx-auto mt-[clamp(40px,5vw,72px)] max-w-[760px] text-center">
+        <h3 class="role text-ink">One command</h3>
+        <p class="m-0 mt-3 text-ink-2">A friendly installer that asks what you want: the desktop app, the server, or both. It sets up the signed repository for Arch, Debian, Ubuntu or Fedora (or uses the release tarballs anywhere else), shows every command before it runs, and uses sudo only for the system steps. <code>--dry-run</code> prints and changes nothing; <a href="/install.sh">read it first</a>.</p>
+        <pre class="code text-left"><code>curl -fsSL {SITE}/install.sh | sh</code></pre>
+      </div>
+    {/if}
 
     <!-- Two by two: the packaged routes first (Arch, then Debian/Ubuntu/Fedora), then the tarball and the source build. -->
     <div class="stagger mt-[clamp(56px,7vw,96px)] grid gap-x-16 gap-y-14 *:min-w-0 *:border-t *:border-line *:pt-8 lg:grid-cols-2">
