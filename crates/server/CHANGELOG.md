@@ -4,6 +4,14 @@ Changes to `nocturne-server`, released under tags `server-vX.Y.Z`. The desktop a
 
 ## [Unreleased]
 
+### Fixed
+- Library scan names: fansub, scene and Sonarr / Radarr names are cleaned before matching. A leading `[Group]` or `(Group)`, trailing quality, source, codec, audio and hash tags (`[1080p]`, `[BD]`, `[HEVC x265 10bit]`, `[Dual-Audio]`, `[ABCD1234]`), a `Season N` / `S02` / `2nd Season` suffix and a year after dots are dropped, while brackets that belong to a title (`[REC]`, `(500) Days of Summer`, `0 + 2 = 1`) stay. `[Breeze] Mushoku Tensei` and `Mushoku Tensei` are one series. Fansub numbering without a season (`[Group] Show - 03 [1080p].mkv`) is read as an episode. A title is never just `[` or empty, and an episode whose name is junk is called "Episode N". An index from an older version is parsed again by the next scan.
+- Library scan matching: when the folder's name finds nothing at the providers, other spellings are tried (no `Season N`, roman numerals and digits, no `Part N` or subtitle, romaji `ou`/`o`, `wo`/`o`), and a series is also found by a provider name with a subtitle (`Show: The Subtitle`). A folder nothing matched is listed under Unmatched with the cleaned name filled in. A match made by hand is remembered for that folder, so files added or renamed later go to the same title.
+- Library scan and deleted files: a rescan removes files that no longer exist from the server's index (with their details and artwork) and from the title's on-disk count, removes a title whose files are all gone when nothing monitors it (and with it its gateway items), and keeps a monitored title as missing. A folder that cannot be read (not mounted, a share that dropped) is never pruned: the library is marked `offline` in `GET /api/v1/library/libraries` and its titles stay as they were; a folder that could only be read in part marks nothing missing.
+
+### Changed
+- Library folders are checked every 10 minutes and at server start by the names and times of their directories only; a library is scanned when that changed since its last complete scan. `POST /api/v1/library/libraries/{id}/scan` does the same (and scans anyway while folders wait in Unmatched, so a new name or provider key is tried again); `POST /api/v1/library/jobs/library_scan/run` and the 6-hourly job still scan everything.
+
 ## [0.8.0] - 2026-11-30
 
 NOCTURNE server becomes a media server of its own: it scans your folders, fetches details and artwork, converts what a device cannot play, serves the Jellyfin apps with no Jellyfin installed, and gives every person in the house their own account and role.
