@@ -40,6 +40,7 @@ use nocturne_core::player_logic::{
     self as pl, AudioPick, Method, Quality, Seg, SubPick, TrackChoice,
 };
 use nocturne_core::player_mpris::{Cmd, Mpris, Snap};
+use nocturne_core::player_parts::Parts;
 use nocturne_core::remote;
 use nocturne_core::source::{Art, Kind, Media, ProviderIds, SourceId};
 use nocturne_core::subtitle_support;
@@ -189,6 +190,10 @@ pub struct Player {
     pending: Option<(String, Vec<String>)>,
     /// The target of the current item as the backend resolved it.
     target: Option<PlayTarget>,
+    /// A local title in several files: they play in sequence, progress counts over all of them.
+    parts: Option<Parts>,
+    /// A part to switch to when the next rules pass runs (a resume position in a later part).
+    part_jump: Option<(usize, f64)>,
     pub embed: bool,
     /// VLC's own window (Settings > Player), driven over its HTTP interface.
     vlc: bool,
@@ -356,6 +361,8 @@ impl Player {
             surface: None,
             pending: None,
             target: Some(target),
+            parts: None,
+            part_jump: None,
             embed,
             vlc,
             video: embed,
@@ -945,6 +952,11 @@ impl Player {
         self.report_info();
         let mut tasks = vec![];
         let backend = self.backend_of(&m);
+        self.part_jump = None;
+        self.parts = backend
+            .as_ref()
+            .and_then(Backend::local)
+            .and_then(|l| l.with(|lib| Parts::of_local(lib, &m.id)));
         if first {
             tasks.push(self.load_current());
         } else if let Some(b) = backend.clone() {
@@ -1093,6 +1105,50 @@ impl Player {
 
     pub fn dur(&self) -> Option<f64> {
         self.state.as_ref().and_then(|s| s.duration)
+    }
+
+    /// The length of the whole title: all parts together, or `None` while a part's length is unknown.
+    fn item_dur(&self) -> Option<f64> {
+        match &self.parts {
+            Some(p) => p.total(),
+            None => self.dur(),
+        }
+    }
+
+    /// The title as the controls show it: with the part, when the title has several.
+    pub fn title(&self) -> String {
+        match &self.parts {
+            Some(p) => format!("{} \u{b7} {}", self.media.title, p.label()),
+            None => self.media.title.clone(),
+        }
+    }
+
+    /// Plays part `i` from `at` seconds: the same title, the next file.
+    fn load_part(&mut self, i: usize, at: f64) -> Task<Msg> {
+        let Some(parts) = self.parts.as_mut() else {
+            return Task::none();
+        };
+        parts.go(i);
+        let Some(path) = parts.file(i).map(std::path::Path::to_path_buf) else {
+            return Task::none();
+        };
+        self.target = Some(PlayTarget::File(path));
+        self.ended = false;
+        self.loaded = false;
+        self.ext_added = false;
+        self.applied = false;
+        self.subs_retry = None;
+        self.asked.clear();
+        self.tracks.clear();
+        self.chapters.clear();
+        self.started = Instant::now();
+        // From the start the load rule unpauses; later in the part the seek does, here.
+        self.seek_on_load = (at > 1.0).then_some(at);
+        if at > 1.0 {
+            self.setp("pause", "no");
+        }
+        self.osd(self.parts.as_ref().map(Parts::label).unwrap_or_default());
+        self.load_current()
     }
 
     pub fn paused(&self) -> bool {
@@ -1864,7 +1920,12 @@ impl Player {
     pub fn resume_choice(&mut self, resume: bool) {
         if let Some(r) = self.resume_prompt.take() {
             if resume {
-                self.seek_to(r);
+                // The saved position counts over all parts: it may lie in a later one.
+                match self.parts.as_ref().map(|p| (p.current(), p.locate(r))) {
+                    Some((cur, (i, at))) if i != cur => self.part_jump = Some((i, at)),
+                    Some((_, (_, at))) => self.seek_to(at),
+                    None => self.seek_to(r),
+                }
             }
             self.setp("pause", "no");
         }
@@ -2390,7 +2451,7 @@ impl Player {
             return;
         };
         let dur = if m.id == self.media.id {
-            self.dur()
+            self.item_dur()
         } else {
             None
         };
@@ -2617,7 +2678,11 @@ impl Player {
                 let _ = p.seek_to(t);
             }
         } else {
-            let dur = self.dur().or(self.media.duration_s);
+            let part_dur = self.dur();
+            if let (Some(p), Some(d)) = (self.parts.as_mut(), part_dur) {
+                p.learn(d);
+            }
+            let dur = self.item_dur().or(self.media.duration_s);
             if self.first_load {
                 let saved = self.ctx.resume.or(self.media.resume_s);
                 self.resume_prompt = pl::resume_offer(saved, dur, self.media.played);
@@ -2639,6 +2704,16 @@ impl Player {
         let Some(pos) = self.state.as_ref().and_then(|s| s.position) else {
             return;
         };
+        let dur = self.dur();
+        let pos = match self.parts.as_mut() {
+            Some(p) => {
+                if let Some(d) = dur {
+                    p.learn(d);
+                }
+                p.cumulative(pos)
+            }
+            None => pos,
+        };
         let (id, paused) = (self.media.id.clone(), self.paused());
         if self.reporter.id().is_some_and(|r| r != id) {
             self.report_stop();
@@ -2654,6 +2729,16 @@ impl Player {
     fn run_rules(&mut self) -> Task<Msg> {
         if self.resume_prompt.is_some() {
             return Task::none();
+        }
+        if let Some((i, at)) = self.part_jump.take() {
+            return self.load_part(i, at);
+        }
+        // A part ended: the next file of the same title, not the next item.
+        if self.ended
+            && !self.group
+            && let Some(i) = self.parts.as_ref().and_then(Parts::next)
+        {
+            return self.load_part(i, 0.0);
         }
         let pos = self.pos();
         let auto = self
@@ -2674,8 +2759,9 @@ impl Player {
             .iter()
             .find(|s| s.kind == pl::SegKind::Credits)
             .copied();
-        let due =
-            pl::next_card_due(pos, self.dur(), credits.as_ref()) && self.next_index().is_some();
+        let due = pl::next_card_due(pos, self.dur(), credits.as_ref())
+            && self.next_index().is_some()
+            && self.parts.as_ref().is_none_or(Parts::is_last);
         if due && !self.next_dismissed {
             if self.next_since.is_none() {
                 self.next_since = Some(Instant::now());

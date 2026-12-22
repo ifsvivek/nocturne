@@ -32,6 +32,7 @@ pub mod nav;
 pub mod online;
 pub mod player_logic;
 pub mod player_mpris;
+pub mod player_parts;
 pub mod profile;
 pub mod region;
 pub mod remote;
