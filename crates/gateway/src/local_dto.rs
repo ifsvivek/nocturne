@@ -692,39 +692,6 @@ fn chapters_and_trickplay(m: &mut Map<String, Value>, lib: &Library, v: &View, m
     }
 }
 
-/// Jellyfin `MediaStreams` from the index's ffprobe result (empty when the file was never probed).
-fn streams(p: Option<&nocturne_local::Probe>) -> Value {
-    let Some(p) = p else { return json!([]) };
-    Value::Array(
-        p.streams
-            .iter()
-            .enumerate()
-            .filter_map(|(i, s)| {
-                let kind = match s.kind.as_str() {
-                    "video" => "Video",
-                    "audio" => "Audio",
-                    "subtitle" => "Subtitle",
-                    _ => return None,
-                };
-                let mut v =
-                    json!({"Index": i, "Type": kind, "IsExternal": false, "IsDefault": false});
-                for (k, x) in [
-                    ("Codec", s.codec.clone().map(Value::from)),
-                    ("Language", s.language.clone().map(Value::from)),
-                    ("Width", s.width.map(Value::from)),
-                    ("Height", s.height.map(Value::from)),
-                    ("Channels", s.channels.map(Value::from)),
-                ] {
-                    if let Some(x) = x {
-                        v[k] = x;
-                    }
-                }
-                Some(v)
-            })
-            .collect(),
-    )
-}
-
 /// Size, shape and subtitles from the tracks. `sure`: the tracks include sidecar files, so "no subtitles" is known.
 fn track_fields(m: &mut Map<String, Value>, tracks: &[Value], sure: bool) {
     if let Some(v) = tracks.iter().find(|t| t["Type"] == "Video") {
