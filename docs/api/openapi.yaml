@@ -417,7 +417,7 @@ paths:
   /api/v1/library/libraries/{id}/scan:
     post:
       x-permission: library.scan
-      summary: "Scan the folder in the background unless its directories look unchanged since the last complete scan and nothing waits in /library/unmatched (the library_scan job runs a full scan). Read-only: index its files (the server's own index, never anything in the folder), fetch details and artwork (TMDB with the user's key, TVmaze, MusicBrainz; .nfo and sidecar images first), ffprobe new files, then match each title folder to a title by .nfo / provider ids, else by a lookup of its name and year. New titles are monitored when the library's monitor_found is on. Their files are recorded as found (FileRecord.found): never overwritten, moved or deleted. Files that are gone leave the index; a title that lost its files and is not monitored is removed, a monitored one stays missing; an unreadable folder marks the library offline and changes nothing. Folders without a match go to /library/unmatched (a match by hand is remembered per folder). Runs as the library_scan job (also every 6 hours); progress comes as module events (module library, kind scan, data {library, phase files|details|probe|match|done, done, total}; the last one carries the summary). Music and book libraries are indexed for the gateway but not matched."
+      summary: "Scan the folder in the background unless its directories look unchanged since the last complete scan and nothing waits in /library/unmatched (the library_scan job runs a full scan). Read-only: index its files (the server's own index, never anything in the folder), fetch details and artwork (TMDB with the user's key, TVmaze, MusicBrainz; .nfo and sidecar images first), ffprobe new files, then match each title folder to a title by .nfo / provider ids, else by a lookup of its name and year. New titles are monitored when the library's monitor_found is on. Their files are recorded as found (FileRecord.found): never overwritten, moved or deleted. Files that are gone leave the index; a title that lost its files and is not monitored is removed, a monitored one stays missing; an unreadable folder marks the library offline and changes nothing. Folders without a match go to /library/unmatched (a match by hand is remembered per folder). Runs as the library_scan job (also every 6 hours); progress comes as module events (module library, kind scan, data {library, phase files|details|probe|match|done, done, total}; the last one carries the summary). The same scan also sends the module events `scan.started` {library}, `scan.progress` {library, phase, percent}, `scan.finished` {library, summary} (or {library, offline: true}) and, when files came or went, `library.changed` {library, added, removed}; the gateway sockets get `RefreshProgress` and `LibraryChanged` frames for them. Music and book libraries are indexed for the gateway but not matched."
       parameters: [{$ref: "#/components/parameters/Id"}]
       responses:
         "200": {description: started}
@@ -1255,7 +1255,15 @@ components:
             cert_path: {type: [string, "null"]}
             key_path: {type: [string, "null"]}
             trusted_proxy: {type: [string, "null"], description: "X-Forwarded-For is believed only from this address"}
-        library: {type: object, properties: {enabled: {type: boolean}, generate_thumbnails: {type: boolean, default: true, description: "Cut a frame with ffmpeg (nice 19, idle I/O, one file at a time by default) from videos with no picture of their own: episode thumbnails and movie or show backdrops. Uses CPU."}, thumbnail_jobs: {type: integer, minimum: 1, default: 1}, thumbnail_budget_mb: {type: integer, minimum: 0, default: 2048, description: "0 = no limit"}}}
+        library:
+          type: object
+          properties:
+            enabled: {type: boolean}
+            watch: {type: boolean, default: true, description: "look at the library folders for changes (directory names and times only, never writes to them) and run one incremental scan of the changed library once the folder has been quiet for 5 s and holds no unfinished file (.part, .!qB, .crdownload, temporary names, files modified in the last 10 s), at most 60 s after the first change; a folder that cannot be read (not mounted) is not scanned"}
+            watch_poll_secs: {type: integer, default: 30, minimum: 5, maximum: 3600, description: "seconds between two looks at the folders (a pending change is looked at every 2 s)"}
+            generate_thumbnails: {type: boolean, default: true, description: "Cut a frame with ffmpeg (nice 19, idle I/O, one file at a time by default) from videos with no picture of their own: episode thumbnails and movie or show backdrops. Uses CPU."}
+            thumbnail_jobs: {type: integer, minimum: 1, default: 1}
+            thumbnail_budget_mb: {type: integer, minimum: 0, default: 2048, description: "0 = no limit"}
         downloads:
           type: object
           properties:

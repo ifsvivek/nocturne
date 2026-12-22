@@ -432,6 +432,39 @@ fn remembered(sh: &Shared, lib: &Library, files: &[ScannedFile]) -> Res<Option<u
     Ok(None)
 }
 
+/// The gateway view (`CollectionType`) a library of this kind shows up in.
+fn view_ct(kind: MediaKind) -> &'static str {
+    match kind {
+        MediaKind::Movie => "movies",
+        MediaKind::Series => "tvshows",
+        MediaKind::Music => "music",
+        MediaKind::Book => "books",
+    }
+}
+
+/// Overall progress of a scan, 0-100, from its phase.
+fn percent(phase: &str, done: usize, total: usize) -> u8 {
+    let part = |from: usize, to: usize| from + (to - from) * done.min(total.max(1)) / total.max(1);
+    match phase {
+        "files" => part(0, 40),
+        "details" => 45,
+        "probe" => 55,
+        "match" => part(60, 98),
+        "done" => 100,
+        _ => 0,
+    }
+    .min(100) as u8
+}
+
+/// Every file of the index as the gateway names it (`<source>:<local id>`).
+fn index_members(l: &nocturne_local::Library, src: SourceId) -> HashSet<String> {
+    [Kind::Movie, Kind::Episode, Kind::Track]
+        .into_iter()
+        .flat_map(|k| l.items(k))
+        .map(|v| format!("{}:{}", src.0, v.id.0))
+        .collect()
+}
+
 impl Engine {
     /// Scan every library (the `library_scan` job).
     pub async fn scan_all(self: &Arc<Self>, sh: &Shared) -> Res<()> {
@@ -494,13 +527,28 @@ impl Engine {
     pub async fn scan_library(self: &Arc<Self>, sh: &Shared, id: u64) -> Res<ScanSummary> {
         let _one = self.scan.lock().await;
         let lib = sh.db.get::<Library>(id)?.ok_or("no such library")?;
+        let ct = view_ct(lib.kind);
         let event = |phase: &str, done: usize, total: usize| {
             sh.module_event(
                 "library",
                 "scan",
                 serde_json::json!({"library": id, "phase": phase, "done": done, "total": total}),
             );
+            let pct = percent(phase, done, total);
+            sh.module_event(
+                "library",
+                "scan.progress",
+                serde_json::json!({"library": id, "phase": phase, "percent": pct}),
+            );
+            if let Some(h) = crate::modules::gateway::hub(sh) {
+                h.refresh_progress(ct, pct);
+            }
         };
+        sh.module_event(
+            "library",
+            "scan.started",
+            serde_json::json!({"library": id}),
+        );
         event("files", 0, 0);
         let (dir, root, sh2) = (index_dir(sh, id), lib.root.clone(), sh.clone());
         // Taken before the walk: a change during the scan makes the next check scan again.
@@ -510,8 +558,10 @@ impl Engine {
                 .await
                 .map_err(|e| e.to_string())?
         };
-        let (idx, unavailable, partial) = tokio::task::spawn_blocking(move || {
+        let src = source_id(id);
+        let (idx, unavailable, partial, before, after) = tokio::task::spawn_blocking(move || {
             let mut idx = nocturne_local::Library::open(&dir).map_err(|e| e.to_string())?;
+            let before = index_members(&idx, src);
             let rep = idx
                 .scan(&[root], &AtomicBool::new(false), |p| {
                     if p.done % 100 == 0 || p.done == p.total {
@@ -528,7 +578,8 @@ impl Engine {
             if !unavailable && !rep.partial {
                 idx.purge_missing().map_err(|e| e.to_string())?;
             }
-            Ok::<_, String>((idx, unavailable, rep.partial))
+            let after = index_members(&idx, src);
+            Ok::<_, String>((idx, unavailable, rep.partial, before, after))
         })
         .await
         .map_err(|e| e.to_string())??;
@@ -543,6 +594,11 @@ impl Engine {
             // Mount loss: every title, file record and index entry stays as it was.
             event("offline", 0, 0);
             event("done", 0, 0);
+            sh.module_event(
+                "library",
+                "scan.finished",
+                serde_json::json!({"library": id, "offline": true}),
+            );
             return Err(format!(
                 "{} cannot be read (not mounted?); the library is offline and nothing was changed",
                 lib.root.display()
@@ -627,6 +683,30 @@ impl Engine {
             "scan",
             serde_json::json!({"phase": "done", "summary": sum}),
         );
+        sh.module_event(
+            "library",
+            "scan.finished",
+            serde_json::json!({"library": id, "summary": sum}),
+        );
+        let (mut added, mut removed): (Vec<String>, Vec<String>) = (
+            after.difference(&before).cloned().collect(),
+            before.difference(&after).cloned().collect(),
+        );
+        added.sort();
+        removed.sort();
+        if !added.is_empty() || !removed.is_empty() {
+            sh.module_event(
+                "library",
+                "library.changed",
+                serde_json::json!({"library": id, "added": added.len(), "removed": removed.len()}),
+            );
+            if let Some(h) = crate::modules::gateway::hub(sh) {
+                h.items_changed(ct, &added, &removed);
+            }
+        }
+        if let Some(h) = crate::modules::gateway::hub(sh) {
+            h.refresh_progress(ct, 100);
+        }
         Ok(sum)
     }
 
@@ -1119,5 +1199,21 @@ mod tests {
             title_dir(r, Path::new("/m/Show/Season 01/Show - S01E01.mkv"), true),
             Path::new("/m/Show")
         );
+    }
+
+    #[test]
+    fn scan_progress_climbs_to_100() {
+        let seq = [
+            percent("files", 0, 0),
+            percent("files", 50, 100),
+            percent("details", 0, 0),
+            percent("probe", 0, 0),
+            percent("match", 0, 10),
+            percent("match", 9, 10),
+            percent("done", 0, 0),
+        ];
+        assert!(seq.windows(2).all(|w| w[0] <= w[1]), "{seq:?}");
+        assert_eq!((seq[0], seq[6]), (0, 100));
+        assert_eq!(percent("files", 5, 3), 40, "never past the phase");
     }
 }

@@ -557,6 +557,17 @@ pub fn group_session_id(device_id: &str, client: &str) -> String {
 #[derive(Clone, Debug)]
 pub enum Event {
     Library,
+    /// A scan of a library's view: `RefreshProgress` (`item` is the view's gateway id, `progress` 0-100).
+    Refresh {
+        item: String,
+        progress: u8,
+    },
+    /// Items that came or went in a library's view (gateway ids): `LibraryChanged` with lists.
+    Items {
+        view: String,
+        added: Vec<String>,
+        removed: Vec<String>,
+    },
     /// `UserItemDataDto` objects (`ItemId`, `Played`, `IsFavorite`, `PlayCount`, `PlaybackPositionTicks`, `Key`), the shape clients apply as is.
     UserData(Vec<Value>),
 }
@@ -705,6 +716,22 @@ impl Hub {
 
     pub fn library_changed(&self) {
         let _ = self.events.send(Event::Library);
+    }
+
+    /// A scan of the library whose gateway view is `view_ct` (`movies`, `tvshows`, ...) is at `progress` percent.
+    pub fn refresh_progress(&self, view_ct: &str, progress: u8) {
+        let item = Gid::of(&idmap::key_merge(&format!("view:{view_ct}"))).to_string();
+        let _ = self.events.send(Event::Refresh { item, progress });
+    }
+
+    /// Local items (`<source>:<local id>`, as [`crate::local_dto::item_id`]) that a scan added or removed in that view. A merged title's alias is not followed: clients refetch the view on `LibraryChanged`.
+    pub fn items_changed(&self, view_ct: &str, added: &[String], removed: &[String]) {
+        let gid = |m: &String| Gid::of(&idmap::key_local(m)).to_string();
+        let _ = self.events.send(Event::Items {
+            view: Gid::of(&idmap::key_merge(&format!("view:{view_ct}"))).to_string(),
+            added: added.iter().map(gid).collect(),
+            removed: removed.iter().map(gid).collect(),
+        });
     }
 
     /// A user-data change for these items, each a Jellyfin `UserItemDataDto` with a gateway `ItemId`; sent to listening clients coalesced.

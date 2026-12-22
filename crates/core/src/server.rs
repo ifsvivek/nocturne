@@ -40,7 +40,7 @@ pub struct Switch {
     pub enabled: bool,
 }
 
-/// `[library]`: the library manager's switch and its picture generation.
+/// `[library]`: the library manager's switch, its picture generation and the folder watcher (a change in a library folder starts one incremental scan once the folder is quiet).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LibraryConfig {
@@ -51,6 +51,10 @@ pub struct LibraryConfig {
     pub thumbnail_jobs: u32,
     /// Most disk the generated pictures may take in MB, across libraries; 0 = no limit.
     pub thumbnail_budget_mb: u32,
+    /// Look for changes in the library folders (never writes to them).
+    pub watch: bool,
+    /// Seconds between two looks at the folders (clamped to 5..=3600).
+    pub watch_poll_secs: u64,
 }
 
 impl Default for LibraryConfig {
@@ -60,6 +64,8 @@ impl Default for LibraryConfig {
             generate_thumbnails: true,
             thumbnail_jobs: 1,
             thumbnail_budget_mb: 2048,
+            watch: true,
+            watch_poll_secs: 30,
         }
     }
 }

@@ -1,6 +1,6 @@
 //! The `/socket` WebSocket (plan section 4). One task per socket and nothing running while nobody listens: no `Sessions` polling until a client sends `SessionsStart`, no timer beyond the 30 s housekeeping tick.
 //!
-//! Frames the gateway sends: `ForceKeepAlive` (Data 60) on connect, `KeepAlive` in answer to the client's, `Sessions` (the merged table, only when it changed) after `SessionsStart`, `Play` / `Playstate` / `GeneralCommand` for commands aimed at this client ([`crate::sessions`]), and `LibraryChanged` / `UserDataChanged` (coalesced over 5 s). Frames it accepts: `KeepAlive`, `SessionsStart`, `SessionsStop`; anything else is ignored.
+//! Frames the gateway sends: `ForceKeepAlive` (Data 60) on connect, `KeepAlive` in answer to the client's, `Sessions` (the merged table, only when it changed) after `SessionsStart`, `Play` / `Playstate` / `GeneralCommand` for commands aimed at this client ([`crate::sessions`]), and `LibraryChanged` / `UserDataChanged` (coalesced over 5 s; `LibraryChanged` lists the ids that were added or removed, at most 200 per frame) and `RefreshProgress` (a library scan's percentage, the latest per library every second). Frames it accepts: `KeepAlive`, `SessionsStart`, `SessionsStop`; anything else is ignored.
 use crate::auth::{AuthCtx, random_hex, status_json};
 use crate::server::{Access, Routes};
 use crate::sessions::{self, Event, Hub};
@@ -12,7 +12,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
 const FORCE_KEEPALIVE_SECS: u64 = 60;
@@ -21,6 +21,9 @@ const IDLE: Duration = Duration::from_secs(150);
 const HOUSEKEEPING: Duration = Duration::from_secs(30);
 const SESSIONS_EVERY: Duration = Duration::from_millis(1500);
 const COALESCE: Duration = Duration::from_secs(5);
+const PROGRESS_HOLD: Duration = Duration::from_secs(1);
+/// Ids per `LibraryChanged` frame: a 300-episode import is two frames, not 300.
+const IDS_PER_FRAME: usize = 200;
 const MAX_FRAME: usize = 16 * 1024;
 
 /// `{"MessageType":..., "MessageId":..., "Data":...}`
@@ -49,19 +52,47 @@ pub fn parse_incoming(text: &str) -> Incoming {
     }
 }
 
-/// Library and user-data events are held for 5 s and sent once, however many arrived.
+/// Library and user-data events are held for 5 s and sent once, however many arrived; scan progress for 1 s.
 #[derive(Default)]
 pub struct Coalesce {
     library: bool,
+    added: BTreeSet<String>,
+    removed: BTreeSet<String>,
+    /// Views that gained or lost items.
+    folders_added: BTreeSet<String>,
+    folders_removed: BTreeSet<String>,
     /// By `ItemId`; a later report of the same item replaces the earlier one.
     user_data: BTreeMap<String, Value>,
+    /// Latest percentage by library view id.
+    progress: BTreeMap<String, u8>,
     due: Option<Instant>,
+    progress_due: Option<Instant>,
 }
 
 impl Coalesce {
     pub fn note(&mut self, e: Event, now: Instant) {
         match e {
             Event::Library => self.library = true,
+            Event::Items {
+                view,
+                added,
+                removed,
+            } => {
+                self.library = true;
+                if !added.is_empty() {
+                    self.folders_added.insert(view.clone());
+                }
+                if !removed.is_empty() {
+                    self.folders_removed.insert(view);
+                }
+                self.added.extend(added);
+                self.removed.extend(removed);
+            }
+            Event::Refresh { item, progress } => {
+                self.progress.insert(item, progress);
+                self.progress_due.get_or_insert(now + PROGRESS_HOLD);
+                return;
+            }
             Event::UserData(items) => {
                 for d in items {
                     if let Some(id) = d["ItemId"].as_str() {
@@ -74,21 +105,57 @@ impl Coalesce {
     }
 
     pub fn due(&self) -> Option<Instant> {
-        self.due
+        match (self.due, self.progress_due) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
     }
 
     /// The frames to send if the hold is over.
     pub fn take(&mut self, now: Instant, user_id: &str) -> Vec<String> {
+        let mut out = vec![];
+        if self.progress_due.is_some_and(|d| now >= d) {
+            self.progress_due = None;
+            for (id, p) in std::mem::take(&mut self.progress) {
+                out.push(frame(
+                    "RefreshProgress",
+                    json!({"ItemId": id, "Progress": p.to_string()}),
+                ));
+            }
+        }
         if self.due.is_none_or(|d| now < d) {
-            return vec![];
+            return out;
         }
         self.due = None;
-        let mut out = vec![];
         if std::mem::take(&mut self.library) {
-            out.push(frame(
-                "LibraryChanged",
-                json!({"ItemsAdded": [], "ItemsRemoved": [], "ItemsUpdated": [], "CollectionFolders": [], "IsEmpty": false}),
-            ));
+            let added: Vec<String> = std::mem::take(&mut self.added).into_iter().collect();
+            let removed: Vec<String> = std::mem::take(&mut self.removed).into_iter().collect();
+            let (fa, fr): (Vec<_>, Vec<_>) = (
+                std::mem::take(&mut self.folders_added)
+                    .into_iter()
+                    .collect(),
+                std::mem::take(&mut self.folders_removed)
+                    .into_iter()
+                    .collect(),
+            );
+            let info = |a: &[String], r: &[String], first: bool| {
+                json!({"ItemsAdded": a, "ItemsRemoved": r, "ItemsUpdated": [],
+                       "FoldersAddedTo": &fa[..if first { fa.len() } else { 0 }], "FoldersRemovedFrom": &fr[..if first { fr.len() } else { 0 }],
+                       "CollectionFolders": [], "IsEmpty": false})
+            };
+            let (mut a, mut r) = (added.chunks(IDS_PER_FRAME), removed.chunks(IDS_PER_FRAME));
+            let mut first = true;
+            loop {
+                let (ca, cr) = (a.next(), r.next());
+                if ca.is_none() && cr.is_none() && !first {
+                    break;
+                }
+                out.push(frame(
+                    "LibraryChanged",
+                    info(ca.unwrap_or(&[]), cr.unwrap_or(&[]), first),
+                ));
+                first = false;
+            }
         }
         let items = std::mem::take(&mut self.user_data);
         if !items.is_empty() {
@@ -277,5 +344,61 @@ mod tests {
             c.due().is_none() && c.take(t0 + Duration::from_secs(60), "u").is_empty(),
             "nothing is resent"
         );
+    }
+
+    #[test]
+    fn a_big_import_is_a_handful_of_frames_and_progress_is_latest_only() {
+        let t0 = Instant::now();
+        let mut c = Coalesce::default();
+        let ids = |n: usize| (0..n).map(|i| format!("{i:032x}")).collect::<Vec<_>>();
+        for chunk in ids(300).chunks(7) {
+            c.note(
+                Event::Items {
+                    view: "v".into(),
+                    added: chunk.to_vec(),
+                    removed: vec![],
+                },
+                t0,
+            );
+        }
+        c.note(
+            Event::Items {
+                view: "v".into(),
+                added: vec![],
+                removed: vec!["gone".into()],
+            },
+            t0,
+        );
+        c.note(
+            Event::Refresh {
+                item: "v".into(),
+                progress: 10,
+            },
+            t0,
+        );
+        c.note(
+            Event::Refresh {
+                item: "v".into(),
+                progress: 60,
+            },
+            t0,
+        );
+        assert_eq!(c.due(), Some(t0 + PROGRESS_HOLD));
+        let early = c.take(t0 + Duration::from_secs(1), "u");
+        assert_eq!(early.len(), 1);
+        let p: Value = serde_json::from_str(&early[0]).unwrap();
+        assert_eq!(p["MessageType"], "RefreshProgress");
+        assert_eq!(p["Data"], json!({"ItemId": "v", "Progress": "60"}));
+        let out = c.take(t0 + Duration::from_secs(5), "u");
+        assert_eq!(out.len(), 2, "300 added + 1 removed: two frames");
+        let f0: Value = serde_json::from_str(&out[0]).unwrap();
+        let f1: Value = serde_json::from_str(&out[1]).unwrap();
+        assert_eq!(f0["Data"]["ItemsAdded"].as_array().unwrap().len(), 200);
+        assert_eq!(f0["Data"]["ItemsRemoved"], json!(["gone"]));
+        assert_eq!(f0["Data"]["FoldersAddedTo"], json!(["v"]));
+        assert_eq!(f0["Data"]["FoldersRemovedFrom"], json!(["v"]));
+        assert_eq!(f1["Data"]["ItemsAdded"].as_array().unwrap().len(), 100);
+        assert_eq!(f1["Data"]["FoldersAddedTo"], json!([]));
+        assert!(c.due().is_none());
     }
 }

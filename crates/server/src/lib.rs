@@ -31,6 +31,7 @@ pub mod scan;
 pub mod state;
 pub mod thumbs;
 pub mod tls;
+pub mod watch;
 pub mod web;
 
 pub use redb;
