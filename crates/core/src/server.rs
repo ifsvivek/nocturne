@@ -40,6 +40,19 @@ pub struct Switch {
     pub enabled: bool,
 }
 
+/// What happens to a torrent once it is downloaded and imported.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AfterDownload {
+    /// Keep seeding until `seed_ratio` / `seed_hours`.
+    #[default]
+    Seed,
+    /// Stop seeding at once; the torrent stays listed, finished.
+    Stop,
+    /// Stop seeding and drop the torrent from the list; the downloaded files stay on disk.
+    Remove,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DownloadsConfig {
@@ -51,6 +64,10 @@ pub struct DownloadsConfig {
     pub seed_ratio: f32,
     /// ...or after this many hours (0 = no time limit). Both 0: seed until removed.
     pub seed_hours: u32,
+    /// What to do once a download is imported (or, for `stop`, cannot be). Applies to new downloads; "Apply to current torrents" does the same for finished ones.
+    pub after_download: AfterDownload,
+    /// With `after_download = remove`: also delete the downloaded file, but only when the import copied it (a hardlink shares its data with the library, so it is never deleted) and the copy is verified in the library with the same size.
+    pub delete_files_after_import: bool,
     pub limits: Limits,
     /// Incoming peer port. `None`: the first free one of 6881-6889.
     pub listen_port: Option<u16>,
@@ -75,6 +92,8 @@ impl Default for DownloadsConfig {
             dir: None,
             seed_ratio: 1.0,
             seed_hours: 168,
+            after_download: AfterDownload::Seed,
+            delete_files_after_import: false,
             limits: Limits::default(),
             listen_port: None,
             bind_interface: None,
@@ -476,7 +495,7 @@ pub enum GrabState {
     /// Finished downloading but could not be imported (see `message`); stays until removed or retried.
     ImportBlocked,
     Failed,
-    /// Imported and seeding finished; the torrent and its download data are gone.
+    /// Imported and finished: the seeding goal was met (torrent and data removed), or `after_download` stopped or removed it (data kept).
     Done,
 }
 

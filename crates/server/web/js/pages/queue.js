@@ -63,6 +63,8 @@ export async function render(view) {
       h("td.actions",
         g.state === "import_blocked" ? btn("Retry import", () => post(`/library/queue/${g.id}/retry`)) : null,
         g.state === "downloading" ? (paused ? btn("Resume", () => post(`/library/queue/${g.id}/resume`)) : btn("Pause", () => post(`/library/queue/${g.id}/pause`))) : null,
+        g.state === "seeding" ? btn("Stop seeding", () => post(`/library/queue/${g.id}/stop-seeding`)) : null,
+        g.state === "seeding" ? btn("Remove from list", () => post(`/library/queue/${g.id}/remove-keep-files`)) : null,
         btn("Remove", () => removeDialog(item), "danger")));
     live.set(g.id, { key: `${g.state}/${s ? s.state : ""}`, update: (st) => {
       const q = progressCells(st);
@@ -96,15 +98,21 @@ export async function render(view) {
         const v = (x) => (x.value === "" || Number(x.value) === 0 ? null : Number(x.value) * 1024);
         act(save, () => put("/downloads/limits", { down_bps: v(down), up_bps: v(up) }), "Limits saved");
       } } }, field("Download limit (KB/s, empty = none)", down), field("Upload limit (KB/s)", up), save);
+      const apply = h("button.btn", { type: "button" }, "Apply to current torrents");
+      apply.addEventListener("click", () => act(apply, async () => {
+        const r = await post("/library/queue/apply-after-download");
+        toast(r.changed ? `${r.changed} torrent(s) changed` : "Nothing to change");
+      }).then(load));
       const rows = list.map((t) => h("tr",
         h("td", h("div.wrap-any", t.name), h("div.faint", t.category), t.error ? h("div.danger-text", t.error) : null),
-        h("td", h("span.badge", { class: t.state === "error" ? "danger" : t.state === "downloading" ? "accent" : "" }, TORRENT[t.state] || t.state)),
+        h("td", h("span.badge", { class: t.state === "error" ? "danger" : t.state === "downloading" ? "accent" : "" }, t.state === "paused" && t.size && t.done >= t.size ? "Completed" : TORRENT[t.state] || t.state)),
         h("td", h("progress", { max: String(t.size || 1), value: String(t.done), "aria-label": "Progress" }), h("div.faint", `${bytes(t.done)} of ${bytes(t.size)}`)),
         h("td.nowrap.hide-narrow.muted", `${rate(t.down_rate)} ↓ ${rate(t.up_rate)} ↑`),
         h("td.num.hide-narrow", t.peers),
         h("td.num.hide-narrow", t.size ? (t.uploaded / t.size).toFixed(2) : ""),
         h("td.muted.hide-narrow", when(t.added))));
       clear(box, bar, h("div.card", h("h3", "Transfer limits"), form), h("p"),
+        h("div.row", apply, h("span.faint", "Does what Settings > Downloads says for every finished, imported torrent that is still seeding.")), h("p"),
         table(["Name", "State", "Progress", ["Speed", "hide-narrow"], ["Peers", "num hide-narrow"], ["Ratio", "num hide-narrow"], ["Added", "hide-narrow"]], rows, "No torrents."));
     }
   }

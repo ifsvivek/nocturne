@@ -4,6 +4,9 @@ Changes to `nocturne-server`, released under tags `server-vX.Y.Z`. The desktop a
 
 ## [Unreleased]
 
+### Added
+- Downloads: `[downloads] after_download` (Settings > Downloads) says what happens once a download is imported: `seed` (default, the ratio and hours as before), `stop` (stop seeding at once, the torrent stays listed as finished) or `remove` (stop seeding and drop it from the list). Both wait for the import so it never loses its source, never delete the downloaded files, and keep a torrent whose import is blocked (only stopped with `stop`). `delete_files_after_import` (off) additionally deletes the downloaded file after `remove` when the import copied it and the copy in the library has the same size, never a hardlink. The Queue page gets Stop seeding and Remove from list (keep files) per torrent and Apply to current torrents on the Torrents tab. API: `POST /library/queue/{id}/stop-seeding`, `/remove-keep-files`, `/library/queue/apply-after-download`.
+
 ## [0.8.1] - 2026-12-22
 
 ### Added

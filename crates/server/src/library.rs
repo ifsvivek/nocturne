@@ -10,10 +10,12 @@ use nocturne_arr_types::{
 };
 use nocturne_core::calendar::Day;
 use nocturne_core::server::{
-    BlockEntry, Candidate, Event, FileRecord, Grab, GrabState, HistoryEntry, HistoryEvent, Job,
-    JobEvent, JobInfo, Library, Monitor, NewTitle, Profile, QueueItem, Title, TitleDetail, Unit,
+    AfterDownload, BlockEntry, Candidate, Event, FileRecord, Grab, GrabState, HistoryEntry,
+    HistoryEvent, Job, JobEvent, JobInfo, Library, Monitor, NewTitle, Profile, QueueItem, Title,
+    TitleDetail, Unit,
 };
 use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 /// What the media sources already hold (filled by the `sources` module): a unit present on a source counts as available and is never grabbed. Implement it for your module's state and put it in `sh.ext::<CatalogSlot>()` while running.
@@ -650,7 +652,8 @@ impl Engine {
                     Verdict::Wait => {}
                     Verdict::Completed => {
                         let st = st.cloned().ok_or("no status")?;
-                        self.import(sh, &mut g, &st)?;
+                        let placed = self.import(sh, &mut g, &st)?;
+                        Self::settle(sh, &mut g, &st, &placed).await;
                     }
                     Verdict::Failed(why) => {
                         let _ = dl.remove(&g.torrent, true).await;
@@ -693,7 +696,13 @@ impl Engine {
     }
 
     /// Import a finished download: plan, place, record. Partial imports keep what worked; the rest stays wanted.
-    fn import(&self, sh: &Shared, g: &mut Grab, st: &TorrentStatus) -> Res<()> {
+    /// Returns the `(source, library copy)` pairs it placed.
+    fn import(
+        &self,
+        sh: &Shared,
+        g: &mut Grab,
+        st: &TorrentStatus,
+    ) -> Res<Vec<(PathBuf, PathBuf)>> {
         let t = sh.db.get::<Title>(g.title)?.ok_or("the title is gone")?;
         let lib = sh
             .db
@@ -719,6 +728,7 @@ impl Engine {
             .map(|u| format!("no file found for {}", u.name))
             .collect();
         let (mut imported, mut upgraded) = (0, false);
+        let mut pairs = vec![];
         for u in &mut units {
             let moves: Vec<_> = plan.moves.iter().filter(|m| m.unit == u.id).collect();
             if moves.is_empty() {
@@ -738,6 +748,7 @@ impl Engine {
                 match import::place(&lib.root, m, &managed) {
                     Ok(()) => {
                         placed.push(m.dest.clone());
+                        pairs.push((m.src.clone(), m.dest.clone()));
                         size += std::fs::metadata(&m.dest).map_or(0, |x| x.len());
                     }
                     Err(e) => problems.push(e),
@@ -795,7 +806,73 @@ impl Engine {
         }
         sh.publish(Event::Title(t.id));
         Self::count(sh);
-        Ok(())
+        Ok(pairs)
+    }
+
+    /// Apply `[downloads] after_download` to a grab whose import just ran. The import is done first, so it never loses its source. A blocked import is only stopped (never removed), so a retry still finds the files. `placed` is empty unless the import was clean.
+    async fn settle(sh: &Shared, g: &mut Grab, st: &TorrentStatus, placed: &[(PathBuf, PathBuf)]) {
+        let c = sh.cfg().downloads;
+        let Ok(dl) = Self::dl(sh) else { return };
+        match (c.after_download, g.state) {
+            (AfterDownload::Seed, _) => {}
+            (AfterDownload::Stop, GrabState::ImportBlocked) => {
+                let _ = dl.pause(&g.torrent).await;
+            }
+            (mode, GrabState::Seeding) => {
+                Self::finish(&*dl, g, mode).await;
+                let clean = g.state == GrabState::Done && g.message.is_none();
+                if clean && mode == AfterDownload::Remove && c.delete_files_after_import {
+                    for (src, dest) in placed {
+                        delete_copied_source(&st.save_path, src, dest);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Stop seeding (`Stop`) or drop the torrent from the engine keeping its files (`Remove`); the grab is then `Done`. A failed call leaves the grab as it was.
+    async fn finish(dl: &dyn DynDownloader, g: &mut Grab, mode: AfterDownload) {
+        let r = match mode {
+            AfterDownload::Seed => return,
+            AfterDownload::Stop => dl.pause(&g.torrent).await,
+            AfterDownload::Remove => dl.remove(&g.torrent, false).await,
+        };
+        if r.is_ok() {
+            g.state = GrabState::Done;
+        }
+    }
+
+    /// Per-torrent override and "Apply to current torrents": `mode` for one grab (`only`) or every imported grab still seeding. Returns how many changed.
+    pub async fn stop_seeding(
+        self: &Arc<Self>,
+        sh: &Shared,
+        only: Option<u64>,
+        mode: AfterDownload,
+    ) -> Res<usize> {
+        let dl = Self::dl(sh)?;
+        let _q = self.queue.lock().await;
+        let mut n = 0;
+        for mut g in sh.db.all::<Grab>()? {
+            if only.is_some_and(|i| i != g.id) {
+                continue;
+            }
+            if g.state == GrabState::Seeding {
+                Self::finish(&*dl, &mut g, mode).await;
+                if g.state == GrabState::Done {
+                    sh.db.put(&mut g)?;
+                    n += 1;
+                }
+            } else if only.is_some() {
+                return Err("only an imported torrent that is still seeding can be stopped".into());
+            }
+        }
+        if only.is_some() && n == 0 {
+            return Err("the torrent could not be stopped".into());
+        }
+        Self::count(sh);
+        self.wake.notify_one();
+        Ok(n)
     }
 
     pub async fn remove_grab(
@@ -838,7 +915,8 @@ impl Engine {
             .into_iter()
             .find(|s| s.id == g.torrent)
             .ok_or("the torrent is gone")?;
-        self.import(sh, &mut g, &st)?;
+        let placed = self.import(sh, &mut g, &st)?;
+        Self::settle(sh, &mut g, &st, &placed).await;
         sh.db.put(&mut g)?;
         Ok(())
     }
@@ -1095,6 +1173,23 @@ impl Engine {
     }
 }
 
+/// Delete the downloaded `src` after `dest` was copied from it: only when `src` lies in the torrent's own folder, `dest` exists with the same size, and the two are different files (a hardlink shares its data with the library, so there is nothing to delete).
+fn delete_copied_source(save_path: &Path, src: &Path, dest: &Path) {
+    let (Ok(a), Ok(b)) = (std::fs::metadata(src), std::fs::metadata(dest)) else {
+        return;
+    };
+    #[cfg(unix)]
+    let linked = {
+        use std::os::unix::fs::MetadataExt;
+        (a.dev(), a.ino()) == (b.dev(), b.ino())
+    };
+    #[cfg(not(unix))]
+    let linked = true; // ponytail: can't tell a link from a copy here, never delete
+    if src.starts_with(save_path) && !linked && a.len() == b.len() {
+        let _ = std::fs::remove_file(src);
+    }
+}
+
 fn active(g: &Grab) -> bool {
     matches!(g.state, GrabState::Downloading | GrabState::Seeding)
 }
@@ -1129,4 +1224,37 @@ fn block(sh: &Shared, g: &Grab, reason: &str) -> Res<()> {
     };
     sh.db.put(&mut b)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_verified_copy_is_deleted_never_a_hardlink() {
+        let d = tempfile::tempdir().unwrap();
+        let dl = d.path().join("dl");
+        std::fs::create_dir_all(&dl).unwrap();
+        let src = dl.join("a.mkv");
+        std::fs::write(&src, b"data").unwrap();
+        let (link, copy, short) = (
+            d.path().join("link"),
+            d.path().join("copy"),
+            d.path().join("s"),
+        );
+        std::fs::hard_link(&src, &link).unwrap();
+        std::fs::copy(&src, &copy).unwrap();
+        std::fs::write(&short, b"da").unwrap();
+        delete_copied_source(&dl, &src, &link);
+        delete_copied_source(&dl, &src, &short);
+        delete_copied_source(&dl, &src, &d.path().join("missing"));
+        delete_copied_source(&d.path().join("elsewhere"), &src, &copy);
+        assert!(
+            src.exists(),
+            "hardlink, short copy, missing copy, foreign folder"
+        );
+        delete_copied_source(&dl, &src, &copy);
+        assert!(!src.exists(), "a verified copy");
+        assert_eq!(std::fs::read(&link).unwrap(), b"data");
+    }
 }

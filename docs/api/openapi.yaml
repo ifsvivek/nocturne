@@ -661,6 +661,26 @@ paths:
       parameters: [{$ref: "#/components/parameters/Id"}]
       responses:
         "200": {description: ok}
+  /api/v1/library/queue/{id}/stop-seeding:
+    post:
+      x-permission: downloads.manage
+      summary: Stop seeding an imported grab now; the torrent stays listed and the grab becomes `done`
+      parameters: [{$ref: "#/components/parameters/Id"}]
+      responses:
+        "200": {description: ok}
+  /api/v1/library/queue/{id}/remove-keep-files:
+    post:
+      x-permission: downloads.manage
+      summary: Remove an imported grab's torrent from the list and keep the downloaded files; the grab becomes `done`
+      parameters: [{$ref: "#/components/parameters/Id"}]
+      responses:
+        "200": {description: ok}
+  /api/v1/library/queue/apply-after-download:
+    post:
+      x-permission: downloads.manage
+      summary: Do `[downloads] after_download` (stop or remove) to every imported grab that is still seeding
+      responses:
+        "200": {description: ok, content: {application/json: {schema: {type: object, properties: {changed: {type: integer}}}}}}
   /api/v1/library/history:
     get:
       x-permission: downloads.view
@@ -1225,6 +1245,8 @@ components:
             dir: {type: [string, "null"], description: "default $XDG_DATA_HOME/nocturne/server/downloads"}
             seed_ratio: {type: number, default: 1.0}
             seed_hours: {type: integer, default: 168}
+            after_download: {type: string, enum: [seed, stop, remove], default: seed, description: "once a download is imported: keep seeding (the ratio and hours above), stop seeding (stays listed, finished), or stop and remove the torrent from the list; the downloaded files are never deleted by this. A blocked import is kept (and stopped with `stop`), never removed"}
+            delete_files_after_import: {type: boolean, default: false, description: "with `remove`: also delete the downloaded file, only when the import copied it (never a hardlink) and the copy in the library has the same size"}
             limits: {$ref: "#/components/schemas/Limits"}
             listen_port: {type: [integer, "null"], description: "incoming peer port; null = the first free one of 6881-6889"}
             bind_interface: {type: [string, "null"], description: "bind every torrent socket to this interface (a VPN's wg0); the engine does not start, or pauses, without it"}

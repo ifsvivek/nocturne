@@ -103,6 +103,8 @@ export async function render(view) {
   const dir = h("input", { type: "text", name: "dir", value: dl.dir || "", placeholder: "default: the server's data folder" });
   const ratio = h("input", { type: "number", min: "0", step: "0.1", name: "seed_ratio", value: dl.seed_ratio ?? 1 });
   const hours = h("input", { type: "number", min: "0", name: "seed_hours", value: dl.seed_hours ?? 168 });
+  const after = select("after_download", [["seed", "Keep seeding (until the ratio or hours above)"], ["stop", "Stop seeding, keep it listed"], ["remove", "Stop seeding and remove it from the list"]], dl.after_download || "seed");
+  const delCopy = sw("delete_files_after_import", !!dl.delete_files_after_import, "Also delete the downloaded file when the import copied it");
   const lim = dl.limits || {};
   const kib = (v) => (v ? Math.round(v / 1024) : 0);
   const down = h("input", { type: "number", min: "0", name: "down_kib", value: kib(lim.down_bps) });
@@ -125,6 +127,7 @@ export async function render(view) {
     const bps = (i) => (Number(i.value) > 0 ? Math.round(Number(i.value) * 1024) : null);
     next.downloads = {
       ...next.downloads, dir: dir.value.trim() || null, seed_ratio: Number(ratio.value), seed_hours: Number(hours.value),
+      after_download: after.value, delete_files_after_import: on(delCopy),
       limits: { down_bps: bps(down), up_bps: bps(up) },
       listen_port: Number(listen.value) || null, bind_interface: iface.value.trim() || null,
       dht: on(dht), lsd: on(lsd), upnp: on(upnp),
@@ -142,6 +145,8 @@ export async function render(view) {
     h("p.note", "Address changes take effect when the server restarts.")),
   h("section.card.stack", h("h3", "Downloads"),
     h("div.form-grid", h("div.full", field("Download folder", dir)), field("Seed until ratio", ratio, "0 = no ratio limit"), field("or hours", hours, "0 = no time limit"),
+      h("div.full", field("When a download is finished and imported", after, "Stop and remove wait for the import, so it never loses its file. A torrent whose import is blocked is kept, and removed from the list only after a successful import. Removing never deletes the downloaded files.")),
+      h("div.full", delCopy),
       field("Download limit (KiB/s)", down, "0 = unlimited"), field("Upload limit (KiB/s)", up, "0 = unlimited"),
       field("Active downloads", maxDl, "0 = no limit; the rest wait"), field("Active seeds", maxSeed, "0 = no limit")),
     h("h3", "Network"),
