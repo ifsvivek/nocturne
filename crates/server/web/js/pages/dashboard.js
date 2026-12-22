@@ -58,12 +58,19 @@ async function firstSteps(libs) {
 
 export async function render(view) {
   view.title("Home");
-  const [titles, libs] = await Promise.all([getOr("/library/titles", []), getOr("/library/libraries", [])]);
+  // Never the whole list: the newest titles and the ones that lack something are what the shelves show, and the names (id, kind, name, year) are what the activity lines look up.
+  const fetchTitles = async () => {
+    const [newest, lacking, all] = await Promise.all([getOr("/library/titles?sort=added&limit=120", []), getOr("/library/titles?show=missing&sort=added&limit=60", []), getOr("/library/titles?compact=true", [])]);
+    return { titles: [...new Map([...newest, ...lacking].map((t) => [t.id, t])).values()], all };
+  };
+  const [first, libs] = await Promise.all([fetchTitles(), getOr("/library/libraries", [])]);
+  const titles = first.titles;
+  let every = first.all;
   const steps = h("div");
   const shelves = h("div");
   const server = h("div");
   const recent = () => titles.filter((t) => t.on_disk).sort((a, b) => b.added - a.added || b.id - a.id);
-  let seen = await watching(titles).catch(() => []);
+  let seen = await watching(every).catch(() => []);
 
   // The picture: up to five titles that have one; the first is what you watched last, else the newest.
   const [now] = seen;
@@ -107,10 +114,12 @@ export async function render(view) {
       getOr(`/library/calendar?from=${day(-365)}&to=${day(0)}`, []),
     ]);
     if (again) {
-      titles.splice(0, Infinity, ...(await getOr("/library/titles", [])));
-      seen = await watching(titles).catch(() => seen);
+      const fresh = await fetchTitles();
+      titles.splice(0, Infinity, ...fresh.titles);
+      every = fresh.all;
+      seen = await watching(every).catch(() => seen);
     }
-    const names = new Map(titles.map((t) => [t.id, t.name]));
+    const names = new Map(every.map((t) => [t.id, t.name]));
     const missing = due.filter((e) => e.unit.monitored && !e.unit.file).reverse().slice(0, 24);
     const loading = queue.filter((q) => q.grab.state === "downloading").slice(0, 24);
     const waiting = asks.filter((r) => r.status === "pending");

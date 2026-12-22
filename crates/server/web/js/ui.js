@@ -222,6 +222,18 @@ const seen = typeof IntersectionObserver === "undefined" ? null : new Intersecti
   }
 }, { rootMargin: "300px" });
 
+// A picture that has scrolled far away is let go (a wall of 20,000 posters must not hold them all); it is fetched again when it comes back near.
+const far = typeof IntersectionObserver === "undefined" ? null : new IntersectionObserver((list) => {
+  for (const e of list) {
+    if (e.isIntersecting) continue;
+    far.unobserve(e.target);
+    if (!e.target.isConnected) continue;
+    e.target.querySelector("img")?.remove();
+    e.target.classList.remove("has-img");
+    seen.observe(e.target);
+  }
+}, { rootMargin: "2500px" });
+
 export function art(titleId, name, cls = "", kind = "poster", fallback = null) {
   const box = h("div.art", { class: cls, "aria-hidden": "true" }, h("span", initial(name)));
   box.load = async () => {
@@ -235,6 +247,7 @@ export function art(titleId, name, cls = "", kind = "poster", fallback = null) {
     await img.decode().catch(() => {});
     box.append(img);
     box.classList.add("has-img");
+    far?.observe(box);
   };
   if (seen) seen.observe(box); else box.load();
   return box;

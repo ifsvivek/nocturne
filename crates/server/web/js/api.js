@@ -29,7 +29,7 @@ export async function refreshModules() {
   return s;
 }
 
-export async function api(method, path, body) {
+export async function api(method, path, body, meta) {
   const mod = mods.get(path.split(/[/?]/)[1]);
   if (mod && !mod.running) throw new ApiError(503, "That module is switched off.");
   const headers = { Accept: "application/json" };
@@ -57,6 +57,7 @@ export async function api(method, path, body) {
     if (r.status === 401 && !path.startsWith("/auth/login") && !path.startsWith("/setup")) onUnauthorized();
     throw new ApiError(r.status, msg);
   }
+  if (meta) meta.total = Number(r.headers.get("x-total-count")) || undefined;
   if (path === "/status" && data && data.modules) setModules(data.modules);
   // Modules start and stop during PUT /config; know their states before the next page asks.
   if (method === "PUT" && path === "/config") await refreshModules().catch(() => {});
@@ -65,7 +66,10 @@ export async function api(method, path, body) {
 
 // A picture needs the bearer token, which an <img src> cannot send: fetch it and hand back a data: URL (the CSP allows img-src data:). Misses are remembered too.
 const pics = new Map();
+const PICS_MAX = 400;
 export function picture(path) {
+  // A poster wall of thousands must not keep every picture as a data: URL in memory: the oldest answers are dropped (asked again if they are needed).
+  if (pics.size > PICS_MAX) for (const k of [...pics.keys()].slice(0, PICS_MAX / 4)) pics.delete(k);
   if (!pics.has(path)) {
     const t = token.get();
     pics.set(path, fetch(`/api/v1${path}`, { headers: t ? { Authorization: `Bearer ${t}` } : {} })
@@ -82,6 +86,12 @@ export function picture(path) {
 }
 
 export const get = (p) => api("GET", p);
+/** GET of a list that is cut into pages: the items and how many there are in all (the `x-total-count` header). */
+export async function getPage(p) {
+  const meta = {};
+  const items = await api("GET", p, undefined, meta);
+  return { items, total: meta.total ?? items.length };
+}
 export const post = (p, b) => api("POST", p, b);
 export const put = (p, b) => api("PUT", p, b);
 export const del = (p) => api("DELETE", p);
