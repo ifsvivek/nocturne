@@ -27,8 +27,6 @@ const MAX_NEVER_FIELDS: usize = 96;
 const ROUTES: &str = include_str!("data/jellyfin-routes.tsv");
 const FIELDS: &str = include_str!("data/jellyfin-fields.tsv");
 const SHAPES: &str = include_str!("data/jellyfin-shapes.tsv");
-/// Strict-shape violations (wrong JSON type, missing required property, null for a non-nullable property) in the answers the rig fetches, deduplicated per route and JSON path. Lower when fixed.
-const MAX_SHAPE_VIOLATIONS: usize = 0;
 
 type Props = Vec<(String, String, bool, bool)>;
 
@@ -926,8 +924,8 @@ async fn parity_report() {
         missing.len()
     );
     assert!(
-        viol.len() <= MAX_SHAPE_VIOLATIONS,
-        "{} strict-shape violations, ceiling {MAX_SHAPE_VIOLATIONS}",
+        viol.is_empty(),
+        "{} strict-shape violations (ceiling 0: wrong JSON type, missing required property or null for a non-nullable one; see the report)",
         viol.len()
     );
     assert!(
