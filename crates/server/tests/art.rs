@@ -31,6 +31,10 @@ async fn posters_are_served_from_the_library_only() {
     let d = tempfile::tempdir().unwrap();
     let movies = d.path().join("Movies");
     write(&movies.join("Heat (1995)/Heat (1995).mkv"), b"heat");
+    write(
+        &movies.join("Heat (1995)/Heat (1995).nfo"),
+        b"<movie><title>Heat</title><year>1995</year><plot>A crew and a cop.</plot><genre>Crime</genre><runtime>170</runtime></movie>",
+    );
     write(&movies.join("Heat (1995)/poster.jpg"), b"\xff\xd8jpeg");
     write(&movies.join("Heat (1995)/fanart.jpg"), b"\xff\xd8back");
     write(&movies.join("Alien (1979)/Alien (1979).mkv"), b"alien");
@@ -152,6 +156,17 @@ async fn posters_are_served_from_the_library_only() {
     let r = get(format!("{base}/library/titles/{heat}/backdrop"), None).await;
     assert_eq!(r.status(), 200);
     assert_eq!(r.bytes().await.unwrap().as_ref(), b"\xff\xd8back");
+
+    // The title page answer says what the library's index knows, beside the title itself.
+    let t: serde_json::Value = get(format!("{base}/library/titles/{heat}"), None)
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(t["title"]["name"], "Heat");
+    assert_eq!(t["about"]["plot"], "A crew and a cop.");
+    assert_eq!(t["about"]["genres"], json!(["Crime"]));
+    assert_eq!(t["about"]["runtime_min"], 170);
 
     // No picture, a symlink out of the folder, no such title.
     for (id, what) in [(arrival, "none"), (alien, "symlink"), (999_999, "unknown")] {
