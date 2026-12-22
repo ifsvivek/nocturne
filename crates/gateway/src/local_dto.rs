@@ -209,6 +209,32 @@ fn art(m: &mut Map<String, Value>, a: &nocturne_local::Art) {
     }
 }
 
+/// The `ImageTags.Primary` value of an item the server draws a placeholder poster for ([`crate::images::placeholder_svg`]); the NOCTURNE app draws its own instead of fetching it.
+pub const PLACEHOLDER_TAG: &str = "placeholder";
+
+fn placeholder_if_bare(m: &mut Map<String, Value>, has_poster: bool) {
+    if !has_poster {
+        m["ImageTags"] = json!({"Primary": PLACEHOLDER_TAG});
+    }
+}
+
+/// The display name behind a member id (for its placeholder poster); only things that have posters.
+pub fn poster_title(lib: &Library, member: &str) -> Option<String> {
+    match parse_member(member)? {
+        Target::File(_, lid) => lib
+            .view(lid)
+            .filter(|v| v.kind == Kind::Movie)
+            .map(|v| v.title),
+        Target::Series(_, show) => lib.series().into_iter().find(|s| s.show == show).map(|s| s.name),
+        Target::Season(_, show, n) => Some(if n == 0 {
+            format!("{show} Specials")
+        } else {
+            format!("{show} Season {n}")
+        }),
+        _ => None,
+    }
+}
+
 /// A file: movie, episode or track. `full` adds the media source (needs a `stat` of the file).
 pub fn file_dto(lib: &Library, v: &View, c: &Ctx, full: bool) -> Value {
     let member = item_id(c.src, v.id);
@@ -247,6 +273,9 @@ pub fn file_dto(lib: &Library, v: &View, c: &Ctx, full: bool) -> Value {
     m.insert("ProviderIds".into(), ids_json(&v.ids));
     m.insert("DateCreated".into(), iso(v.added).into());
     art(&mut m, &v.art);
+    if v.kind == Kind::Movie {
+        placeholder_if_bare(&mut m, v.art.poster.is_some());
+    }
     people(&mut m, c, &v.people);
     if let (Kind::Episode, Some(show)) = (v.kind, &v.show) {
         let sm = format!("series:{}:{show}", c.src.0);
@@ -375,6 +404,7 @@ pub fn series_dto(s: &Series, c: &Ctx) -> Value {
         json!({"PlaybackPositionTicks": 0, "PlayCount": 0, "IsFavorite": false, "Played": false, "Key": member}),
     );
     art(&mut m, &s.art);
+    placeholder_if_bare(&mut m, s.art.poster.is_some());
     people(&mut m, c, &s.people);
     Value::Object(m)
 }
@@ -398,9 +428,11 @@ pub fn season_dto(lib: &Library, show: &str, n: u32, c: &Ctx) -> Value {
         "UserData".into(),
         json!({"PlaybackPositionTicks": 0, "PlayCount": 0, "IsFavorite": false, "Played": false, "Key": member}),
     );
-    if lib.season_poster(show, n).is_some() {
+    let has = lib.season_poster(show, n).is_some();
+    if has {
         m.insert("ImageTags".into(), json!({"Primary": "local"}));
     }
+    placeholder_if_bare(&mut m, has);
     Value::Object(m)
 }
 
