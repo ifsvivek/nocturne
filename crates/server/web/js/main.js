@@ -257,7 +257,7 @@ function buildShell() {
       h("a", { href: "/profile", "data-link": true }, icon("profile"), "Profile"),
       can("apikeys.own") ? h("a", { href: "/apikeys", "data-link": true }, icon("apikeys"), "API keys") : null,
       h("button", { type: "button", on: { click: signOut } }, icon("signout"), "Sign out"),
-      h("hr"), lookControls(),
+      h("hr"), h("div.label-look", "Appearance"), lookControls(),
     ], { cls: "user", button: "plain", name: `${session.me.name}: account and appearance` }));
   const rail = h("nav.rail", { "aria-label": "Management" }, list(admin, true));
   const main = h("main#main", { tabindex: "-1" });

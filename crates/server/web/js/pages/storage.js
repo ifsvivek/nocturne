@@ -80,7 +80,7 @@ export async function render(view) {
             h("dt", "Seed until"), h("dd", `ratio ${dl.seed_ratio} or ${dl.seed_hours} h`),
             h("dt", "Module"), h("dd", dl.enabled ? "On" : "Off")) : h("p.muted", "Not available.")),
         h("div.card", h("h3", "Disks"),
-          disks.length ? h("dl.kv", disks.map((d) => [h("dt.mono", d.path), h("dd", `${bytes(d.free)} free of ${bytes(d.total)}`)]))
+          disks.length ? h("ul.plain", disks.map((d) => h("li", h("div.url", d.path), h("p.muted.small", `${bytes(d.free)} free of ${bytes(d.total)}`), h("progress", { max: String(d.total || 1), value: String((d.total || 0) - (d.free || 0)), "aria-label": `${d.path} used` }))))
             : h("p.muted", "This server does not report disk space yet.")),
         mounts));
   }
