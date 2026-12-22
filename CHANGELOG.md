@@ -4,6 +4,10 @@ All notable changes to the desktop app (`nocturne`, tags `app-vX.Y.Z`) are docum
 
 ## [Unreleased]
 
+### Changed
+- Home's "Latest in Shows" lists each show once, newest first, with "N new episodes" under the name when several arrived (the NOCTURNE server's gateway used to hand over single episodes).
+- Titles and Home heroes without artwork show a tinted stand-in (a colour from the title's name, with its initial) instead of an empty dark box.
+
 ## [0.7.6] - 2026-11-30
 
 The desktop app can now take all of its media from a NOCTURNE server, and is released on its own from this version on.
