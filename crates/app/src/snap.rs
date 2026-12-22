@@ -77,6 +77,8 @@ pub fn on_boot() -> Task<Message> {
                 .ok()
                 .map(|i| Message::Discover(crate::app::discover::Msg::Tick(i))),
             "request-confirm" => Some(Message::Discover(crate::app::discover::Msg::Confirm)),
+            "request-migrate" => Some(Message::Discover(crate::app::discover::Msg::MigAsk)),
+            "request-migrate-go" => Some(Message::Discover(crate::app::discover::Msg::MigGo)),
             "request-close" => Some(Message::Discover(crate::app::discover::Msg::Close)),
             "arr-radarr" => Some(Message::Discover(crate::app::discover::Msg::ArrOpen(
                 nocturne_arr::Service::Radarr,

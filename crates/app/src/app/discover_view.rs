@@ -455,9 +455,8 @@ impl App {
         let n = self.srv_migratable();
         let busy = matches!(self.rq.disc.mig, Some(super::discover_srv::Mig::Sending));
         let mut body: Vec<El> = vec![dim(format!(
-            "This sends {n} request{} from this computer to {}. The server will look for them like any other request, and they are removed from the list on this computer once it has them. Nothing is changed on your media servers.",
-            if n == 1 { "" } else { "s" },
-            self.ns.active_name()
+            "This sends {n} request{} from this computer to your NOCTURNE server. The server will look for them like any other request, and they are removed from the list on this computer once it has them. Nothing is changed on your media servers.",
+            if n == 1 { "" } else { "s" }
         ))];
         if let Some(super::discover_srv::Mig::Failed(m)) = &self.rq.disc.mig {
             body.push(
@@ -664,10 +663,9 @@ impl App {
             );
         }
         if a.done().is_none() && self.srv_on() {
-            body.push(dim(format!(
-                "This sends the request to your NOCTURNE server ({}), which looks for it. Nothing is changed on your media servers.",
-                self.ns.active_name()
-            )));
+            body.push(dim(
+                "This sends the request to your NOCTURNE server, which looks for it. Nothing is changed on your media servers.",
+            ));
         } else if a.done().is_none() {
             body.push(dim(match a.via {
             Some(s) => format!(
