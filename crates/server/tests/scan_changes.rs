@@ -508,3 +508,24 @@ async fn a_manual_match_accepts_absolute_numbers_as_season_one() {
     assert_eq!(f.on_disk(t.id), 2, "episodes 1 and 2 of season 1");
     assert_eq!(snapshot(&f.media), before);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_manual_match_stores_the_picked_hit_for_the_artwork_fetch() {
+    let f = fx();
+    let (lib, root) = f.library("Anime", MediaKind::Series, true);
+    write(&root.join("[Breeze] Mushoku/Mushoku - E01.mkv"), "a");
+    f.meta.hits.lock().unwrap().insert("Mushoku".into(), vec![]);
+    f.scan(lib).await;
+    let um = f.unmatched();
+    assert_eq!(um.len(), 1);
+    f.e.match_unmatched(&f.sh, um[0].id, tvm("Mushoku Tensei", Some(2021), 42))
+        .await
+        .unwrap();
+    f.e.refresh_art(&f.sh, lib, true).await.unwrap();
+    let idx = nocturne_local::Library::open(nocturne_server::scan::index_dir(&f.sh, lib)).unwrap();
+    let e = idx
+        .online_entry(&nocturne_local::online::show_key("Mushoku Tensei"))
+        .expect("an entry under the matched name");
+    let c = e.chosen.as_ref().unwrap();
+    assert_eq!((c.provider.as_str(), c.id.as_str()), ("tvmaze", "42"));
+}

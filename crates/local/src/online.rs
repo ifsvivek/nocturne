@@ -11,8 +11,16 @@ use std::{collections::BTreeMap, path::PathBuf};
 /// TMDB's terms forbid keeping its data longer than six months: refresh at ~5, drop at 6.
 pub const TMDB_REFRESH_SECS: u64 = 150 * 24 * 3600;
 pub const TMDB_MAX_AGE_SECS: u64 = 180 * 24 * 3600;
-/// A lookup that found nothing is tried again after this long.
-pub const RETRY_SECS: u64 = 30 * 24 * 3600;
+/// A lookup that found nothing is tried again after this long: 1 hour, then 6 hours, a day, and weekly from the fourth miss on (a key added later or an explicit refresh retries at once).
+pub fn retry_secs(fails: u32) -> u64 {
+    const H: u64 = 3600;
+    match fails {
+        0 | 1 => H,
+        2 => 6 * H,
+        3 => 24 * H,
+        _ => 7 * 24 * H,
+    }
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct OnlineMeta {
@@ -83,6 +91,12 @@ pub struct OnlineEntry {
     /// matches (an id re-issued after an interrupted scan, a replaced file) is ignored and dropped.
     #[serde(default)]
     pub ident: Option<String>,
+    /// Lookups in a row that found nothing (drives the retry backoff).
+    #[serde(default)]
+    pub fails: u32,
+    /// Look this entry up again at the next run (a pick by hand, an explicit refresh).
+    #[serde(default)]
+    pub retry: bool,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -129,14 +143,14 @@ pub fn album_key(artist: &str, album: &str) -> String {
 /// Does this entry want (another) lookup at `now`?
 pub fn stale(e: Option<&OnlineEntry>, now: u64) -> bool {
     let Some(e) = e else { return true };
-    if e.chosen.is_some() && e.meta.is_none() {
+    if e.retry {
         return true;
     }
     match &e.meta {
         Some(m) if m.provider == "tmdb" => now.saturating_sub(m.fetched) > TMDB_REFRESH_SECS,
         Some(_) => false,
         // Waiting for the user, or nothing found: leave it be for a while.
-        None => e.candidates.is_empty() && now.saturating_sub(e.tried) > RETRY_SECS,
+        None => e.candidates.is_empty() && now.saturating_sub(e.tried) > retry_secs(e.fails),
     }
 }
 
@@ -310,15 +324,28 @@ impl Library {
             .strip_prefix('i')
             .and_then(|n| n.parse().ok())
             .and_then(|id| self.item_ident(id));
+        let prev = self.online.entries.get(key);
+        let miss = meta.is_none() && candidates.is_empty();
+        // A pick by hand stays, so later refreshes fetch the same title.
+        let (chosen, fails) = (
+            prev.and_then(|p| p.chosen.clone()),
+            if miss {
+                prev.map_or(0, |p| p.fails) + 1
+            } else {
+                0
+            },
+        );
         self.online.entries.insert(
             key.to_string(),
             OnlineEntry {
                 tried: now_secs(),
                 meta,
                 candidates,
-                chosen: None,
+                chosen,
                 label: label.to_string(),
                 ident,
+                fails,
+                retry: false,
             },
         );
         self.save_online()
@@ -334,8 +361,58 @@ impl Library {
         };
         e.chosen = Some(c);
         e.candidates.clear();
+        e.retry = true;
         self.save_online()?;
         Ok(true)
+    }
+
+    /// A pick by hand (a manual match): the entry fetches exactly `c` at the next run, whatever it held before.
+    pub fn choose_online_hit(
+        &mut self,
+        key: &str,
+        label: &str,
+        c: Candidate,
+    ) -> Result<(), crate::Error> {
+        let ident = key
+            .strip_prefix('i')
+            .and_then(|n| n.parse().ok())
+            .and_then(|id| self.item_ident(id));
+        let e = self.online.entries.entry(key.to_string()).or_default();
+        if e.chosen.as_ref() != Some(&c) {
+            e.meta = None;
+        }
+        e.chosen = Some(c);
+        (e.candidates, e.retry, e.fails) = (vec![], true, 0);
+        e.label = label.to_string();
+        e.ident = ident;
+        self.save_online()
+    }
+
+    /// Keys of what the index holds now that a lookup is for: series, albums and movie files.
+    fn live_keys(&self) -> std::collections::HashSet<String> {
+        let mut k: std::collections::HashSet<String> =
+            self.series().iter().map(|s| show_key(&s.show)).collect();
+        for v in self.items(Kind::Movie) {
+            k.insert(item_key(v.id));
+        }
+        for v in self.items(Kind::Track) {
+            if let (Some(a), Some(b)) = (&v.artist, &v.album) {
+                k.insert(album_key(a, b));
+            }
+        }
+        k
+    }
+
+    /// An explicit refresh: every miss and every show, movie or album left without a poster is looked up again at the next run, whatever the backoff says. Entries waiting for the user stay.
+    pub fn online_retry_all(&mut self) -> Result<(), crate::Error> {
+        let live = self.live_keys();
+        for (k, e) in self.online.entries.iter_mut() {
+            let no_poster = e.meta.as_ref().is_some_and(|m| m.poster.is_none()) && live.contains(k);
+            if e.candidates.is_empty() && (e.meta.is_none() || no_poster) {
+                e.retry = true;
+            }
+        }
+        self.save_online()
     }
 
     /// Entries waiting for a choice: `(key, label, candidates)`.
@@ -350,15 +427,30 @@ impl Library {
 
     /// Drop TMDB data older than its six-month limit (run it every time, even with TMDB switched off), and the
     /// art files nothing refers to any more. Returns how many entries were dropped.
+    /// Also drops the entries of shows and albums that are no longer in the library, and creates an empty `online.json` if the library has none yet.
     pub fn online_prune(&mut self, now: u64) -> Result<usize, crate::Error> {
         let before = self.online.entries.len();
-        self.online.entries.retain(|_, e| {
+        let live = self.live_keys();
+        let fresh = |e: &OnlineEntry| {
             e.meta.as_ref().is_none_or(|m| {
                 m.provider != "tmdb" || now.saturating_sub(m.fetched) <= TMDB_MAX_AGE_SECS
             })
-        });
+        };
+        let mut keep = std::collections::HashSet::new();
+        for (k, e) in &self.online.entries {
+            // File entries are checked against their file by `entry_matches`; names against what the index lists.
+            let here = if k.starts_with('i') {
+                true
+            } else {
+                live.contains(k)
+            };
+            if here && fresh(e) {
+                keep.insert(k.clone());
+            }
+        }
+        self.online.entries.retain(|k, _| keep.contains(k));
         let dropped = before - self.online.entries.len();
-        if dropped > 0 {
+        if dropped > 0 || !self.dir.join("online.json").exists() {
             self.save_online()?;
             self.sweep_art();
         }
@@ -448,12 +540,27 @@ mod tests {
             !stale(Some(&mb), 400 * day),
             "keyless providers have no age limit"
         );
-        // Nothing found: quiet for a month; waiting for the user: never auto-retried.
-        let none = OnlineEntry {
+        // Nothing found: 1 h, 6 h, a day, then weekly; waiting for the user: never auto-retried.
+        let miss = |fails| OnlineEntry {
             tried: 0,
+            fails,
             ..Default::default()
         };
-        assert!(!stale(Some(&none), 29 * day) && stale(Some(&none), 31 * day));
+        let hour = 3600;
+        assert!(!stale(Some(&miss(1)), hour) && stale(Some(&miss(1)), hour + 1));
+        assert!(!stale(Some(&miss(2)), 6 * hour) && stale(Some(&miss(2)), 7 * hour));
+        assert!(!stale(Some(&miss(3)), 23 * hour) && stale(Some(&miss(3)), 25 * hour));
+        assert!(!stale(Some(&miss(9)), 6 * day) && stale(Some(&miss(9)), 8 * day));
+        assert!(
+            stale(Some(&miss(0)), 529 * hour),
+            "entries from before the backoff retry"
+        );
+        let none = miss(1);
+        let forced = OnlineEntry {
+            retry: true,
+            ..none.clone()
+        };
+        assert!(stale(Some(&forced), 0));
         let ask = OnlineEntry {
             candidates: vec![Candidate::default()],
             ..Default::default()
@@ -461,6 +568,7 @@ mod tests {
         assert!(!stale(Some(&ask), 400 * day));
         let picked = OnlineEntry {
             chosen: Some(Candidate::default()),
+            retry: true,
             ..Default::default()
         };
         assert!(stale(Some(&picked), 0));

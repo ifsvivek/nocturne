@@ -135,8 +135,10 @@ export async function render(view) {
   let query = "";
   const add = h("button.btn.primary", { type: "button" }, "Add title");
   const scan = h("button.btn", { type: "button", title: "Look for files already in the library folders" }, "Scan folders");
+  const refreshArt = h("button.btn", { type: "button", title: "Fetch posters and details again, including for titles that found nothing before" }, "Refresh artwork");
   const unmatchedBtn = h("button.btn", { type: "button", hidden: true });
-  view.actions.append(unmatchedBtn, scan, add);
+  view.actions.append(unmatchedBtn, refreshArt, scan, add);
+  refreshArt.addEventListener("click", () => act(refreshArt, () => post("/library/refresh"), "Refreshing artwork in the background"));
   scan.addEventListener("click", () => act(scan, () => post("/library/jobs/library_scan/run"), "Scanning the library folders"));
   unmatchedBtn.addEventListener("click", async () => { await unmatchedDialog(); load(); });
   const box = h("div");
