@@ -443,6 +443,8 @@ pub struct Filter {
     /// Exactly these member ids (`Ids`), when given.
     pub ids: Option<Vec<String>>,
     pub recursive: bool,
+    /// `/Items/Latest` grouping: episodes appear as their series, once, at the newest episode.
+    pub group_series: bool,
 }
 
 /// The items of one local source matching `f`, as DTOs, unsorted.
@@ -531,6 +533,7 @@ pub fn query(lib: &Library, f: &Filter, c: &Ctx) -> Vec<Value> {
                     );
                 }
             }
+            None if f.group_series => out.extend(latest_series(lib, c)),
             None => out.extend(
                 lib.items(Kind::Episode)
                     .iter()
@@ -546,6 +549,45 @@ pub fn query(lib: &Library, f: &Filter, c: &Ctx) -> Vec<Value> {
         );
     }
     filter_rest(out, f)
+}
+
+/// One `(show, newest added, new unplayed episodes)` per show; "new" = added within [`NEW_WINDOW`] of the newest.
+fn group_latest(eps: impl Iterator<Item = (String, u64, bool)>) -> Vec<(String, u64, u32)> {
+    let mut all: HashMap<String, Vec<(u64, bool)>> = HashMap::new();
+    for (show, added, played) in eps {
+        all.entry(show).or_default().push((added, played));
+    }
+    all.into_iter()
+        .map(|(show, v)| {
+            let newest = v.iter().map(|e| e.0).max().unwrap_or(0);
+            let n = v
+                .iter()
+                .filter(|(a, p)| !p && a + NEW_WINDOW >= newest)
+                .count();
+            (show, newest, n as u32)
+        })
+        .collect()
+}
+
+const NEW_WINDOW: u64 = 3 * 86_400;
+
+/// The shows with new episodes as Series DTOs (`DateCreated` = newest episode, `UserData.UnplayedItemCount` = how many arrived).
+fn latest_series(lib: &Library, c: &Ctx) -> Vec<Value> {
+    let by_show: HashMap<String, Series> =
+        lib.series().into_iter().map(|s| (s.show.clone(), s)).collect();
+    let eps = lib.items(Kind::Episode);
+    let g = group_latest(
+        eps.iter()
+            .filter_map(|v| Some((v.show.clone()?, v.added, lib.state(v.id).played))),
+    );
+    g.into_iter()
+        .filter_map(|(show, added, n)| {
+            let mut d = series_dto(by_show.get(&show)?, c);
+            d["DateCreated"] = iso(added).into();
+            d["UserData"]["UnplayedItemCount"] = n.into();
+            Some(d)
+        })
+        .collect()
 }
 
 fn filter_rest(v: Vec<Value>, f: &Filter) -> Vec<Value> {
@@ -691,6 +733,26 @@ mod tests {
         for bad in ["", "x", "view:1:other", "a:b", "series:x:y"] {
             assert!(parse_member(bad).is_none(), "{bad}");
         }
+    }
+
+    #[test]
+    fn latest_groups_episodes_by_show() {
+        let day = 86_400;
+        let g = group_latest(
+            [
+                ("A", 10 * day, false),
+                ("A", 10 * day + 5, false),
+                ("A", 2 * day, false), // old: not "new"
+                ("A", 10 * day, true), // played
+                ("B", 20 * day, false),
+            ]
+            .into_iter()
+            .map(|(s, a, p)| (s.to_string(), a, p)),
+        );
+        let get = |s: &str| g.iter().find(|x| x.0 == s).cloned().unwrap();
+        assert_eq!(g.len(), 2);
+        assert_eq!(get("A"), ("A".into(), 10 * day + 5, 2));
+        assert_eq!(get("B").2, 1);
     }
 
     #[test]
