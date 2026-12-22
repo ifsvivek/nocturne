@@ -103,7 +103,20 @@ impl Db {
 
     /// [`Db::put`] for several records in one transaction.
     pub fn put_all<T: Rec>(&self, rs: &mut [T]) -> Res<Vec<u64>> {
-        let tx = self.0.begin_write().map_err(e)?;
+        self.put_all_with(rs, false)
+    }
+
+    /// [`Db::put_all`] without waiting for the disk: the records are safe against a crash of the program but may be lost in a power cut until the next ordinary write (any `put`, `set_meta`) flushes them. For what a scan can rebuild by scanning again: an fsync per title costs 10 to 100 ms on a spinning disk, so thousands of titles took hours.
+    pub fn put_all_lazy<T: Rec>(&self, rs: &mut [T]) -> Res<Vec<u64>> {
+        self.put_all_with(rs, true)
+    }
+
+    /// [`Db::put_all`] (`lazy` false) or [`Db::put_all_lazy`].
+    pub fn put_all_with<T: Rec>(&self, rs: &mut [T], lazy: bool) -> Res<Vec<u64>> {
+        let mut tx = self.0.begin_write().map_err(e)?;
+        if lazy {
+            tx.set_durability(redb::Durability::None).map_err(e)?;
+        }
         let mut ids = Vec::with_capacity(rs.len());
         {
             let mut meta = tx.open_table(META).map_err(e)?;
@@ -151,6 +164,18 @@ impl Db {
         Ok(out)
     }
 
+    /// Every record as its stored bytes, without parsing it: for a pass over a big table that needs one field (see [`field_u64`]).
+    pub fn each_raw<T: Rec>(&self, mut f: impl FnMut(&[u8])) -> Res<()> {
+        let tx = self.0.begin_read().map_err(e)?;
+        let Some(t) = missing_is_none(tx.open_table(T::TABLE))? else {
+            return Ok(());
+        };
+        for row in t.iter().map_err(e)? {
+            f(row.map_err(e)?.1.value());
+        }
+        Ok(())
+    }
+
     pub fn delete<T: Rec>(&self, ids: &[u64]) -> Res<()> {
         let tx = self.0.begin_write().map_err(e)?;
         {
@@ -175,10 +200,30 @@ impl Db {
     }
 }
 
+/// The number after `"key":` in a record serialised by serde_json, looked for in the first 80 bytes only (the field is near the start; a key inside a string is escaped, so the first plain match is the field). `None` when it is not there.
+pub fn field_u64(rec: &[u8], key: &str) -> Option<u64> {
+    let pat = format!("\"{key}\":");
+    let head = &rec[..rec.len().min(80)];
+    let at = head.windows(pat.len()).position(|w| w == pat.as_bytes())? + pat.len();
+    let digits = head[at..].iter().take_while(|b| b.is_ascii_digit()).count();
+    std::str::from_utf8(&head[at..at + digits])
+        .ok()?
+        .parse()
+        .ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use nocturne_arr_types::MediaKind;
+
+    #[test]
+    fn a_field_is_read_from_the_start_of_a_record() {
+        let r = br#"{"id":12,"title":345,"name":"a \"title\":9","file":null}"#;
+        assert_eq!(field_u64(r, "title"), Some(345));
+        assert_eq!(field_u64(r, "id"), Some(12));
+        assert_eq!(field_u64(r, "nope"), None);
+    }
 
     #[test]
     fn ids_are_assigned_never_reused_and_survive_reopen() {

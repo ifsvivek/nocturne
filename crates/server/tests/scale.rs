@@ -4,11 +4,9 @@
 mod scale;
 
 use nocturne_arr_types::{Ids, MediaKind};
-use nocturne_core::server::{
-    Library, LibraryMode, LookupHit, Profile, ServerConfig, Title, Unit,
-};
+use nocturne_core::server::{Library, LibraryMode, LookupHit, Profile, ServerConfig, Title, Unit};
 use nocturne_server::fake::{FakeDownloader, FakeIndexer, FakeMeta, unit};
-use nocturne_server::library::Engine;
+use nocturne_server::library::{Engine, TitleQuery};
 use nocturne_server::module::Registry;
 use nocturne_server::modules::{downloads::Backend, with};
 use nocturne_server::state::{Paths, Secrets, Shared};
@@ -35,7 +33,10 @@ fn fx() -> Fx {
         Paths::under(&d.path().join("state")),
         ServerConfig::default(),
         Secrets::memory(),
-        Registry::new(with(Backend::Fake(Arc::new(FakeDownloader::default())), e.clone())),
+        Registry::new(with(
+            Backend::Fake(Arc::new(FakeDownloader::default())),
+            e.clone(),
+        )),
     )
     .unwrap();
     let mut ps: Vec<Profile> = [MediaKind::Movie, MediaKind::Series]
@@ -45,7 +46,13 @@ fn fx() -> Fx {
     sh.db.put_all(&mut ps).unwrap();
     let media = d.path().join("media");
     std::fs::create_dir_all(&media).unwrap();
-    Fx { _d: d, sh, e, meta, media }
+    Fx {
+        _d: d,
+        sh,
+        e,
+        meta,
+        media,
+    }
 }
 
 fn library(f: &Fx, name: &str, kind: MediaKind, root: PathBuf) -> u64 {
@@ -77,7 +84,12 @@ fn provider(f: &Fx, s: &Shape) {
         let mut v: Vec<Unit> = vec![];
         for sn in 1..=s.seasons as u32 {
             for ep in 1..=s.episodes as u32 {
-                v.push(unit(&format!("Chapter {ep}"), Some(sn), Some(ep), "2015-01-01"));
+                v.push(unit(
+                    &format!("Chapter {ep}"),
+                    Some(sn),
+                    Some(ep),
+                    "2015-01-01",
+                ));
             }
         }
         units.insert(scale::show_name(i), v);
@@ -108,22 +120,38 @@ fn list_all(f: &Fx) -> usize {
 async fn run(s: Shape, bound: Option<f64>) {
     let f = fx();
     provider(&f, &s);
-    let (_, _) = timed(&format!("generate {} files", s.files()), || make(&f.media, &s));
+    let (_, _) = timed(&format!("generate {} files", s.files()), || {
+        make(&f.media, &s)
+    });
     let movies = library(&f, "Movies", MediaKind::Movie, f.media.join("Movies"));
     let shows = library(&f, "Shows", MediaKind::Series, f.media.join("Shows"));
     let t = std::time::Instant::now();
     let sum = f.e.scan_library(&f.sh, movies).await.unwrap();
-    println!("SCALE {:<34} {:>9.1} ms ({} titles added)", "cold scan, movies", t.elapsed().as_secs_f64() * 1e3, sum.titles_added);
+    println!(
+        "SCALE {:<34} {:>9.1} ms ({} titles added)",
+        "cold scan, movies",
+        t.elapsed().as_secs_f64() * 1e3,
+        sum.titles_added
+    );
     assert_eq!(sum.unmatched, 0);
     let t = std::time::Instant::now();
     let sum = f.e.scan_library(&f.sh, shows).await.unwrap();
     let cold = t.elapsed();
-    println!("SCALE {:<34} {:>9.1} ms ({} titles added)", "cold scan, shows", cold.as_secs_f64() * 1e3, sum.titles_added);
+    println!(
+        "SCALE {:<34} {:>9.1} ms ({} titles added)",
+        "cold scan, shows",
+        cold.as_secs_f64() * 1e3,
+        sum.titles_added
+    );
     assert_eq!(sum.titles_added, s.shows);
     let t = std::time::Instant::now();
     let same = !f.e.needs_scan(&f.sh, movies, false).await.unwrap();
     let check = t.elapsed();
-    println!("SCALE {:<34} {:>9.1} ms", "change check (needs_scan)", check.as_secs_f64() * 1e3);
+    println!(
+        "SCALE {:<34} {:>9.1} ms",
+        "change check (needs_scan)",
+        check.as_secs_f64() * 1e3
+    );
     assert!(same, "nothing changed");
     for i in 0..50 {
         extra_movie(&f.media, i, "x");
@@ -140,12 +168,54 @@ async fn run(s: Shape, bound: Option<f64>) {
     let t = std::time::Instant::now();
     let sum = f.e.scan_library(&f.sh, movies).await.unwrap();
     let plus = t.elapsed();
-    println!("SCALE {:<34} {:>9.1} ms", "rescan, 50 films added", plus.as_secs_f64() * 1e3);
+    println!(
+        "SCALE {:<34} {:>9.1} ms",
+        "rescan, 50 films added",
+        plus.as_secs_f64() * 1e3
+    );
     assert_eq!(sum.titles_added, 50);
-    let (n, list) = timed("titles list (all, as before)", || list_all(&f));
+    let (n, _) = timed("titles list (old way: all units)", || list_all(&f));
     assert_eq!(n, s.movies + 50 + s.shows);
-    let first = f.sh.db.all::<Title>().unwrap().into_iter().find(|t| t.kind == MediaKind::Series).unwrap();
-    let (_, page) = timed("one show's page (detail)", || Engine::detail(&f.sh, first.id).unwrap().unwrap());
+    let q = TitleQuery::default();
+    let ((total, rows), list) = timed("titles list (all, no paging)", || {
+        Engine::title_rows(&f.sh, &q).unwrap()
+    });
+    assert_eq!((total, rows.len()), (n, n));
+    let kib = |v: &serde_json::Value| v.to_string().len() / 1024;
+    println!(
+        "SCALE titles json: all {n} titles {} KiB, a page of 96 {} KiB",
+        kib(&serde_json::to_value(&rows).unwrap()),
+        kib(&serde_json::to_value(&rows[..96.min(n)]).unwrap())
+    );
+    let q = TitleQuery {
+        sort: Some("name".into()),
+        limit: Some(60),
+        offset: Some(120),
+        ..Default::default()
+    };
+    let ((total, rows), _) = timed("titles page (60, by name)", || {
+        Engine::title_rows(&f.sh, &q).unwrap()
+    });
+    assert_eq!((total, rows.len()), (n, 60));
+    let q = TitleQuery {
+        q: Some("added x".into()),
+        limit: Some(60),
+        ..Default::default()
+    };
+    let ((total, _), _) = timed("titles page (name filter)", || {
+        Engine::title_rows(&f.sh, &q).unwrap()
+    });
+    assert_eq!(total, 50);
+    let first =
+        f.sh.db
+            .all::<Title>()
+            .unwrap()
+            .into_iter()
+            .find(|t| t.kind == MediaKind::Series)
+            .unwrap();
+    let (_, page) = timed("one show's page (detail)", || {
+        Engine::detail(&f.sh, first.id).unwrap().unwrap()
+    });
     println!("SCALE peak RSS {} MiB", peak_rss_mib());
     if let Some(k) = bound {
         let ms = |d: std::time::Duration| d.as_secs_f64() * 1000.0;
