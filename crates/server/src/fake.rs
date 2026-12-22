@@ -424,6 +424,7 @@ pub struct FakeMeta {
     pub units: Mutex<HashMap<String, Vec<Unit>>>,
     /// Lookup answers by query (default: one hit named like the query, from 2020).
     pub hits: Mutex<HashMap<String, Vec<LookupHit>>>,
+    pub tmdb: Mutex<Option<String>>,
 }
 
 pub fn unit(name: &str, season: Option<u32>, episode: Option<u32>, date: &str) -> Unit {
@@ -442,6 +443,25 @@ pub fn unit(name: &str, season: Option<u32>, episode: Option<u32>, date: &str) -
 }
 
 impl Metadata for FakeMeta {
+    fn tmdb_key(&self) -> Option<String> {
+        self.tmdb.lock().unwrap().clone()
+    }
+
+    fn set_tmdb_key(&self, k: Option<String>) {
+        *self.tmdb.lock().unwrap() = k;
+    }
+
+    /// The key "bad" is refused.
+    fn check_tmdb<'a>(&'a self, key: &'a str) -> BoxFut<'a, std::result::Result<(), String>> {
+        Box::pin(async move {
+            if key == "bad" {
+                Err("TMDB refused this key".into())
+            } else {
+                Ok(())
+            }
+        })
+    }
+
     fn lookup<'a>(
         &'a self,
         kind: MediaKind,

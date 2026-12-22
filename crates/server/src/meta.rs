@@ -17,25 +17,57 @@ pub trait Metadata: Send + Sync + 'static {
     fn enrich<'a>(&'a self, _index: &'a LocalBackend) -> BoxFut<'a, ()> {
         Box::pin(async {})
     }
+    /// The TMDB key in use: the one saved in the server's settings, else (on a machine that also runs the app) the app's. Blocking: may read the keyring.
+    fn tmdb_key(&self) -> Option<String> {
+        None
+    }
+    /// The server's own key, loaded from its keyring entry at start and after a change in Settings.
+    fn set_tmdb_key(&self, _: Option<String>) {}
+    /// Ask TMDB whether `key` is accepted.
+    fn check_tmdb<'a>(&'a self, _key: &'a str) -> BoxFut<'a, Result<(), String>> {
+        Box::pin(async { Ok(()) })
+    }
 }
 
-pub struct Online(pub nocturne_core::online::Engine);
+pub struct Online(
+    pub nocturne_core::online::Engine,
+    std::sync::RwLock<Option<String>>,
+);
 
 impl Default for Online {
     fn default() -> Self {
-        Self(nocturne_core::online::Engine::new(
+        Self(
+            nocturne_core::online::Engine::new(Default::default(), Default::default()),
             Default::default(),
-            Default::default(),
-        ))
+        )
     }
 }
 
 impl Metadata for Online {
+    fn tmdb_key(&self) -> Option<String> {
+        let own = self.1.read().unwrap().clone();
+        own.or_else(nocturne_core::online::tmdb_key)
+    }
+
+    fn set_tmdb_key(&self, k: Option<String>) {
+        *self.1.write().unwrap() = k;
+    }
+
+    fn check_tmdb<'a>(&'a self, key: &'a str) -> BoxFut<'a, Result<(), String>> {
+        use nocturne_core::online::http::Err;
+        Box::pin(async move {
+            self.0.validate_tmdb(key).await.map_err(|e| match e {
+                Err::Auth => "TMDB refused this key".to_string(),
+                _ => "TMDB could not be reached".to_string(),
+            })
+        })
+    }
+
     fn enrich<'a>(&'a self, index: &'a LocalBackend) -> BoxFut<'a, ()> {
         Box::pin(async move {
             // TMDB only with the user's own key (keyring); TVmaze and MusicBrainz need none.
             let p = nocturne_core::online::Providers {
-                tmdb_key: nocturne_core::online::tmdb_key(),
+                tmdb_key: self.tmdb_key(),
                 tvmaze: true,
                 musicbrainz: true,
             };
@@ -53,7 +85,7 @@ impl Metadata for Online {
     ) -> BoxFut<'a, Result<Vec<LookupHit>, String>> {
         Box::pin(async move {
             // Movies need the user's own TMDB key (the one NOCTURNE's online details use, in the keyring).
-            let key = nocturne_core::online::tmdb_key();
+            let key = self.tmdb_key();
             self.0
                 .search_titles(kind, q, key.as_deref())
                 .await

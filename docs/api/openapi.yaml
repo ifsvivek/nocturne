@@ -646,6 +646,26 @@ paths:
         - {name: q, in: query, required: true, schema: {type: string}}
       responses:
         "200": {description: ok, content: {application/json: {schema: {type: array, items: {$ref: "#/components/schemas/LookupHit"}}}}}
+  /api/v1/library/metadata:
+    get:
+      x-permission: library.manage
+      summary: Whether a TMDB key is set (never the key), and how many movies and shows have no poster while none is
+      responses:
+        "200": {description: ok, content: {application/json: {schema: {type: object, properties: {tmdb_configured: {type: boolean}, missing_art: {type: integer}}}}}}
+    put:
+      x-permission: server.settings
+      summary: Save the TMDB key in the keyring (blank removes it) and scan the libraries for details and artwork
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [tmdb_key], properties: {tmdb_key: {type: string, writeOnly: true}}}}}}
+      responses:
+        "200": {description: saved}
+  /api/v1/library/metadata/test:
+    post:
+      x-permission: server.settings
+      summary: Ask TMDB whether a key (the body's, else the saved one) is accepted
+      requestBody: {required: false, content: {application/json: {schema: {type: object, properties: {tmdb_key: {type: string, writeOnly: true}}}}}}
+      responses:
+        "200": {description: accepted}
+        "400": {description: refused or unreachable}
   /api/v1/library/jobs:
     get:
       x-permission: tasks.run
