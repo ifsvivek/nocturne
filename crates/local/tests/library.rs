@@ -775,6 +775,7 @@ fn fansub_names_become_one_series_and_an_old_index_is_parsed_again() {
 }
 
 #[test]
+#[cfg(unix)]
 fn an_unreadable_folder_marks_nothing_missing() {
     use std::os::unix::fs::PermissionsExt;
     let f = fx();
