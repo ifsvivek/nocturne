@@ -1089,6 +1089,10 @@ fn job_name(j: Job) -> (&'static str, &'static str) {
             "Generate thumbnails",
             "Cuts a frame from videos that have no picture: episode thumbnails and backdrops (uses CPU at the lowest priority).",
         ),
+        Job::DownloadMissingSubtitles => (
+            "Download missing subtitles",
+            "Fetches subtitles from OpenSubtitles (your own key and login) for titles that have none in the wanted languages. Off until switched on in Settings.",
+        ),
     }
 }
 

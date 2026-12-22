@@ -427,18 +427,20 @@ pub(crate) fn file_arg(p: &Path) -> OsString {
 
 /// What a local file holds: the cached probe plus the subtitle files next to it and `extra` (subtitles the library downloaded for it). Without a probe (no ffprobe, or not media) only the subtitle files, `None` when there are none. Blocking.
 pub fn local_media(path: &Path, extra: Vec<PathBuf>) -> Option<Arc<Media>> {
-    use crate::subtitles::{Name, file_codec, sidecars};
+    use crate::subtitles::{Name, file_codec, parse_name, sidecars};
     let base = probe_file(path);
     let mut subs = sidecars(path);
     subs.extend(extra.into_iter().filter_map(|p| {
         let ext = p.extension()?.to_str()?.to_ascii_lowercase();
-        matches!(ext.as_str(), "srt" | "ass" | "ssa" | "vtt").then(|| {
-            let n = Name {
-                ext,
-                ..Default::default()
-            };
-            (p, n)
-        })
+        if !matches!(ext.as_str(), "srt" | "ass" | "ssa" | "vtt") {
+            return None;
+        }
+        // The server's downloads are named `<language>.<n>[.hi|.forced].<ext>` and say what they are; the app's older `<language>-<id>.<ext>` do not.
+        let name = p.file_name()?.to_str()?;
+        let said = (name.split('.').count() > 2)
+            .then(|| parse_name("x", &format!("x.{name}")))
+            .flatten();
+        Some((p, said.unwrap_or(Name { ext, ..Default::default() })))
     }));
     if subs.is_empty() {
         return base;

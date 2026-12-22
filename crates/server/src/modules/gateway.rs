@@ -234,6 +234,12 @@ impl Run {
         )
         .await?;
         migrate_account(sh, &gw.st, had_account);
+        // Jellyfin apps search and download subtitles through the server's own OpenSubtitles key.
+        let subs = sh.ext::<crate::subs::Subs>();
+        subs.bind(sh).await;
+        gw.st
+            .ext::<nocturne_gateway::remote_subs::Slot>()
+            .set(Some(subs));
         *sh.ext::<StSlot>().0.lock().unwrap() = Some(gw.st.clone());
         let (tx, mut rx) = watch::channel(false);
         let (st, sh2) = (gw.st.clone(), sh.clone());
