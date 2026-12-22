@@ -453,6 +453,7 @@ pub fn finish(st: &State, groups: Vec<Group>, token: Option<&str>) -> Vec<Value>
             h.alias.set(single, gid);
         }
         let mut dto = pref.dto.clone();
+        crate::local_people::apply_download_policy(&mut dto);
         let own = dto.as_object_mut().and_then(|m| m.remove("MediaSources"));
         fn uc<'a>(st: &'a State, c: &'a Entry, gid: Gid, token: Option<&'a str>) -> UrlCtx<'a> {
             UrlCtx {
