@@ -180,7 +180,7 @@ export async function render(view) {
 
   add.addEventListener("click", async () => { if (await signInDialog(null)) await loadSources().then(paintFound); });
   clear(view.body,
-    h("p.muted", "Jellyfin servers and other NOCTURNE servers this server reads from, and the ones discovery sees on your network."),
+    h("p.lead", "Jellyfin servers and other NOCTURNE servers this server reads from, and the ones discovery sees on your network."),
     h("div.stack", sourcesCard, foundCard));
   await loadSources();
   scanNetwork().catch(() => {});

@@ -40,7 +40,6 @@ export async function render(view, key) {
   drawSummary();
 
   const save = h("button.btn.primary", { type: "submit", form: "role-form", disabled: !editable }, creating ? "Create role" : "Save");
-  if (editable) view.actions.append(save);
   if (!creating && can("roles.manage")) view.actions.append(h("a.btn", { href: `/roles/new?from=${encodeURIComponent(base.key)}`, "data-link": true }, "Duplicate"));
   if (!creating && !base.builtin && can("roles.manage")) {
     const rm = h("button.btn.danger", { type: "button" }, "Delete");
@@ -72,7 +71,8 @@ export async function render(view, key) {
     h("div.form-grid", field("Name", name), field("Description", desc)),
     !creating && base.key === "owner" ? h("p.note", "Owner always has every permission and is the only role that manages owners. It cannot be changed.") : null,
     !editable && base && base.key !== "owner" ? h("p.note", "You can look at this role; changing roles needs roles.manage.") : null),
-  h("div.role-layout", h("div.stack", groups), h("aside.card.sticky", summary)));
+  h("div.role-layout", h("div.stack", groups), h("aside.card.sticky", summary)),
+  editable ? view.savebar(save) : null);
 
   // Members.
   function members() {

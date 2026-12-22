@@ -1,4 +1,4 @@
-import { h, clear, field, select, sw, act, table, when, confirm, toast } from "../ui.js";
+import { h, clear, field, select, sw, act, table, when, confirm, toast, mustMatch } from "../ui.js";
 import { get, put, del, post, getOr } from "../api.js";
 import { moduleBadge } from "../modules.js";
 
@@ -17,10 +17,10 @@ function accountSection() {
   const current = h("input", { type: "password", name: "current", autocomplete: "current-password", required: true });
   const next = h("input", { type: "password", name: "new", autocomplete: "new-password", required: true, minlength: 8 });
   const again = h("input", { type: "password", name: "again", autocomplete: "new-password", required: true, minlength: 8 });
+  mustMatch(next, again);
   const save = h("button.btn", { type: "submit" }, "Change password");
   const form = h("form.form-grid", { on: { submit: (ev) => {
     ev.preventDefault();
-    if (next.value !== again.value) { toast("The new passwords do not match.", true); return; }
     act(save, async () => {
       await put("/auth/password", { current: current.value, new: next.value });
       form.reset();
@@ -74,8 +74,7 @@ export async function render(view) {
   view.title("Settings");
   const [config, status] = await Promise.all([get("/config"), get("/status")]);
   const mods = new Map(status.modules.map((m) => [m.name, m]));
-  const save = h("button.btn.primary", { type: "submit", form: "settings-form" }, "Save");
-  view.actions.append(save);
+  const save = h("button.btn.primary", { type: "submit", form: "settings-form" }, "Save changes");
 
   // Every section with `enabled` is a module, known or not.
   const names = [...new Set([...Object.keys(MODULES), ...Object.keys(config).filter((k) => config[k] && typeof config[k] === "object" && "enabled" in config[k])])]
@@ -86,8 +85,8 @@ export async function render(view) {
     const s = sw(`module-${name}`, !!config[name]?.enabled);
     switches.set(name, s.querySelector("input"));
     const m = mods.get(name);
-    return h("li.row",
-      h("div.spacer", h("div", h("strong", label), " ", moduleBadge(m)), desc ? h("div.muted", desc) : null,
+    return h("li",
+      h("div.main", h("div.row", h("strong", label), moduleBadge(m)), desc ? h("div.muted.small", desc) : null,
         m?.error ? h("div.danger-text", m.error) : null),
       s);
   });
@@ -144,7 +143,7 @@ export async function render(view) {
       view.navigate("/settings", true);
     }, "Settings saved");
   } } },
-  h("section.card", h("h3", "Modules"), h("ul.plain.stack", moduleRows)),
+  h("section.card", h("h3", "Modules"), h("ul.list", moduleRows)),
   h("section.card.stack", h("h3", "Web and API address"),
     h("div.form-grid", field("Reachable from", binding), field("Port", port), field("Certificate (PEM)", cert, "Needed for Internet"), field("Private key (PEM)", key), field("Trusted proxy", proxy, "X-Forwarded-For is believed only from this address")),
     h("p.note", "Address changes take effect when the server restarts.")),
@@ -163,8 +162,9 @@ export async function render(view) {
     h("ul.plain.stack", h("li", thumbs)),
     h("div.form-grid", field("At once", thumbJobs, "ffmpeg runs one file at a time by default, at the lowest priority"), field("Disk budget (MB)", thumbMb, "0 = no limit")),
     h("p.note", "Videos with no picture of their own get a frame cut from them: episode thumbnails and, for movies and shows, a backdrop. Nothing is written next to your media. Run it now under Scheduled tasks.")),
-  h("section.card.stack", h("h3", "Requests"), auto));
+  h("section.card.stack", h("h3", "Requests"), auto),
+  view.savebar(save));
 
-  clear(view.body, form, h("p"), await metadataSection(view), accountSection(),
-    h("p.faint", `NOCTURNE server ${status.version}`));
+  clear(view.body, form, await metadataSection(view), accountSection(),
+    h("p"), h("p.faint.small", `NOCTURNE server ${status.version}`));
 }

@@ -1,5 +1,5 @@
 // Your profile, for everyone: who you are and what your roles allow, your password, your devices (dashboard sessions, Jellyfin apps, API keys), Quick Connect for a Jellyfin app, your recent activity.
-import { h, clear, act, field, toast, dateTime } from "../ui.js";
+import { h, clear, act, field, dateTime, mustMatch } from "../ui.js";
 import { get, put, post, can, session } from "../api.js";
 import { deviceTable, activityTable } from "./user.js";
 
@@ -17,10 +17,10 @@ export async function render(view) {
   const current = h("input", { type: "password", autocomplete: "current-password", required: true });
   const next = h("input", { type: "password", autocomplete: "new-password", required: true, minlength: 8 });
   const again = h("input", { type: "password", autocomplete: "new-password", required: true, minlength: 8 });
+  mustMatch(next, again);
   const change = h("button.btn.primary", { type: "submit" }, "Change password");
   const pwForm = h("form.form-grid", { on: { submit: (ev) => {
     ev.preventDefault();
-    if (next.value !== again.value) { toast("The new passwords do not match.", true); return; }
     act(change, async () => {
       await put("/auth/password", { current: current.value, new: next.value });
       pwForm.reset();

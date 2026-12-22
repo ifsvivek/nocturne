@@ -100,7 +100,7 @@ export async function render(view) {
       moduleCard(mods, "tunnel", "Remote access (Cloudflare tunnel)", ROUTES.tunnel.status, (t) => tunnelView(t, reload)),
     ]);
     clear(view.body,
-      h("p.muted", "The gateway gives every Jellyfin client one address over all your sources. Remote access publishes it outside your network."),
+      h("p.lead", "The gateway gives every Jellyfin client one address over all your sources. Remote access publishes it outside your network."),
       h("div.cards", gw, tunnel));
   }
   await load();

@@ -48,7 +48,6 @@ export async function render(view, id) {
   const quota = h("input", { type: "number", min: "0", name: "quota", value: u.request_quota ?? "", placeholder: "No limit" });
   const name = h("input", { type: "text", name: "name", value: u.name, maxlength: 64 });
   const save = h("button.btn.primary", { type: "submit", form: "user-form" }, "Save");
-  view.actions.append(save);
   const form = h("form#user-form.stack", { on: { submit: async (ev) => {
     ev.preventDefault();
     const picked = [...roleBox.querySelectorAll("input:checked")].map((i) => i.value);
@@ -79,7 +78,8 @@ export async function render(view, id) {
   h("section.card.stack", h("h3", "Limits"),
     h("div.form-grid", field("Parental limit", age, "Titles rated above it are hidden in Jellyfin apps"),
       field("Requests per week", quota, "Empty: no limit")),
-    field("Unrated movies and series", unrated, "Titles without a known age rating. Off by default for Restricted / Kids and anyone with a parental limit.")));
+    field("Unrated movies and series", unrated, "Titles without a known age rating. Off by default for Restricted / Kids and anyone with a parental limit.")),
+  view.savebar(save));
 
   // Actions.
   const reset = h("button.btn", { type: "button" }, "Reset password");

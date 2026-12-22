@@ -1,4 +1,4 @@
-import { h, clear, table, KINDS, kindLabel, act, confirm, dialog, field, select, bytes, sw } from "../ui.js";
+import { h, clear, table, empty, KINDS, kindLabel, act, confirm, dialog, field, select, bytes, sw } from "../ui.js";
 import { getOr, post, put, del } from "../api.js";
 import { ROUTES, modules, moduleCard } from "../modules.js";
 
@@ -68,11 +68,10 @@ export async function render(view) {
     const disks = Array.isArray(status?.disk) ? status.disk : [];
     const mounts = await moduleCard(await modules(), "storage", "Network mounts and remote agents", ROUTES.storage.list);
     clear(view.body,
-      h("section.stack",
-        h("h3", "Library folders"),
+      h("section",
         libs === null
-          ? h("div.empty", "The library module is switched off. Turn it on in Settings.")
-          : table(["Name", "Kind", "Folder", ["Mode", "hide-narrow"], ""], rows, "No library folders yet. Add one per kind of media.")),
+          ? empty("The library module is switched off.", h("a.btn.primary", { href: "/settings", "data-link": true }, "Open Settings"))
+          : table(["Name", "Kind", "Folder", ["Mode", "hide-narrow"], ""], rows, empty("Show NOCTURNE where your media is: one folder for each kind. Files that are already there are never changed.", h("button.btn.primary", { type: "button", on: { click: () => add.click() } }, "Add library folder"), "No library folders yet"))),
       h("p"),
       h("div.cards",
         h("div.card", h("h3", "Downloads"),
