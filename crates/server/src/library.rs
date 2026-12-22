@@ -582,6 +582,7 @@ impl Engine {
             progress_at: now(),
             seeding_since: None,
             message: None,
+            details: None,
         };
         let id = sh.db.put(&mut g)?;
         history(sh, &g, HistoryEvent::Grabbed, "")?;
@@ -718,15 +719,12 @@ impl Engine {
             .map(|f| (st.save_path.join(&f.path), f.size))
             .collect();
         let ix = self.ix.clone();
-        let plan = import::plan(&t, &lib, &units, &g.release.parsed, &files, &|n| {
+        // The provider's episode list: absolute numbers of a batch count through it.
+        let all = Self::units_of(sh, t.id)?;
+        let plan = import::plan_in(&t, &lib, &units, &all, &g.release.parsed, &files, &|n| {
             ix.parse(n)
         });
-        let mut problems: Vec<String> = plan
-            .missing
-            .iter()
-            .filter_map(|id| units.iter().find(|u| u.id == *id))
-            .map(|u| format!("no file found for {}", u.name))
-            .collect();
+        let mut problems: Vec<String> = vec![];
         let (mut imported, mut upgraded) = (0, false);
         let mut pairs = vec![];
         for u in &mut units {
@@ -772,19 +770,19 @@ impl Engine {
             imported += 1;
         }
         sh.db.put_all(&mut units)?;
-        let msg = problems.join("; ");
+        let (mut msg, details) = import::report(&units, &plan, &problems);
+        g.details = details.clone();
         if imported == 0 {
             g.state = GrabState::ImportBlocked;
-            g.message = Some(if msg.is_empty() {
-                "nothing to import".into()
-            } else {
-                msg.clone()
-            });
+            if msg.is_empty() {
+                msg = "nothing to import".into();
+            }
+            g.message = Some(msg.clone());
             history(
                 sh,
                 g,
                 HistoryEvent::ImportFailed,
-                g.message.as_deref().unwrap_or(""),
+                details.as_deref().unwrap_or(&msg),
             )?;
         } else {
             g.state = GrabState::Seeding;
@@ -801,7 +799,12 @@ impl Engine {
                 "",
             )?;
             if !msg.is_empty() {
-                history(sh, g, HistoryEvent::ImportFailed, &msg)?;
+                history(
+                    sh,
+                    g,
+                    HistoryEvent::ImportFailed,
+                    details.as_deref().unwrap_or(&msg),
+                )?;
             }
         }
         sh.publish(Event::Title(t.id));
