@@ -5,7 +5,7 @@
 use crate::doc::{Doc, Gen, Id};
 use crate::props::{Computed, Ctx, Op, Outcome};
 use crate::select::{self, MatchCx};
-use crate::sheet::{Decl, Rule, Sheet, USER, Val, parse_inline};
+use crate::sheet::{Decl, Rule, Sheet, Val, parse_inline};
 use crate::warn::{Kind, Report};
 use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -131,7 +131,6 @@ pub struct Styler {
     sib: Vec<u64>,
     sub: Vec<u64>,
     fs: Vec<u64>,
-    prot: Vec<u8>,
     flags: Vec<u8>,
     inline: HashMap<String, Rc<[Decl]>>,
     dyn_memo: HashMap<(String, String), DynOps>,
@@ -143,8 +142,8 @@ pub struct Styler {
 /// A compiled `var()` declaration, or why it failed.
 type DynOps = Rc<Result<Vec<Op>, (Kind, String)>>;
 
-/// (important, origin, specificity, source order, index in rule)
-type Key5 = (bool, u8, u32, u32, u32);
+/// (important, inline, specificity, source order, index in rule)
+type Key5 = (bool, bool, u32, u32, u32);
 
 struct Hit<'a> {
     key: Key5,
@@ -162,15 +161,6 @@ fn hash2<T: Hash>(v: &T) -> (u64, u64) {
     (a.finish(), b.finish())
 }
 
-fn floor_violation(op: &Op) -> Option<&'static str> {
-    match op {
-        Op::Display(d) if *d == taffy::style::Display::None => Some("hide"),
-        Op::Opacity(o) if *o < 0.4 => Some("make transparent"),
-        Op::Visible(false) => Some("hide"),
-        _ => None,
-    }
-}
-
 impl Styler {
     pub fn new() -> Self {
         Self::default()
@@ -184,21 +174,9 @@ impl Styler {
         &self.styles[i]
     }
 
-    /// Essential bookkeeping and the `:has()` signatures: both need a look at the whole tree.
+    /// The `:has()` signatures need a look at the whole tree.
     fn prepare(&mut self, doc: &Doc, sheet: &Sheet, flags: &[u8]) {
         let n = doc.len();
-        self.prot.clear();
-        self.prot.resize(n, 0);
-        for i in (0..n).rev() {
-            if doc.nodes[i].essential {
-                self.prot[i] |= 1;
-            }
-            if self.prot[i] != 0
-                && let Some(p) = doc.nodes[i].parent
-            {
-                self.prot[p] |= 2;
-            }
-        }
         if sheet.deps.has {
             self.sub.clear();
             self.sub.resize(n, 0);
@@ -276,7 +254,6 @@ impl Styler {
             &node.inline,
             flags.get(i).copied().unwrap_or(0),
             parent_group,
-            self.prot[i],
             structure,
         ))
     }
@@ -312,7 +289,7 @@ impl Styler {
             if r.sel.matches(mcx, i) {
                 for (k, d) in r.decls.iter().enumerate() {
                     out.push(Hit {
-                        key: (d.important, r.origin, r.spec, r.order, k as u32),
+                        key: (d.important, false, r.spec, r.order, k as u32),
                         rule: Some(ri),
                         decl: d,
                         k: k as u32,
@@ -344,7 +321,7 @@ impl Styler {
             if let Some(ds) = inline {
                 for (k, d) in ds.iter().enumerate() {
                     out.push(Hit {
-                        key: (d.important, crate::sheet::INLINE, 0, 0, k as u32),
+                        key: (d.important, true, 0, 0, k as u32),
                         rule: None,
                         decl: d,
                         k: k as u32,
@@ -355,15 +332,7 @@ impl Styler {
         out.sort_unstable_by_key(|h| h.key);
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn apply_hits(
-        &mut self,
-        c: &mut Computed,
-        hits: &[Hit],
-        sheet: &Sheet,
-        cx: Ctx,
-        floor: Option<&str>,
-    ) {
+    fn apply_hits(&mut self, c: &mut Computed, hits: &[Hit], cx: Ctx) {
         // Custom properties first, so any `var()` sees the final value whatever the declaration order.
         if hits.iter().any(|h| matches!(h.decl.val, Val::Custom(_))) {
             let mut vars = (*c.vars).clone();
@@ -417,23 +386,8 @@ impl Styler {
                         }
                     }
                 };
-                let user = h.key.1 >= USER;
                 for op in slice {
                     if sets_font(op) != font_pass {
-                        continue;
-                    }
-                    if let (Some(desc), true) = (floor, user)
-                        && let Some(what) = floor_violation(op)
-                    {
-                        let sel = h
-                            .rule
-                            .map_or("style attribute", |r| &*sheet.rules[r as usize].text);
-                        self.report.add(
-                            Kind::Floor,
-                            format!(
-                                "`{sel}` tried to {what} {desc}, an essential control; kept visible"
-                            ),
-                        );
                         continue;
                     }
                     op.apply(c, cx, &base);
@@ -469,10 +423,6 @@ impl Styler {
             ctx.rem = r.font_size;
         }
         let node = &doc.nodes[i];
-        #[cfg(test)]
-        if node.tag == "panic-test" {
-            panic!("test panic");
-        }
         let inline = node.inline.as_deref().map(|t| self.inline_decls(t));
         let mut hits = Vec::new();
         Self::gather(sheet, mcx, doc, i, media, None, inline.as_ref(), &mut hits);
@@ -490,12 +440,11 @@ impl Styler {
             Some(p) => Computed::child_of(&self.styles[p]),
             None => Computed::root(),
         };
-        let floor = (self.prot[i] != 0).then(|| format!("`{}`", doc.describe(i)));
-        self.apply_hits(&mut c, &hits, sheet, ctx, floor.as_deref());
+        self.apply_hits(&mut c, &hits, ctx);
         if c.outline_color.is_none()
             && let Some(v) = c.vars.get("--nocturne-focus")
         {
-            c.outline_color = nocturne_core::customize::value::color(v).ok();
+            c.outline_color = crate::value::color(v).ok();
         }
         // Pseudo-elements inherit from the element's final style.
         let mut pgen: [Option<Rc<GenStyle>>; 2] = [None, None];
@@ -506,7 +455,7 @@ impl Styler {
                     continue;
                 }
                 let mut g = Computed::child_of(&c);
-                self.apply_hits(&mut g, &hits, sheet, ctx, None);
+                self.apply_hits(&mut g, &hits, ctx);
                 if let Some(content) = g.content.clone()
                     && g.layout.display != taffy::style::Display::None
                 {
@@ -647,7 +596,6 @@ impl Styler {
             self.styles.push(gs.style.clone());
             self.groups.push(u32::MAX);
             self.sib.push(0);
-            self.prot.push(0);
         }
     }
 
@@ -678,7 +626,6 @@ impl Styler {
         let generated = self.pass(cx, doc, from, flags)?;
         self.append_generated(doc, generated);
         // Arrays cover generated leaves too.
-        self.prot.resize(doc.len(), 0);
         Ok(())
     }
 
@@ -775,7 +722,6 @@ impl Styler {
         self.styles.truncate(keep);
         self.groups.truncate(keep);
         self.sib.truncate(keep);
-        self.prot.truncate(keep);
     }
 }
 

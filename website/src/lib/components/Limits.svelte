@@ -31,13 +31,10 @@
     "HDR in the pop-out window needs an HDR display and mpv 0.42 or newer; it has been tried on a Linux, a Windows and a macOS HDR setup. In the window, HDR is tone-mapped to SDR.",
     ...(shipped("0.5.2") ? [
       "Windows (x64) and macOS (Apple Silicon) are previews on the GitHub release: built on GitHub's machines and tried by the maintainer on a real PC and Mac, but unsigned, so the system warns on first start. The Windows preview brings its own fonts, no longer freezes when playback starts and plays video inside the app window, with the picture making room for the controls bar rather than under it (not yet tried on a real PC); the macOS preview still plays it in mpv's own window, and now updates itself in the app, as the Windows preview does.",
-      "Themes are drawn natively, not by a browser: what a theme does with JavaScript does not run, backdrop blur becomes a translucent fill, and masks, conic gradients and blur, saturate or contrast filters are not drawn. Settings, Admin and setup keep their own screens.",
-      "Your server's own look needs the server's web client; without it the source shows NOCTURNE's layout and Settings, Sources says why. Parts the web client builds with JavaScript are drawn but not wired: the item page's track choices only show, and Play all and Shuffle in the library toolbar do nothing. Live TV and the audio and book continue rows are not shown.",
       "In-app updates have been tested against a local server, not yet from a published release, and the update of the macOS preview has not run on a Mac yet. Update now needs PackageKit; without it the banner shows the command.",
     ] : [
       "Windows (x64) and macOS (Apple Silicon) are previews on the GitHub release: built on GitHub's machines and tried by the maintainer on a real PC and Mac, but unsigned, so the system warns on first start. Video plays in mpv's own window there.",
-      "Themes: letter spacing is read but not drawn, and the hover zoom has not been tried with a real pointer yet. A Jellyfin theme from the web has not been tried against the app.",
-      "Server UI has not been tried with several servers at once or with a server's real branding CSS. Live TV and the audio and book continue rows are not shown.",
+      "Server UI has not been tried with several servers at once. Live TV and the audio and book continue rows are not shown.",
       "In-app updates have been tested against a local server, not yet from a published release. In-app update on macOS is planned; the macOS preview shows Download instead.",
     ]),
     ...(shipped("0.6.0") ? [

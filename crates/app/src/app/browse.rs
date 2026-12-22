@@ -11,7 +11,7 @@ use crate::style::{self, border};
 use crate::task::run;
 use crate::theme as t;
 use crate::virt;
-use crate::widget::cell::{Cell, Look, Pic, poster_cell, tile};
+use crate::widget::cell::{Cell, PAD, Pic, cell_h, poster_cell, tile};
 use crate::widget::popover::Popover;
 use crate::widget::press::Press;
 use crate::widget::{action_button, label, menu_row, mono, rule, section, tab};
@@ -206,49 +206,28 @@ pub struct Metrics {
     pub cell_w: f32,
 }
 
-/// The library grid's card look (`.card` etc. under `.page-library`).
-pub fn grid_look() -> Look {
-    Look::of(&t::parts(
-        Some(nocturne_core::customize::Page::Library),
-        None,
-    ))
-}
-
 pub fn metrics(win_w: f32, card: f32, view: ViewKind, names: bool) -> Metrics {
-    let look = grid_look();
-    let avail = win_w - 2.0 * t::page_pad() - 1.0;
+    let avail = win_w - 2.0 * t::PAGE_PAD - 1.0;
     let k = card / 176.0;
     let (cardw, ratio) = match view {
         ViewKind::Poster => (card, 1.5),
         ViewKind::Landscape => (300.0 * k, 9.0 / 16.0),
         ViewKind::List => (avail, 0.0),
     };
-    // A card aspect from the theme replaces the view's, with that aspect's usual width.
-    let (cardw, ratio) = if view != ViewKind::List && look.aspect.is_some() {
-        let r = look.ratio(ratio);
-        (
-            look.width.unwrap_or(if r < 1.0 { 300.0 * k } else { card }),
-            r,
-        )
-    } else if view != ViewKind::List {
-        (look.width.unwrap_or(cardw), ratio)
-    } else {
-        (cardw, ratio)
-    };
     let cols = match (view, names) {
         (_, true) => nav::columns(avail, 260.0, 0.0),
         (ViewKind::List, _) => 1,
-        _ => nav::columns(avail, cardw + 2.0 * look.pad, 0.0),
+        _ => nav::columns(avail, cardw + 2.0 * PAD, 0.0),
     };
     let cell_w = (avail / cols as f32).floor();
-    let w = cell_w - 2.0 * look.pad - 1.0;
+    let w = cell_w - 2.0 * PAD - 1.0;
     let h = (w * ratio).round();
     let row_h = if names {
         NAME_ROW_H
     } else if view == ViewKind::List {
         LIST_ROW_H
     } else {
-        look.cell_h(h)
+        cell_h(h)
     };
     Metrics {
         cols,
@@ -600,10 +579,10 @@ impl App {
         } else {
             lv::missing_pages(&br.slots, &br.pending, range.clone())
         };
-        let art = grid_look().art(match br.prefs.view {
+        let art = match br.prefs.view {
             ViewKind::Landscape => Art::Landscape,
             _ => Art::Poster,
-        });
+        };
         let draw_w = if br.prefs.view == ViewKind::List {
             34
         } else {
@@ -939,7 +918,7 @@ impl App {
         let body: El = if br.failed {
             self.failed_view("This couldn't be loaded.")
         } else if loading {
-            row((0..m.cols.min(8)).map(|i| skeleton(i, &m, grid_look()))).into()
+            row((0..m.cols.min(8)).map(|i| skeleton(i, &m))).into()
         } else if n == 0 {
             note(if names_tab && br.options.is_none() {
                 "Loading"
@@ -993,7 +972,7 @@ impl App {
                     Message::Browse(pid, BMsg::Tab(*tb)),
                 ));
             }
-            column![container(r).padding([0.0, t::page_pad()]), rule()]
+            column![container(r).padding([0.0, t::PAGE_PAD]), rule()]
         });
         let mut page = column![
             container(section(&br.scope.title, &br.scope.subtitle, String::new())),
@@ -1010,13 +989,13 @@ impl App {
                     .height(Length::Fill)
                     .clip(true)
                     .style(|_| container::Style {
-                        border: border(t::hairline(), 1.0, t::r_panel()),
+                        border: border(t::hairline(), 1.0, t::R_PANEL),
                         ..Default::default()
                     }),
             )
             .padding(Padding {
-                left: t::page_pad(),
-                right: t::page_pad(),
+                left: t::PAGE_PAD,
+                right: t::PAGE_PAD,
                 bottom: t::S6,
                 ..Padding::ZERO
             })
@@ -1026,7 +1005,7 @@ impl App {
             .width(Length::Fill)
             .height(Length::Fill)
             .padding(Padding {
-                top: t::header_h() + t::S8,
+                top: t::HEADER_H + t::S8,
                 ..Padding::ZERO
             })
             .into()
@@ -1092,11 +1071,7 @@ impl App {
                     let cur = k == sort;
                     menu_row(
                         row![
-                            text(k.label()).size(t::BODY).color(if cur {
-                                t::accent_text()
-                            } else {
-                                t::text()
-                            }),
+                            text(k.label()).size(t::BODY),
                             space().width(Length::Fill),
                             mono(if cur && k != SortKey::Random {
                                 if desc { "\u{2193}" } else { "\u{2191}" }
@@ -1156,11 +1131,7 @@ impl App {
                 };
                 items.push(menu_row(
                     row![
-                        text(r.label).size(t::BODY).color(if r.on {
-                            t::accent_text()
-                        } else {
-                            t::text()
-                        }),
+                        text(r.label).size(t::BODY),
                         space().width(Length::Fill),
                         mono(if r.on { "\u{2713}" } else { "" }),
                     ]
@@ -1217,7 +1188,7 @@ impl App {
                 s,
                 iced::widget::button::Status::Hovered | iced::widget::button::Status::Pressed
             ) {
-                Some(t::GLASS.into())
+                Some(t::hover().into())
             } else {
                 None
             },
@@ -1226,7 +1197,7 @@ impl App {
             } else {
                 t::text_secondary()
             },
-            border: border(t::NONE, 0.0, t::r_card()),
+            border: border(t::NONE, 0.0, t::R_CARD),
             ..Default::default()
         })
         .into()
@@ -1286,7 +1257,7 @@ impl App {
             col = col.push(az);
         }
         container(col)
-            .padding([t::S3, t::page_pad()])
+            .padding([t::S3, t::PAGE_PAD])
             .width(Length::Fill)
             .into()
     }
@@ -1297,22 +1268,21 @@ impl App {
         let several = self.several_sources();
         let end = ((r + 1) * m.cols).min(br.len());
         let mut cells: Vec<El> = vec![];
-        let look = grid_look();
         for idx in r * m.cols..end {
             let at = At::Grid(idx);
             let Some((md, copies)) = br.item(idx) else {
-                cells.push(skeleton(idx, m, look.clone()));
+                cells.push(skeleton(idx, m));
                 continue;
             };
             if view == ViewKind::List {
                 cells.push(self.list_row(md, copies, idx, idx == sel));
                 continue;
             }
-            let art = look.art(if view == ViewKind::Landscape {
+            let art = if view == ViewKind::Landscape {
                 Art::Landscape
             } else {
                 Art::Poster
-            });
+            };
             cells.push(poster_cell(Cell {
                 pic: self.pic(md, art, m.w as u32),
                 title: md.title.clone(),
@@ -1323,7 +1293,6 @@ impl App {
                 focused: idx == sel,
                 progress: md.progress(),
                 badge: badge(md),
-                subtitle: false,
                 mark: several
                     .then(|| mark_for(&self.catalog, md, copies))
                     .flatten(),
@@ -1332,7 +1301,6 @@ impl App {
                 on_hover: Message::Cell(at, CellAct::Hover),
                 on_fav: Message::Cell(at, CellAct::Fav),
                 on_played: Message::Cell(at, CellAct::Played),
-                look: look.clone(),
             }));
         }
         row(cells).height(m.row_h).into()
@@ -1465,7 +1433,7 @@ impl App {
     }
 }
 
-fn skeleton<'a>(i: usize, m: &Metrics, look: Look) -> El<'a> {
+fn skeleton<'a>(i: usize, m: &Metrics) -> El<'a> {
     poster_cell(Cell {
         pic: Pic::Loading,
         title: String::new(),
@@ -1476,14 +1444,12 @@ fn skeleton<'a>(i: usize, m: &Metrics, look: Look) -> El<'a> {
         focused: false,
         progress: None,
         badge: None,
-        subtitle: false,
         mark: None,
         chips: None,
         on_open: Message::Noop,
         on_hover: Message::Noop,
         on_fav: Message::Noop,
         on_played: Message::Noop,
-        look,
     })
 }
 
@@ -1529,7 +1495,7 @@ mod tests {
         assert!(m.cols >= 5);
         assert_eq!(m.row_h, crate::widget::cell::cell_h(m.h));
         // The cells exactly fill the panel: cols x cell_w never exceeds the available width.
-        assert!(m.cols as f32 * m.cell_w <= 1280.0 - 2.0 * t::page_pad());
+        assert!(m.cols as f32 * m.cell_w <= 1280.0 - 2.0 * t::PAGE_PAD);
         assert_eq!(metrics(1280.0, 176.0, ViewKind::List, false).cols, 1);
         assert_eq!(
             metrics(1280.0, 176.0, ViewKind::List, false).row_h,

@@ -84,7 +84,7 @@ pub fn chip<'a, M: 'a>(s: &str, accent: bool) -> Element<'a, M> {
     .padding([0.0, t::S2])
     .center_y(20)
     .style(move |_| iced::widget::container::Style {
-        background: Some(if accent { t::accent_tint() } else { t::GLASS }.into()),
+        background: Some(if accent { t::accent_tint() } else { t::hover() }.into()),
         border: border(
             if accent {
                 t::accent()
@@ -204,7 +204,7 @@ pub fn switch<'a, M: Clone + 'a>(on: bool, focused: bool, on_press: M) -> Elemen
         let bg = if focused {
             Some(t::raised())
         } else if matches!(s, Status::Hovered | Status::Pressed) {
-            Some(t::GLASS)
+            Some(t::hover())
         } else {
             None
         };
@@ -298,7 +298,7 @@ fn pill<'a, M: Clone + 'a>(
                 )
             } else {
                 let bg = if hot {
-                    Some(t::GLASS)
+                    Some(t::hover())
                 } else if focused {
                     Some(t::accent_tint())
                 } else {
@@ -373,7 +373,7 @@ pub fn action_button<'a, M: Clone + 'a>(
         } else if focused {
             Some(t::accent_tint())
         } else if hot {
-            Some(t::GLASS)
+            Some(t::hover())
         } else {
             None
         };
@@ -407,40 +407,11 @@ pub fn nav_link<'a, M: Clone + 'a>(
     focused: bool,
     on_press: M,
 ) -> Element<'a, M> {
-    nav_link_icon(label, None, active, focused, on_press)
-}
-
-/// [`nav_link`] with a small icon before the label (`--header-link-icons: on`).
-pub fn nav_link_icon<'a, M: Clone + 'a>(
-    label: &str,
-    icon_name: Option<&str>,
-    active: bool,
-    focused: bool,
-    on_press: M,
-) -> Element<'a, M> {
-    let ty = t::typo(
-        &t::parts(None, None).header_link,
-        t::BODY,
-        iced::font::Weight::Medium,
-    );
-    let label_el: Element<'a, M> = match icon_name {
-        Some(n) => {
-            let ink = if active || focused {
-                t::text()
-            } else {
-                t::text_secondary()
-            };
-            row![icon(n, ty.size() + 3.0, ink), ty.text_inherit(label)]
-                .spacing(t::S2)
-                .align_y(Alignment::Center)
-                .into()
-        }
-        None => ty.text_inherit(label).into(),
-    };
-    let base = container(label_el)
-        .height(t::header_h())
+    let base = container(text(label.to_string()).size(t::BODY).font(t::medium()))
+        .height(t::HEADER_H)
         .padding([0.0, t::S3])
-        .center_y(t::header_h());
+        .center_y(t::HEADER_H);
+
     let dot: Element<'a, M> = if active || focused {
         container(
             container(space().width(4).height(4)).style(|_| iced::widget::container::Style {
@@ -561,7 +532,7 @@ pub fn progress_bar<'a, M: 'a>(frac: f32, h: f32) -> Element<'a, M> {
     iced::widget::progress_bar(0.0..=1.0, frac.clamp(0.0, 1.0))
         .girth(h)
         .style(|_| iced::widget::progress_bar::Style {
-            background: t::PROGRESS_TRACK.into(),
+            background: t::track().into(),
             bar: t::accent().into(),
             border: iced::Border::default(),
         })
@@ -583,17 +554,11 @@ pub fn menu_row<'a, M: Clone + 'a>(
             let bg = if on {
                 Some(t::accent_tint())
             } else if matches!(s, Status::Hovered | Status::Pressed) {
-                Some(t::GLASS)
+                Some(t::hover())
             } else {
                 None
             };
-            let mut x = st(
-                bg,
-                if on { t::accent_text() } else { t::text() },
-                None,
-                R_CTL,
-                Shadow::default(),
-            );
+            let mut x = st(bg, t::text(), None, R_CTL, Shadow::default());
             if dim {
                 x.text_color.a = 0.55;
             }

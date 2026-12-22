@@ -115,13 +115,13 @@ test("0.4 copy is marked before 0.4.0 and unmarked from it; credits wherever a s
 
 test("0.5 copy is marked before 0.5.0 and unmarked from it; Wayland only", () => {
   const h = read(v04, "index.html"), n = read(v051, "index.html");
-  assert.ok((h.match(/Coming in 0\.5/g) || []).length >= 8, "marks in the 0.4.0 build");
+  assert.ok((h.match(/Coming in 0\.5/g) || []).length >= 6, "marks in the 0.4.0 build");
   assert.match(read(v04, "privacy.html"), /Coming in 0\.5/);
   for (const f of ["index.html", "repo.html", "privacy.html"]) assert.doesNotMatch(read(v051, f), /Coming in/, f);
   assert.ok(n.includes("Version 0.5.1") && n.includes("Early software, version 0.5.1."));
-  for (const s of ["Your look", "Marquee and Feed", "with no browser inside", "a Jellyfin web theme applies only partly", "Letter spacing is read but not drawn", "Server UI", "branding CSS",
+  for (const s of ["Your server's Home", "Server UI", "login disclaimer",
     "Settings, Sources, Sections", "Every text field edits like any other", "Connect Trakt", "Download and install, then Restart to update", "PREFIX=~/.local", "ed25519 signature",
-    "X11 sessions are not supported", "In-app update on macOS is planned", "hover zoom has not been tried with a real pointer", "Server UI has not been tried with several servers"]) assert.ok(n.includes(s), s);
+    "X11 sessions are not supported", "In-app update on macOS is planned", "Server UI has not been tried with several servers"]) assert.ok(n.includes(s), s);
   // Linux is Wayland-only from 0.5: X11 is named only as unsupported.
   for (const f of ["index.html", "repo.html", "privacy.html"]) for (const m of read(v051, f).matchAll(/X11/g)) assert.match(read(v051, f).slice(m.index - 40, m.index + 60), /not supported|needs Wayland/, f);
   assert.match(read(v051, "privacy.html"), /Once a day it asks this site/, "privacy names the update check");
@@ -130,13 +130,12 @@ test("0.5 copy is marked before 0.5.0 and unmarked from it; Wayland only", () =>
 test("0.5.2 copy appears only from 0.5.2, without a mark, and replaces the 0.5 copy it outdates", () => {
   const text = (d, f) => read(d, f).replace(/&#39;/g, "'").replace(/&amp;/g, "&");
   const NEW = {
-    "index.html": ["real flex, grid and positioning", "Theme Studio", "NOCTURNE and Glass", "Spotlight, Marquee, Feed and Classic", "Paste a Jellyfin theme", "Fetched safely", "Your server's own look",
-      "Most community Jellyfin themes look as they do in the browser", "One server's UI over another", "Ctrl+Shift+0", "backdrop blur becomes a translucent fill", "Can I use my Jellyfin theme?",
-      "Update now", "PackageKit", "video inside the app window in the Windows preview", "no longer freezes when playback starts", "Play all and Shuffle in the library toolbar do nothing", "has not run on a Mac yet", "now updates itself in the app, as the Windows preview does"],
-    "privacy.html": ["turns all theme downloads off", "the addresses a theme you add loads its files from"],
+    "index.html": ["One server's UI over another",
+      "Update now", "PackageKit", "video inside the app window in the Windows preview", "no longer freezes when playback starts", "has not run on a Mac yet", "now updates itself in the app, as the Windows preview does"],
+    "privacy.html": ["In version 0.7.8 and older, a theme you added", "turns all theme downloads off"],
   };
-  const OLD = ["a Jellyfin web theme applies only partly", "Letter spacing is read but not drawn", "In-app update on macOS is planned", "Server UI has not been tried with several servers",
-    "Package installs never update themselves", "nothing in it runs or loads", "with video in mpv's own window;"];
+  const OLD = ["In-app update on macOS is planned", "Server UI has not been tried with several servers",
+    "Package installs never update themselves", "with video in mpv's own window;"];
   for (const [f, list] of Object.entries(NEW)) for (const s of list) {
     assert.ok(text(v052, f).includes(s), `0.5.2: ${s}`);
     assert.ok(!text(v051, f).includes(s), `0.5.1 must not show: ${s}`);
@@ -148,7 +147,7 @@ test("0.5.2 copy appears only from 0.5.2, without a mark, and replaces the 0.5 c
 
 test("0.6.0 copy appears only from 0.6.0, without a mark", () => {
   const text = (d, f) => read(d, f).replace(/&#39;/g, "'").replace(/&amp;/g, "&");
-  const NEW = ["Calendar and requests", "Requests with Seerr", "Themes gallery", "Choose where video plays", "Can I request movies?", "Can I use VLC?",
+  const NEW = ["Calendar and requests", "Requests with Seerr", "Choose where video plays", "Can I request movies?", "Can I use VLC?",
     "Flatpak is not available", "MPC-HC for the Windows preview and IINA for the macOS preview are not supported yet", "Requests for 4K versions", "A request goes only to your Seerr server"];
   for (const s of NEW) {
     assert.ok(text(v060, "index.html").includes(s), `0.6.0: ${s}`);
@@ -327,7 +326,7 @@ test("images: every srcset file exists, 16:9 stills at high resolution, no upsca
   for (const f of ["picker-crop", "settings-dropdown", "account-menu", "first-run", "sources", "local-folders", "loading", "alternates-crop"]) assert.ok(imgs.some((i) => new RegExp(`${f}-\\d+\\.`).test(i)), f);
 });
 
-test("themes gallery: the index is valid and every file is served and matches its checksum", () => {
+test("themes gallery of app 0.7.8 and older: the index is valid and every file is served and matches its checksum", () => {
   const idx = JSON.parse(read(on, "themes/index.json"));
   assert.equal(idx.version, 1);
   assert.ok(idx.themes.length >= 7);

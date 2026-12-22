@@ -226,7 +226,7 @@ impl Preview {
             .width(iced::Length::Fill)
             .height(theme::HEADER_H + 29.0)
             .padding([20.0, theme::PAGE_PAD])
-            .style(crate::style::fill(theme::header_bg())),
+            .style(crate::style::fill(theme::frame())),
         ]
         .into()
     }

@@ -11,7 +11,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// 2: server writes became opt-in (`allow_server_writes`); the old sync default is reset.
-pub const VERSION: u32 = 2;
+/// 3: the look is mode, accent and glass; custom themes and `remote_css` are gone (an old file's keys are ignored).
+pub const VERSION: u32 = 3;
 /// Revision of the first-run walkthrough. `Settings::onboarding` below this means it is due.
 pub const ONBOARDING: u32 = 1;
 
@@ -65,6 +66,27 @@ impl CouchMode {
             Self::Off => false,
             Self::On => true,
             Self::Auto => pad || fills_tv,
+        }
+    }
+}
+
+/// Light or dark: follow the desktop's colour scheme (`System`), or fix it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Mode {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+impl Mode {
+    /// Whether to draw the light look, given what the desktop prefers.
+    pub fn light(self, system_light: bool) -> bool {
+        match self {
+            Self::System => system_light,
+            Self::Light => true,
+            Self::Dark => false,
         }
     }
 }
@@ -149,14 +171,15 @@ pub struct Settings {
     pub trakt_history: bool,
     /// Look for a newer NOCTURNE at most once a day (one GET of a small file; only the version is sent). docs/dev/UPDATER_PLAN.md.
     pub check_updates: bool,
-    /// Themes may fetch what they link to: `@import`ed stylesheets and `@font-face` fonts, over
-    /// https only, once, with size and time limits (docs/dev/CUSTOMIZATION_PLAN.md section 15).
-    /// Off: nothing is fetched and those parts are ignored with a warning.
-    pub remote_css: bool,
-    /// Accent colour of the interface: a name of `brand/tokens.json` (`red`, `blue`, ...); the app falls back to red for one it does not know. No Settings row yet.
+    /// Light, dark, or whatever the desktop asks for.
+    pub mode: Mode,
+    /// Accent colour of the interface: a name of `ACCENTS` (`brand/tokens.json`); one it does not know is drawn red.
     pub accent: String,
-    /// Translucent glass surfaces; off draws the same boxes as plain solid ones. No Settings row yet.
-    pub glass: bool,
+    /// Translucent glass surfaces; off draws the same boxes as plain solid ones. `None`: never chosen, see [`Settings::glass`].
+    pub glass: Option<bool>,
+    /// The desktop asks for less motion (set by the app at launch, never saved): glass is then off until the user turns it on.
+    #[serde(skip)]
+    pub system_reduced: bool,
     /// Last first-run walkthrough the user finished or skipped (0 = never). Internal state, no Settings row.
     pub onboarding: u32,
     pub audio_lang: Option<String>,
@@ -182,7 +205,7 @@ pub struct Settings {
     /// Disk image cache cap in MB.
     pub image_cache_mb: u32,
     pub reduce_motion: ReduceMotion,
-    /// The home hero banner rotates by itself (a theme that shows one); off = manual only.
+    /// The home hero banner rotates by itself; off = manual only.
     pub hero_autoplay: bool,
     /// Seconds a banner slide stays (one of `HERO_S`).
     pub hero_interval_secs: u32,
@@ -246,9 +269,10 @@ impl Default for Settings {
             trakt_scrobble: false,
             trakt_history: false,
             check_updates: true,
-            remote_css: true,
-            accent: "red".into(),
-            glass: true,
+            mode: Mode::System,
+            accent: ACCENTS[0].0.into(),
+            glass: None,
+            system_reduced: false,
             onboarding: 0,
             audio_lang: None,
             sub_lang: None,
@@ -338,7 +362,7 @@ pub struct Row {
 }
 
 /// Number of rows in the Settings screen (`rows()` / `choices()` / `cycle()` index them).
-pub const ROWS: usize = 44;
+pub const ROWS: usize = 46;
 
 /// The "Default profile" row; the app applies its changes (they live in `accounts.toml`).
 pub const PROFILE_ROW: usize = 22;
@@ -349,41 +373,43 @@ pub const COUCH_ROW: usize = 23;
 /// The "Check for updates" row.
 pub const UPDATES_ROW: usize = 24;
 
-/// The "Themes may load from the web" row.
-pub const REMOTE_CSS_ROW: usize = 25;
+/// The three choices about the look: "Mode", "Accent colour" (drawn as swatches) and "Glass effect".
+pub const MODE_ROW: usize = 25;
+pub const ACCENT_ROW: usize = 26;
+pub const GLASS_ROW: usize = 27;
 
 /// The "Rotate the home banner" row.
-pub const HERO_AUTOPLAY_ROW: usize = 26;
+pub const HERO_AUTOPLAY_ROW: usize = 28;
 
 /// The "Banner interval" row.
-pub const HERO_INTERVAL_ROW: usize = 27;
+pub const HERO_INTERVAL_ROW: usize = 29;
 
 /// The "Video player" row.
-pub const PLAYER_ROW: usize = 28;
+pub const PLAYER_ROW: usize = 30;
 /// The "Coming this week" Home row switch.
-pub const COMING_ROW: usize = 29;
+pub const COMING_ROW: usize = 31;
 /// The "Seerr server" row: not a toggle, it opens the sign-in dialog.
-pub const SEERR_ROW: usize = 30;
+pub const SEERR_ROW: usize = 32;
 
 /// The "Allow requests" row.
-pub const SEERR_ALLOW_ROW: usize = 31;
+pub const SEERR_ALLOW_ROW: usize = 33;
 
 /// "Requests without a Seerr server".
-pub const NATIVE_ROW: usize = 32;
+pub const NATIVE_ROW: usize = 34;
 /// The "Radarr" / "Sonarr" rows: not toggles, they open the connect dialog.
-pub const RADARR_ROW: usize = 33;
-pub const SONARR_ROW: usize = 34;
+pub const RADARR_ROW: usize = 35;
+pub const SONARR_ROW: usize = 36;
 /// "Add requests to Radarr and Sonarr".
-pub const ARR_ALLOW_ROW: usize = 35;
+pub const ARR_ALLOW_ROW: usize = 37;
 /// The Settings > Gateway rows (docs/dev/GATEWAY_PLAN.md section 6), last in the list.
-pub const GATEWAY_ROW: usize = 36;
-pub const GATEWAY_BINDING_ROW: usize = 37;
-pub const GATEWAY_PORT_ROW: usize = 38;
-pub const GATEWAY_CACHE_ROW: usize = 39;
-pub const GATEWAY_KEEP_ROW: usize = 40;
-pub const GATEWAY_REMOTE_ROW: usize = 41;
-pub const GATEWAY_VIEWS_ROW: usize = 42;
-pub const GATEWAY_ANNOUNCE_ROW: usize = 43;
+pub const GATEWAY_ROW: usize = 38;
+pub const GATEWAY_BINDING_ROW: usize = 39;
+pub const GATEWAY_PORT_ROW: usize = 40;
+pub const GATEWAY_CACHE_ROW: usize = 41;
+pub const GATEWAY_KEEP_ROW: usize = 42;
+pub const GATEWAY_REMOTE_ROW: usize = 43;
+pub const GATEWAY_VIEWS_ROW: usize = 44;
+pub const GATEWAY_ANNOUNCE_ROW: usize = 45;
 
 /// The "Trakt account" row: not a toggle, it opens the connect dialog.
 pub const TRAKT_ROW: usize = 19;
@@ -394,15 +420,15 @@ pub fn head(i: usize) -> Option<&'static str> {
         0 => Some("Server changes"),
         2 => Some("Playback"),
         11 => Some("Home"),
-        14 => Some("Look and feel"),
+        14 => Some("Size and motion"),
         17 => Some("Other devices"),
         18 => Some("Watched state"),
         19 => Some("Trakt"),
         22 => Some("Profiles"),
         23 => Some("Living room"),
         24 => Some("Updates"),
-        25 => Some("Themes"),
-        26 => Some("Home banner"),
+        MODE_ROW => Some("Look"),
+        HERO_AUTOPLAY_ROW => Some("Home banner"),
         PLAYER_ROW => Some("Video player"),
         COMING_ROW => Some("Calendar"),
         SEERR_ROW => Some("Requests"),
@@ -450,7 +476,7 @@ impl Section {
     pub fn title(self) -> &'static str {
         match self {
             Section::General => "General",
-            Section::Appearance => "Appearance & Themes",
+            Section::Appearance => "Appearance",
             Section::Home => "Home",
             Section::Playback => "Playback",
             Section::Sources => "Sources & Servers",
@@ -468,7 +494,9 @@ impl Section {
     pub fn blurb(self) -> &'static str {
         match self {
             Section::General => "Who opens at launch and how NOCTURNE fits the room.",
-            Section::Appearance => "Themes, poster size and how much the interface moves.",
+            Section::Appearance => {
+                "Light or dark, the accent colour, glass, poster size and how much the interface moves."
+            }
             Section::Home => "What the Home page shows and how its banner behaves.",
             Section::Playback => "Languages, subtitles, buffering and where video plays.",
             Section::Sources => "Your servers and folders, and what NOCTURNE may change on them.",
@@ -488,7 +516,7 @@ impl Section {
     pub fn rows(self) -> &'static [usize] {
         match self {
             Section::General => &[PROFILE_ROW, COUCH_ROW],
-            Section::Appearance => &[14, 16],
+            Section::Appearance => &[MODE_ROW, ACCENT_ROW, GLASS_ROW, 14, 16],
             Section::Home => &[11, 12, 13, HERO_AUTOPLAY_ROW, HERO_INTERVAL_ROW, COMING_ROW],
             Section::Playback => &[2, 3, 4, 5, 6, 7, PLAYER_ROW, 8, 9, 10],
             Section::Sources => &[0, 17],
@@ -512,7 +540,7 @@ impl Section {
                 GATEWAY_ANNOUNCE_ROW,
             ],
             Section::Servers => &[],
-            Section::Privacy => &[15, REMOTE_CSS_ROW],
+            Section::Privacy => &[15],
             Section::Updates => &[UPDATES_ROW],
             Section::About => &[],
         }
@@ -620,6 +648,22 @@ const MOTION: [(ReduceMotion, &str); 3] = [
     (ReduceMotion::System, "System"),
     (ReduceMotion::On, "On"),
     (ReduceMotion::Off, "Off"),
+];
+const MODES: [(Mode, &str); 3] = [
+    (Mode::System, "System"),
+    (Mode::Light, "Light"),
+    (Mode::Dark, "Dark"),
+];
+/// The accent colours: the name in `brand/tokens.json` and the settings file, and the label. The first is the default.
+pub const ACCENTS: [(&str, &str); 8] = [
+    ("red", "Red"),
+    ("blue", "Blue"),
+    ("violet", "Violet"),
+    ("teal", "Teal"),
+    ("green", "Green"),
+    ("amber", "Amber"),
+    ("rose", "Rose"),
+    ("graphite", "Graphite"),
 ];
 const COUCH: [(CouchMode, &str); 3] = [
     (CouchMode::Off, "Off"),
@@ -786,9 +830,23 @@ impl Settings {
                 onoff(self.check_updates),
             ),
             r(
-                "Themes may load from the web",
-                "A theme or a server's own style can link to other stylesheets and fonts. When on, NOCTURNE downloads them once (https only, no cookies or sign-in, size and time limits, kept on disk) and again only when you press Refresh or the text changes. Off: nothing is downloaded and those parts are ignored.",
-                onoff(self.remote_css),
+                "Mode",
+                "Light or dark. System follows your desktop's colour scheme and changes with it.",
+                MODES
+                    .iter()
+                    .find(|(m, _)| *m == self.mode)
+                    .map_or("System", |(_, n)| n)
+                    .into(),
+            ),
+            r(
+                "Accent colour",
+                "Marks progress, focus, links and the main action.",
+                ACCENTS[self.accent_index()].1.into(),
+            ),
+            r(
+                "Glass effect",
+                "Translucent menus and controls. Off draws them solid, in the same places. Off to begin with when your desktop asks for less motion.",
+                onoff(self.glass()),
             ),
             r(
                 "Rotate the home banner",
@@ -934,6 +992,14 @@ impl Settings {
                 MOTION.iter().map(|(_, n)| n.to_string()).collect(),
                 MOTION.iter().position(|(m, _)| *m == self.reduce_motion)?,
             ),
+            MODE_ROW => (
+                MODES.iter().map(|(_, n)| n.to_string()).collect(),
+                MODES.iter().position(|(m, _)| *m == self.mode)?,
+            ),
+            ACCENT_ROW => (
+                ACCENTS.iter().map(|(_, n)| n.to_string()).collect(),
+                self.accent_index(),
+            ),
             HERO_INTERVAL_ROW => nums(&HERO_S, self.hero_interval_secs, fmt_secs),
             GATEWAY_BINDING_ROW => (
                 BINDINGS.iter().map(|b| b.label().to_string()).collect(),
@@ -980,6 +1046,12 @@ impl Settings {
             14 => self.density = DENSITIES.get(idx).copied().unwrap_or(self.density),
             15 => self.image_cache_mb = CACHE_MB.get(idx).copied().unwrap_or(self.image_cache_mb),
             16 => self.reduce_motion = MOTION.get(idx).map_or(self.reduce_motion, |(m, _)| *m),
+            MODE_ROW => self.mode = MODES.get(idx).map_or(self.mode, |(m, _)| *m),
+            ACCENT_ROW => {
+                if let Some((name, _)) = ACCENTS.get(idx) {
+                    self.accent = (*name).into();
+                }
+            }
             HERO_INTERVAL_ROW => {
                 self.hero_interval_secs =
                     HERO_S.get(idx).copied().unwrap_or(self.hero_interval_secs)
@@ -1060,7 +1132,16 @@ impl Settings {
             20 => self.trakt_scrobble ^= true,
             21 => self.trakt_history ^= true,
             UPDATES_ROW => self.check_updates ^= true,
-            REMOTE_CSS_ROW => self.remote_css ^= true,
+            MODE_ROW => {
+                let i = MODES.iter().position(|(m, _)| *m == self.mode);
+                let i = (i.unwrap_or(0) as i32 + d).rem_euclid(MODES.len() as i32) as usize;
+                self.mode = MODES[i].0;
+            }
+            ACCENT_ROW => {
+                let i = (self.accent_index() as i32 + d).rem_euclid(ACCENTS.len() as i32);
+                self.accent = ACCENTS[i as usize].0.into();
+            }
+            GLASS_ROW => self.glass = Some(!self.glass()),
             HERO_AUTOPLAY_ROW => self.hero_autoplay ^= true,
             HERO_INTERVAL_ROW => {
                 self.hero_interval_secs = step(&HERO_S, self.hero_interval_secs, 2, d)
@@ -1099,6 +1180,19 @@ impl Settings {
             GATEWAY_ANNOUNCE_ROW => self.gateway.announce ^= true,
             _ => {}
         }
+    }
+
+    /// The current accent's place in `ACCENTS`; an unknown name (hand-edited file) is the default.
+    pub fn accent_index(&self) -> usize {
+        ACCENTS
+            .iter()
+            .position(|(n, _)| *n == self.accent)
+            .unwrap_or(0)
+    }
+
+    /// Is the glass effect on? Until the user chooses, it is, unless the desktop asks for less motion.
+    pub fn glass(&self) -> bool {
+        self.glass.unwrap_or(!self.system_reduced)
     }
 
     /// Players the row offers right now: the installed ones, plus the stored choice if its program
@@ -1209,11 +1303,15 @@ impl Settings {
     }
 
     /// Older files: version 1 shipped with sync on by default, which was never an informed choice
-    /// to write to the server, so it is reset; the master switch starts off.
+    /// to write to the server, so it is reset; the master switch starts off. Keys that no longer exist (`remote_css`) are ignored by the parser.
     fn migrate(&mut self) {
         if self.version < 2 {
             self.sync_progress = false;
             self.allow_server_writes = false;
+        }
+        if self.version < 3 && self.glass == Some(true) {
+            // Version 2 wrote `glass = true` into every file before the setting could be changed: not a choice.
+            self.glass = None;
         }
         self.version = VERSION;
     }
@@ -1384,6 +1482,53 @@ mod tests {
                 .unwrap()
                 .home_coming
         );
+    }
+
+    #[test]
+    fn the_look_is_mode_accent_and_glass() {
+        let mut s = Settings::default();
+        assert_eq!((s.mode, s.accent.as_str()), (Mode::System, "red"));
+        assert!(s.mode.light(true) && !s.mode.light(false));
+        s.cycle(MODE_ROW, 1);
+        assert!(s.mode == Mode::Light && s.mode.light(false));
+        s.choose(MODE_ROW, 2);
+        assert!(s.mode == Mode::Dark && !s.mode.light(true));
+        s.cycle(ACCENT_ROW, -1);
+        assert_eq!(s.accent, "graphite");
+        s.choose(ACCENT_ROW, 1);
+        assert_eq!(s.rows()[ACCENT_ROW].value, "Blue");
+        s.accent = "mauve".into();
+        assert_eq!(s.choices(ACCENT_ROW).unwrap().1, 0, "unknown: the default");
+        // Glass is on until the desktop asks for less motion; a choice wins over both.
+        assert_eq!(s.rows()[GLASS_ROW].value, "On");
+        s.system_reduced = true;
+        assert!(!s.glass());
+        s.cycle(GLASS_ROW, 1);
+        assert_eq!(s.glass, Some(true));
+        s.cycle(GLASS_ROW, 1);
+        s.system_reduced = false;
+        assert!(!s.glass());
+        assert_eq!(Section::of(ACCENT_ROW), Section::Appearance);
+    }
+
+    #[test]
+    fn a_version_2_file_with_theme_keys_still_loads() {
+        let d = dir("v2");
+        let p = d.join("settings.toml");
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(
+            &p,
+            "version = 2\nremote_css = false\naccent = \"red\"\nglass = true\nallow_server_writes = true\nautoplay_next = false\n",
+        )
+        .unwrap();
+        let (s, note) = Settings::load_report(&p);
+        assert!(note.is_none(), "removed keys are not an error");
+        assert!(s.allow_server_writes && !s.autoplay_next);
+        assert_eq!((s.version, s.mode, s.glass), (3, Mode::System, None));
+        s.save_to(&p).unwrap();
+        let text = std::fs::read_to_string(&p).unwrap();
+        assert!(!text.contains("remote_css") && !text.contains("system_reduced"));
+        std::fs::remove_dir_all(d).unwrap();
     }
 
     #[test]
@@ -1739,21 +1884,6 @@ mod tests {
         assert!(!back.hero_autoplay && back.hero_interval_secs == 30);
         let old: Settings = toml::from_str("version = 2\n").unwrap();
         assert!(old.hero_autoplay && old.hero_interval_secs == 10);
-    }
-
-    #[test]
-    fn remote_css_row_is_on_by_default_and_persists() {
-        let mut s = Settings::default();
-        assert!(s.remote_css);
-        assert_eq!(s.rows().len(), ROWS);
-        assert_eq!(s.rows()[REMOTE_CSS_ROW].value, "On");
-        assert_eq!(head(REMOTE_CSS_ROW), Some("Themes"));
-        s.cycle(REMOTE_CSS_ROW, 1);
-        assert!(!s.remote_css && s.rows()[REMOTE_CSS_ROW].value == "Off");
-        assert!(toml::to_string(&s).unwrap().contains("remote_css = false"));
-        // Older files have no such field: they load with it on.
-        let old: Settings = toml::from_str("version = 2\n").unwrap();
-        assert!(old.remote_css);
     }
 
     #[test]

@@ -5,7 +5,11 @@ Maintainer working notes for the public tree. User-facing status is in
 
 ## Brand and design system (unreleased)
 
-`brand/` holds the mark, tokens and brand book, all generated ([BRAND.md](../BRAND.md)); the app, dashboard, site and packages use them. Open: the app draws only dark, red, glass (`Palette::light`, the other accents, `Glass::Off` and the settings keys `accent` and `glass` wait for the Appearance settings); custom themes are to be removed; the dashboard and the landing page get their own re-layout; the website and README screenshots still show the old blue look and need a recapture.
+`brand/` holds the mark, tokens and brand book, all generated ([BRAND.md](../BRAND.md)); the app, dashboard, site and packages use them. Open: the dashboard and the landing page get their own re-layout; the website and README screenshots still show the old blue look and need a recapture.
+
+## One look: mode, accent, glass (unreleased)
+
+Maintainer decision: no custom UI, CSS or themes. Removed: Theme Studio, the Themes page and gallery, `core/customize`, `core/webcss`, `jellyfin/web`, `app/jf` and `detail/jf_detail` (Jellyfin layout mode), the compat layer, starter sheets, fetched fonts and pictures of `crates/style`, `themes/`, the theme scripts. Mentions of them further down this file are history. Settings version 3: `mode`, `accent`, `glass` (`None` until chosen); `remote_css` is ignored and a version 2 `glass = true` (never a choice) is cleared. Seams: `theme::apply`, `App::sync_look`, `engine_ui::sheet_css`, `platform::watch_color_scheme`. `website/static/themes` stays because app 0.7.8 and older read it. Limit: the player bar is 82 % opaque glass, but where the driver gives Iced a 10-bit window surface its alpha has two bits and the bar comes out solid (seen on KWin with Intel and NVIDIA; the old 77 % came out as 67 % there, too thin for small text over a bright picture; [ICED_NOTES.md](ICED_NOTES.md)).
 
 ## Requests reach the NOCTURNE server (unreleased)
 
@@ -73,7 +77,7 @@ The dashboard's Glass theme, then add-ons (see [ROADMAP.md](../ROADMAP.md)); ord
 
 ## Debug hooks for QA
 
-Themes: `NOCTURNE_KEYS=open-themes@ms,theme-safe@ms,layout-all@ms,layout-2@ms (cycle whose UI),theme-path@ms,theme-import@ms,theme-preview@ms,theme-apply@ms` with `NOCTURNE_THEME_FILE=/path/x.css`. Themes gallery (0.6): `gallery-official@ms,gallery-community@ms,gallery-mine@ms,gallery-refresh@ms,gallery-install-<id>@ms,gallery-apply-<id>@ms` with `NOCTURNE_THEMES_URL=http://127.0.0.1:<port>/themes/index.json` (debug builds, loopback only) serving `website/static` after `scripts/themes-index.py`. Server UI: `NOCTURNE_KEYS=cycle-filter@ms,layout-1@ms,sections-1@ms,sec-down-0@ms,sec-save@ms`. Real keyboard input: `scripts/headless-session.sh` and `scripts/headless-input-check.sh`.
+Server UI: `NOCTURNE_KEYS=layout-all@ms,layout-2@ms` (cycle whose home sections). The look: `NOCTURNE_KEYS=open-settings@7000,settings-sec-1@7300` and arrow keys.
 
 ## Decisions
 

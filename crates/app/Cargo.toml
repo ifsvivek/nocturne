@@ -17,13 +17,13 @@ name = "nocturne"
 path = "src/main.rs"
 
 [features]
-# The element-tree theme engine (`docs/dev/THEME_ENGINE_PLAN.md`): Home, header, Library, Search, Detail and the player bar are styled trees. On by default since 0.5.2; `cargo build --no-default-features` gives the hand-written screens only, and `NOCTURNE_ENGINE_UI=0` selects them at run time.
+# The element-tree renderer of the built-in look (`crates/style`): Home, header, Library, Search, Detail and the player bar are styled trees. On by default since 0.5.2; `cargo build --no-default-features` gives the hand-written screens only, and `NOCTURNE_ENGINE_UI=0` selects them at run time.
 default = ["theme-engine"]
 theme-engine = ["dep:nocturne-style"]
 
 [dependencies]
-# Iced default features minus `x11`: Linux is Wayland-only, no X11 crates in the build.
-iced = { version = "0.14", default-features = false, features = ["wgpu", "tiny-skia", "crisp", "web-colors", "thread-pool", "linux-theme-detection", "wayland", "tokio", "image", "svg", "advanced", "lazy", "canvas"] }
+# Iced default features minus `x11` (Linux is Wayland-only, no X11 crates in the build) and `linux-theme-detection` (`platform.rs` follows the desktop's colour scheme itself).
+iced = { version = "0.14", default-features = false, features = ["wgpu", "tiny-skia", "crisp", "web-colors", "thread-pool", "wayland", "tokio", "image", "svg", "advanced", "lazy", "canvas"] }
 nocturne-core = { path = "../core" }
 nocturne-local = { path = "../local" }
 nocturne-jellyfin = { path = "../jellyfin" }
@@ -33,7 +33,7 @@ nocturne-session = { path = "../session" }
 nocturne-seerr = { path = "../seerr" }
 nocturne-arr = { path = "../arr" }
 nocturne-player = { path = "../player" }
-# The element-tree theme engine, behind the `theme-engine` feature.
+# The element-tree renderer, behind the `theme-engine` feature.
 nocturne-style = { path = "../style", optional = true }
 serde_json = "1.0.154"
 png = "0.18"
@@ -46,6 +46,9 @@ qrcode = { version = "0.15", default-features = false }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+# The desktop's light or dark preference (settings portal); the core crate's MPRIS already brings it.
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = "5.19"
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_System_Console", "Win32_Security", "Win32_System_Pipes", "Win32_Storage_FileSystem", "Win32_System_IO"] }
 

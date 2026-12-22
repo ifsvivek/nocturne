@@ -1,23 +1,20 @@
 //! A parsed stylesheet: rules with their selectors parsed and declarations compiled once, indexed by the rightmost selector key.
 //! `@media` and `@supports` blocks are read (not skipped): `@supports` is decided while parsing (is the property or selector one
 //! the engine supports), `@media` is kept as a condition on each rule and evaluated against the window when styling.
-//! `@layer` blocks are flattened. Everything else is reported and skipped by the shared reader in `nocturne-core`.
+//! `@layer` blocks are flattened. Everything else is reported and skipped by `reader.rs`.
 use crate::props::{self, Op, Outcome};
+use crate::reader::read_rules;
 use crate::select::{self, Deps, Key, Selector};
+use crate::value::split_top;
 use crate::warn::{Kind, Report};
-use nocturne_core::customize::{MAX_BYTES, read_rules};
 use std::collections::HashMap;
 use std::rc::Rc;
 
+/// Larger stylesheets are rejected before any parsing.
+pub const MAX_BYTES: usize = 1024 * 1024;
 pub const MAX_RULES: usize = 20_000;
 pub const MAX_DECLS: usize = 150_000;
 const MAX_BLOCK_DEPTH: u8 = 4;
-
-/// Origins order the cascade: the app's own default sheet loses to the user's.
-pub const DEFAULT: u8 = 0;
-pub const USER: u8 = 1;
-/// `style=""` set by the app from data.
-pub const INLINE: u8 = 2;
 
 #[derive(Debug)]
 pub enum Val {
@@ -42,7 +39,6 @@ pub struct Rule {
     pub sel: Selector,
     pub spec: u32,
     pub order: u32,
-    pub origin: u8,
     /// Index into the sheet's media conditions (0 = always).
     pub media: u32,
     pub decls: Rc<[Decl]>,
@@ -194,7 +190,7 @@ fn feature(body: &str) -> Result<Feat, String> {
 
 /// Split at top-level spaces (outside parentheses).
 fn words(s: &str) -> Vec<&str> {
-    nocturne_core::customize::value::split_top(s, None)
+    split_top(s, None)
 }
 
 fn query(q: &str, unknown: &mut Vec<String>) -> Query {
@@ -229,7 +225,7 @@ fn query(q: &str, unknown: &mut Vec<String>) -> Query {
 }
 
 fn media_alts(prelude: &str, unknown: &mut Vec<String>) -> Vec<Query> {
-    nocturne_core::customize::value::split_top(prelude, Some(','))
+    split_top(prelude, Some(','))
         .into_iter()
         .map(|q| query(q, unknown))
         .collect()
@@ -394,8 +390,6 @@ pub struct Sheet {
     pub report: Report,
     /// What the selectors depend on (for style sharing and incremental restyle).
     pub deps: Deps,
-    /// Any user-origin rule was read (a theme is in play: the essential floor checks sizes).
-    pub has_user: bool,
     /// Attribute names any selector reads (elements that differ only in other attributes share a style).
     pub attr_names: std::collections::HashSet<String>,
     /// Does any selector use an `#id`?
@@ -412,56 +406,25 @@ pub struct Sheet {
 
 struct Build<'a> {
     sheet: &'a mut Sheet,
-    origin: u8,
 }
 
 impl Sheet {
-    /// A user stylesheet.
+    /// Read a stylesheet. Over the size limit nothing is read.
     pub fn parse(css: &str) -> Sheet {
         let mut s = Sheet::default();
-        s.add(css, USER);
-        s
-    }
-
-    /// The app's own default sheet (lowest priority).
-    pub fn parse_default(css: &str) -> Sheet {
-        let mut s = Sheet::default();
-        s.add(css, DEFAULT);
-        s
-    }
-
-    /// Several sheets in cascade order (later wins), as one.
-    pub fn layered(layers: &[(&str, u8)]) -> Sheet {
-        let mut s = Sheet::default();
-        for (css, origin) in layers {
-            s.add(css, *origin);
-        }
-        s
-    }
-
-    /// Add a stylesheet text with the given origin. Over the size limit nothing is read.
-    pub fn add(&mut self, css: &str, origin: u8) {
         if css.len() > MAX_BYTES {
-            self.report.add(
+            s.report.add(
                 Kind::Limit,
                 format!(
                     "stylesheet is {} bytes; the limit is {MAX_BYTES}",
                     css.len()
                 ),
             );
-            return;
+            return s;
         }
-        if self.medias.is_empty() {
-            self.medias.push(Media::default());
-        }
-        let mut b = Build {
-            sheet: self,
-            origin,
-        };
-        b.scan(css, 0, 0);
-        if origin >= USER && !self.rules.is_empty() {
-            self.has_user = true;
-        }
+        s.medias.push(Media::default());
+        Build { sheet: &mut s }.scan(css, 0, 0);
+        s
     }
 
     pub fn rule_count(&self) -> usize {
@@ -606,17 +569,14 @@ impl Build<'_> {
             let sels = &body[i..open];
             let decls = &body[(open + 1).min(close)..close];
             i = (close + 1).min(b.len());
-            let Ok((rules, _)) = read_rules(&format!(".k{{{decls}}}")) else {
-                continue;
-            };
-            let Some(r) = rules.into_iter().next() else {
+            let Some(r) = read_rules(&format!(".k{{{decls}}}")).0.into_iter().next() else {
                 continue;
             };
             let list: Rc<[Decl]> = r
                 .decls
                 .into_iter()
-                .filter(|(n, _, _)| !n.starts_with("animation"))
-                .filter_map(|(n, v, imp)| self.compile(n, v, imp))
+                .filter(|d| !d.name.starts_with("animation"))
+                .filter_map(|d| self.compile(d.name, d.value, d.important))
                 .collect();
             for sel in sels.split(',') {
                 let at = match sel.trim().to_ascii_lowercase().as_str() {
@@ -693,13 +653,7 @@ impl Build<'_> {
         if plain.trim().is_empty() {
             return;
         }
-        let (rules, problems) = match read_rules(plain) {
-            Ok(r) => r,
-            Err(e) => {
-                self.sheet.report.add(Kind::Limit, e.to_string());
-                return;
-            }
-        };
+        let (rules, problems) = read_rules(plain);
         if rules.len() >= MAX_RULES {
             self.sheet.report.add(
                 Kind::Limit,
@@ -725,9 +679,9 @@ impl Build<'_> {
             let decls: Rc<[Decl]> = r
                 .decls
                 .into_iter()
-                .filter_map(|(n, v, imp)| self.compile(n, v, imp))
+                .filter_map(|d| self.compile(d.name, d.value, d.important))
                 .collect();
-            for text in r.selectors {
+            for text in r.sels {
                 match select::parse(&text) {
                     Ok(sel) => self.add_rule(sel, text, decls.clone(), media),
                     Err(e) => self
@@ -820,7 +774,6 @@ impl Build<'_> {
             spec: sel.specificity(),
             sel,
             order: s.order,
-            origin: self.origin,
             media,
             decls,
             text: Rc::from(text),
@@ -830,30 +783,33 @@ impl Build<'_> {
 
 /// Declarations of a `style=""` attribute: only the first rule of the text counts, so a stray `}` cannot inject a rule.
 pub fn parse_inline(css: &str) -> Vec<Decl> {
-    let Ok((rules, _)) = read_rules(&format!("x{{{css}}}")) else {
-        return vec![];
-    };
-    let Some(r) = rules.into_iter().next() else {
+    let Some(r) = read_rules(&format!("x{{{css}}}")).0.into_iter().next() else {
         return vec![];
     };
     r.decls
         .into_iter()
-        .filter_map(|(name, value, important)| {
-            let val = if name.starts_with("--") {
-                Val::Custom(value)
-            } else if value.contains("var(") {
-                Val::Dynamic(value)
-            } else {
-                match props::compile(&name, &value) {
-                    Ok(Outcome::Ops(o) | Outcome::Approx(o, _)) => Val::Ops(o),
-                    _ => return None,
-                }
-            };
-            Some(Decl {
-                name,
-                important,
-                val,
-            })
-        })
+        .filter_map(
+            |crate::reader::Decl {
+                 name,
+                 value,
+                 important,
+             }| {
+                let val = if name.starts_with("--") {
+                    Val::Custom(value)
+                } else if value.contains("var(") {
+                    Val::Dynamic(value)
+                } else {
+                    match props::compile(&name, &value) {
+                        Ok(Outcome::Ops(o) | Outcome::Approx(o, _)) => Val::Ops(o),
+                        _ => return None,
+                    }
+                };
+                Some(Decl {
+                    name,
+                    important,
+                    val,
+                })
+            },
+        )
         .collect()
 }

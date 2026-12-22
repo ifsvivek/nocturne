@@ -17,7 +17,6 @@ mod model;
 mod play;
 pub mod raw;
 mod server_ui;
-mod web;
 
 pub use browse::{
     BrowseQuery, Chapter, ExternalUrl, FilterOptions, ItemExtra, MediaSource, NameId, Person,
@@ -28,9 +27,6 @@ pub use config::Config;
 pub use model::{Item, Items, PublicInfo, User, UserData};
 pub use play::{MediaStream, PlayItem, Segment, SegmentKind, Transcode, TrickplayInfo};
 pub use server_ui::{Branding, DisplayPrefs, UserConfig};
-pub use web::{
-    IndexScan, IndexSheet, WebFiles, css_chunks, font_face_file, index_scan, index_stylesheets,
-};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

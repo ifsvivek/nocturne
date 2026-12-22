@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 /// 2: `ui_from` replaces the per-server `server_ui` switch (the old key is still read, see `migrate`).
 pub const VERSION: u32 = 2;
 
-/// Whose UI (home sections, branding CSS) a source is browsed with. Local only: nothing is ever
+/// Whose UI (home sections) a source is browsed with. Local only: nothing is ever
 /// written to the server whose UI is borrowed. Stored in `sources.toml` as the text
 /// `"nocturne"`, `"self"` or a source id.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -104,7 +104,7 @@ pub struct Sources {
     pub next_id: u32,
     #[serde(rename = "profile")]
     pub profiles: Vec<Profile>,
-    /// Whose UI each source is browsed with: key `"all"` or a source id; absent means never chosen (NOCTURNE, except a server with custom branding uses its own UI).
+    /// Whose UI each source is browsed with: key `"all"` or a source id; absent means never chosen (NOCTURNE).
     /// Only ever holds `self` or an existing server's id (`Sources::set_ui_from` checks).
     pub ui_from: BTreeMap<String, UiFrom>,
 }
@@ -241,8 +241,7 @@ impl Sources {
         }
     }
 
-    /// The saved choice of `ctx`; `None` while the user never chose (a server with branding then
-    /// defaults to its own UI, see `server_ui::pick`).
+    /// The saved choice of `ctx`; `None` while the user never chose.
     pub fn ui_chosen(&self, ctx: Option<SourceId>) -> Option<UiFrom> {
         let key = ctx.map_or(ALL.to_string(), |i| i.0.to_string());
         self.ui_from.get(&key).copied()

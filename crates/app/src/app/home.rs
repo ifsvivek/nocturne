@@ -9,16 +9,13 @@ use crate::style::{self, gradient};
 use crate::task::run;
 use crate::theme as t;
 use crate::virt;
-use crate::widget::cell::{Cell, Look, Pic, poster_cell, tile};
-use crate::widget::layout::section_with;
-use crate::widget::press::Press;
-use crate::widget::{band, chip, mono, pill_button};
+use crate::widget::cell::{Cell, PAD, Pic, cell_h, poster_cell, tile};
+use crate::widget::{band, chip, mono, pill_button, section};
 use iced::widget::Id;
 use iced::widget::operation;
 use iced::widget::scrollable::{self, AbsoluteOffset};
 use iced::widget::{Stack, column, container, image, row, space, text};
 use iced::{Alignment, Color, ContentFit, Element, Length, Padding, Task};
-use nocturne_core::customize::{self as cz, Page, Parts, RowLayout};
 use nocturne_core::merge::Entry;
 use nocturne_core::nav::{self, Dir};
 use nocturne_core::server_ui::{Section, ServerUi};
@@ -54,192 +51,51 @@ impl HRow {
     }
 }
 
-/// The stylesheet section a row belongs to (`.section-resume` ...).
-pub fn section_of(k: HRow) -> Option<cz::Section> {
-    match k {
-        HRow::Resume => Some(cz::Section::Resume),
-        // Themes style and order it with Next up, right after which it is placed.
-        HRow::NextUp | HRow::Coming => Some(cz::Section::NextUp),
-        HRow::Latest(_) => Some(cz::Section::Latest),
-        _ => None,
-    }
-}
-
-/// Order the strips by `order` (stable: ties keep the built-in order) and drop hidden ones; Nav
-/// and Hero stay in front. `reorder` is off for a server's own layout, which has its own order.
-fn arrange(
-    v: &mut Vec<HRow>,
-    order: [cz::Section; 3],
-    hidden: impl Fn(HRow) -> bool,
-    reorder: bool,
-) {
-    v.retain(|k| !hidden(*k));
-    if reorder {
-        let rank = |k: &HRow| match section_of(*k) {
-            Some(sec) => 1 + order.iter().position(|o| *o == sec).unwrap_or(0),
-            None => 0,
-        };
-        v.sort_by_key(rank);
-    }
-}
-
-/// The hero band for these Home settings: its height and whether it is a banner below the header
-/// (`None`: no hero). Billboard is the built-in look.
-pub fn hero_cfg(p: &Parts, win_w: f32, win_h: f32) -> Option<(f32, bool)> {
-    if p.hero.hidden == Some(true) {
-        return None;
-    }
-    let banner = p.hero.style == Some(cz::HeroStyle::Banner);
-    let h = p
-        .hero
-        .height
-        .or(p
-            .hero
-            .height_vh
-            .map(|v| (win_h * v / 100.0).round().max(120.0)))
-        .unwrap_or(if banner { 320.0 } else { hero_h(win_w, win_h) });
-    Some((h, banner))
-}
-
-/// Vertical space the hero (and the header, when it pushes) takes above the first strip.
-pub fn hero_extent(cfg: Option<(f32, bool)>) -> f32 {
-    match cfg {
-        None => t::header_h(),
-        Some((h, banner)) if banner || t::header_pushes() => t::header_h() + h,
-        Some((h, _)) => h,
-    }
-}
-
-/// Resolved geometry of one kind of strip for a window.
-#[derive(Clone, Debug)]
+/// Geometry of one kind of strip for a window.
+#[derive(Clone, Copy, Debug)]
 pub struct Geo {
-    pub look: Look,
+    /// Image size of a card.
     pub dims: (f32, f32),
     pub art: Art,
-    pub grid: bool,
-    pub cols: usize,
-    /// Horizontal inset of the strip (the page padding unless `.row padding` says otherwise).
-    pub inset: f32,
-    pub hidden: bool,
-    pub title_t: t::Typo,
-    /// The paragraph and count beside the row title (`.row-title --row-details`).
-    pub details: bool,
-    /// The strip sits in a hairline panel with a fade at its right edge (the built-in look).
-    pub framed: bool,
-    /// The previous / next buttons at the right of the title (`.row-arrows`).
-    pub arrows: cz::Arrows,
 }
 
 impl Geo {
     pub fn cell_w(&self) -> f32 {
-        self.dims.0 + 2.0 * self.look.pad + 1.0
+        self.dims.0 + 2.0 * PAD + 1.0
     }
 
-    pub(super) fn head_h(&self) -> f32 {
-        if self.title_t.hidden {
-            0.0
-        } else {
-            self.head_title_h() + t::S6
-        }
-    }
-
-    /// Height of the heading block: the title and its paragraph, or the title alone.
-    pub(super) fn head_title_h(&self) -> f32 {
-        if self.details {
-            SECTION_H
-        } else {
-            (self.title_t.size() * 4.0 / 3.0)
-                .round()
-                .max(self.arrow_size())
-        }
-    }
-
-    pub(super) fn arrow_size(&self) -> f32 {
-        if self.arrows.shown() && !self.grid {
-            self.arrows.size.unwrap_or(22.0) + 8.0
-        } else {
-            0.0
-        }
-    }
-
-    /// Rows of cards for `n` items (always one for a carousel).
-    pub fn rows(&self, n: usize) -> usize {
-        if self.grid {
-            n.div_ceil(self.cols).max(1)
-        } else {
-            1
-        }
-    }
-
-    /// Height of one band holding `n` items.
-    pub fn band(&self, n: usize) -> f32 {
-        2.0 * band_pad() + self.head_h() + self.rows(n) as f32 * self.look.cell_h(self.dims.1) + 2.0
+    /// Height of one band: its padding, the heading, the cards and two hairlines.
+    pub fn band(&self) -> f32 {
+        band_h(self.dims.1)
     }
 }
 
-pub(super) fn band_pad() -> f32 {
-    t::S8 * 1.5 * t::density()
-}
+/// Space above and below a strip.
+pub(super) const BAND_PAD: f32 = t::S8 * 1.5;
 
-/// Geometry of a strip kind from its resolved settings (`card` is the card-size setting in px).
-pub fn geo_for(win_w: f32, card: f32, k: HRow, p: &Parts) -> Geo {
-    let look = if k == HRow::Tiles {
-        Look::tiles(p)
-    } else {
-        Look::of(p)
-    };
+/// Geometry of a strip kind (`card` is the card-size setting in px).
+pub fn geo_for(win_w: f32, card: f32, k: HRow) -> Geo {
     let kk = card / 176.0;
-    let (def_w, def_r, def_art) = if k.wide() {
+    let (target, ratio, art) = if k.wide() {
         (300.0 * kk, 9.0 / 16.0, Art::Landscape)
     } else {
         (190.0 * kk, 1.5, Art::Poster)
     };
-    let (target, ratio, art) = if look.aspect.is_some() {
-        let r = look.ratio(def_r);
-        (
-            look.width
-                .unwrap_or(if r < 1.0 { 300.0 * kk } else { 190.0 * kk }),
-            r,
-            look.art(def_art),
-        )
-    } else {
-        (look.width.unwrap_or(def_w), def_r, def_art)
-    };
-    let inset = p.row.padding.unwrap_or(t::page_pad());
-    let grid = p.row.layout == Some(RowLayout::Grid);
-    let avail = win_w - 2.0 * inset - 1.0;
-    let cols = match (grid, p.row.columns) {
-        (true, Some(n)) => n as usize,
-        _ => nav::columns(avail, target + 2.0 * look.pad, 0.0),
-    };
-    let w = ((avail / cols as f32).floor() - 2.0 * look.pad).max(40.0);
     Geo {
-        dims: (w, (w * ratio).round()),
+        dims: row_dims(win_w, target, ratio),
         art,
-        grid,
-        cols,
-        inset,
-        hidden: p.row.hidden == Some(true) || p.card.hidden == Some(true),
-        title_t: t::typo(&p.row_title, 28.0, iced::font::Weight::Bold),
-        details: p.row.details != Some(false),
-        framed: p.row.framed != Some(false),
-        arrows: p.row_arrows.clone(),
-        look,
     }
 }
 
-/// The geometry of each kind of strip: Continue watching, Next up, Latest (every library) and the
-/// server's library tiles.
-pub struct Geos([Geo; 4]);
+/// The geometry of the poster strips and of the landscape ones.
+pub struct Geos {
+    poster: Geo,
+    wide: Geo,
+}
 
 impl Geos {
     pub fn of(&self, k: HRow) -> &Geo {
-        &self.0[match k {
-            HRow::Resume => 0,
-            HRow::NextUp | HRow::Coming => 1,
-            HRow::Tiles => 3,
-            _ => 2,
-        }]
+        if k.wide() { &self.wide } else { &self.poster }
     }
 }
 
@@ -380,21 +236,8 @@ impl Home {
         }
     }
 
-    /// The rows as the theme shows them: hero removed, strips ordered and hidden ones dropped.
+    /// The rows in display order.
     pub fn layout(&self) -> Vec<HRow> {
-        let hidden = |k: HRow| {
-            let p = t::parts(Some(Page::Home), section_of(k));
-            p.row.hidden == Some(true) || p.card.hidden == Some(true)
-        };
-        let mut v = self.layout_plain();
-        if t::parts(Some(Page::Home), None).hero.hidden == Some(true) {
-            v.retain(|k| *k != HRow::Hero);
-        }
-        arrange(&mut v, t::section_order(), hidden, self.server.is_none());
-        v
-    }
-
-    fn layout_plain(&self) -> Vec<HRow> {
         let mut v = vec![HRow::Nav, HRow::Hero];
         if let Some(ui) = &self.server {
             self.server_layout(ui, &mut v);
@@ -474,12 +317,8 @@ impl Home {
         self.latest.iter().find_map(|r| r.items.items().first())
     }
 
-    /// The carousel's slides: continue watching, next up, the newest movies and shows, in `order`, deduplicated by show and capped (`hero::collect`). Only items with a backdrop count. With `today_first` (no theme: the default look) the item the hero shows today comes first, so the first slide stays what it was.
-    pub fn compute_slides(
-        &self,
-        order: &[nocturne_core::hero::HeroSource],
-        today_first: bool,
-    ) -> Vec<Media> {
+    /// The carousel's slides: continue watching, next up, the newest movies and shows, deduplicated by show and capped (`hero::collect`). Only items with a backdrop count. The newest item comes first.
+    pub fn compute_slides(&self) -> Vec<Media> {
         use nocturne_core::hero::{self as hero, HeroSource as S};
         let art = |m: &&Media| m.backdrop_tag.is_some() || m.backdrop_id.is_some();
         let own = |e: &[Entry]| -> Vec<Media> {
@@ -505,8 +344,13 @@ impl Home {
             (S::LatestMovies, latest("movies")),
             (S::LatestShows, latest("tvshows")),
         ];
-        let mut v = hero::collect(order, &lists, hero::PER_SOURCE, hero::TOTAL_CAP);
-        if today_first && let Some(m) = self.newest().filter(art) {
+        let mut v = hero::collect(
+            &hero::DEFAULT_ORDER,
+            &lists,
+            hero::PER_SOURCE,
+            hero::TOTAL_CAP,
+        );
+        if let Some(m) = self.newest().filter(art) {
             let key = (m.origin, m.id.clone());
             v.retain(|x| (x.origin, x.id.clone()) != key);
             v.insert(0, m.clone());
@@ -542,40 +386,23 @@ pub fn hero_h(win_w: f32, win_h: f32) -> f32 {
 
 pub(super) const SECTION_H: f32 = 72.0;
 
-/// Height of one built-in strip band for cards whose image is `ch` tall.
+/// Height of one strip band for cards whose image is `ch` tall.
 pub fn band_h(ch: f32) -> f32 {
-    geo_for(1280.0, 176.0, HRow::Latest(0), &Parts::default()).band_for_height(ch)
-}
-
-impl Geo {
-    fn band_for_height(&self, ch: f32) -> f32 {
-        2.0 * band_pad() + self.head_h() + self.look.cell_h(ch) + 2.0
-    }
+    2.0 * BAND_PAD + SECTION_H + t::S6 + cell_h(ch) + 2.0
 }
 
 impl App {
     pub(super) fn geos(&self) -> Geos {
         let card = self.settings.density.card();
-        let one = |k| {
-            geo_for(
-                self.win.width,
-                card,
-                k,
-                &t::parts(Some(Page::Home), section_of(k)),
-            )
-        };
-        Geos([
-            one(HRow::Resume),
-            one(HRow::NextUp),
-            one(HRow::Latest(0)),
-            one(HRow::Tiles),
-        ])
+        Geos {
+            poster: geo_for(self.win.width, card, HRow::Latest(0)),
+            wide: geo_for(self.win.width, card, HRow::Resume),
+        }
     }
 
-    /// Where the first strip starts: below the hero (and the header).
+    /// Where the first strip starts: below the hero.
     fn extent(&self) -> f32 {
-        let p = t::parts(Some(Page::Home), None);
-        hero_extent(hero_cfg(&p, self.win.width, self.win.height))
+        hero_h(self.win.width, self.win.height)
     }
 
     /// Fetch Home: libraries (header links, Latest rows), continue watching and next up, each from
@@ -813,20 +640,16 @@ impl App {
         for (ri, k) in lay.iter().enumerate().filter(|(_, k)| strip(**k)) {
             let g = gs.of(*k);
             let items = h.items(*k);
-            let bh = g.band(items.len());
+            let bh = g.band();
             let near = top + bh > h.off - vh * 0.5 && top < h.off + vh * 1.5;
             top += bh;
             if !near {
                 continue;
             }
-            let avail = self.win.width - 2.0 * g.inset;
+            let avail = self.win.width - 2.0 * t::PAGE_PAD;
             let x = h.strips.get(&ri).copied().unwrap_or(0.0);
             let first = (x / g.cell_w()).floor() as usize;
-            let n = if g.grid {
-                usize::MAX
-            } else {
-                (avail / g.cell_w()).ceil() as usize + 2
-            };
+            let n = (avail / g.cell_w()).ceil() as usize + 2;
             for (m, _) in items.into_iter().skip(first).take(n) {
                 w.push((m.clone(), g.art, g.dims.0 as u32));
             }
@@ -866,35 +689,22 @@ impl App {
         let lay = h.layout();
         let gs = self.geos();
         let hero_focus = (lay.get(h.row) == Some(&HRow::Hero)).then_some(h.col);
-        let hp = t::parts(Some(Page::Home), None);
-        let hero: El = match hero_cfg(&hp, self.win.width, self.win.height) {
-            Some((hh, banner)) => {
-                let inner: El = match h.hero() {
-                    Some(m) => self.hero_band(m, h.hero_tag(m), hh, hero_focus),
-                    None => container(note(if h.loading() {
-                        "Loading your library"
-                    } else {
-                        "Nothing to show yet."
-                    }))
-                    .height(420.min(hh as u32) as f32)
-                    .padding(Padding {
-                        top: t::header_h(),
-                        ..Padding::ZERO
-                    })
-                    .into(),
-                };
-                if banner || t::header_pushes() {
-                    column![space().height(t::header_h()), inner].into()
-                } else {
-                    inner
-                }
-            }
-            None => space().height(t::header_h()).into(),
+        let hh = hero_h(self.win.width, self.win.height);
+        let hero: El = match h.hero() {
+            Some(m) => self.hero_band(m, h.hero_tag(m), hh, hero_focus),
+            None => container(note(if h.loading() {
+                "Loading your library"
+            } else {
+                "Nothing to show yet."
+            }))
+            .height(420f32.min(hh))
+            .padding(Padding {
+                top: t::HEADER_H,
+                ..Padding::ZERO
+            })
+            .into(),
         };
         let mut page = column![band(hero)];
-        if !lay.iter().any(|k| strip(*k)) && !lay.contains(&HRow::Hero) && h.loading() {
-            page = page.push(note("Loading your library"));
-        }
         let several = self.several_sources();
         for (ri, k) in lay.iter().enumerate().filter(|(_, k)| strip(**k)) {
             let focus = (h.row == ri).then_some(h.col);
@@ -962,7 +772,7 @@ impl App {
                 _ => continue,
             };
             let strip = self.strip(ri, &items, g, focus, play, loading, *k == HRow::Coming);
-            page = page.push(strip_band(&title, &text_, meta, strip, g, ri));
+            page = page.push(strip_band(&title, &text_, meta, strip));
         }
         // Sources that did not answer add nothing but a quiet line.
         let down: Vec<String> = self
@@ -981,7 +791,7 @@ impl App {
         if !down.is_empty() {
             page = page.push(
                 container(mono(format!("Not showing {}", down.join("  \u{b7}  "))))
-                    .padding([t::S4, t::page_pad()]),
+                    .padding([t::S4, t::PAGE_PAD]),
             );
         }
         let page = page.push(space().height(t::S8 * 2.0));
@@ -1015,7 +825,7 @@ impl App {
         let ((cw, ch), art) = (g.dims, g.art);
         let mut cells: Vec<El> = vec![];
         if items.is_empty() {
-            for i in 0..if g.grid { g.cols.min(8) } else { 8 } {
+            for i in 0..8 {
                 cells.push(poster_cell(Cell {
                     pic: if loading { Pic::Loading } else { Pic::Missing },
                     title: String::new(),
@@ -1026,14 +836,12 @@ impl App {
                     focused: false,
                     progress: None,
                     badge: None,
-                    subtitle: false,
                     mark: None,
                     chips: None,
                     on_open: Message::Noop,
                     on_hover: Message::Noop,
                     on_fav: Message::Noop,
                     on_played: Message::Noop,
-                    look: g.look.clone(),
                 }));
             }
         }
@@ -1046,7 +854,7 @@ impl App {
                     if coming {
                         super::cells::coming_line(m)
                     } else {
-                        super::cells::episode_line(m, g.look.episode_format)
+                        super::cells::episode_line(m)
                     },
                 )
             } else {
@@ -1062,7 +870,6 @@ impl App {
                 focused: focus == Some(ci),
                 progress: m.progress(),
                 badge: badge(m),
-                subtitle: episode,
                 mark: several
                     .then(|| mark_for(&self.catalog, m, *copies))
                     .flatten(),
@@ -1071,16 +878,7 @@ impl App {
                 on_hover: Message::Cell(at, CellAct::Hover),
                 on_fav: Message::Cell(at, CellAct::Fav),
                 on_played: Message::Cell(at, CellAct::Played),
-                look: g.look.clone(),
             }));
-        }
-        if g.grid {
-            let mut rows: Vec<El> = vec![];
-            while !cells.is_empty() {
-                let rest = cells.split_off(g.cols.min(cells.len()));
-                rows.push(row(std::mem::replace(&mut cells, rest)).into());
-            }
-            return column(rows).width(Length::Fill).into();
         }
         let strip = scrollable::Scrollable::with_direction(
             row(cells),
@@ -1117,10 +915,8 @@ impl App {
         for g in m.genres.iter().take(3) {
             chips = chips.push(chip(g, false));
         }
-        let hp = t::parts(Some(Page::Home), None);
+        let pal = t::on_picture();
         let size = (w / 26.0).clamp(40.0, 72.0);
-        let title_ty = t::typo(&hp.hero_title, size, iced::font::Weight::Bold).with_line(1.08);
-        let sub_ty = t::typo(&hp.hero_meta, t::BODY_LG, iced::font::Weight::Normal).with_line(1.6);
         let logo = if m.logo.is_some() {
             Some(self.pic(m, Art::Logo, 460))
         } else {
@@ -1134,8 +930,12 @@ impl App {
                     .into()
             }
             Some(_) => space().height(110).into(),
-            None if title_ty.hidden => space().into(),
-            None => title_ty.text(&m.title, t::text()).into(),
+            None => text(&m.title)
+                .size(size)
+                .font(t::bold())
+                .line_height(1.08)
+                .color(pal.text)
+                .into(),
         };
         let season_line = (m.logo.is_some() && matches!(m.kind, Kind::Season | Kind::Episode))
             .then(|| text(m.title.clone()).size(t::HEADING).font(t::semibold()));
@@ -1171,18 +971,18 @@ impl App {
         }
         col = col
             .push(
-                container(if sub_ty.hidden {
-                    text("")
-                } else {
-                    sub_ty.text(&sub, t::text_secondary())
-                })
+                container(
+                    text(sub)
+                        .size(t::BODY_LG)
+                        .line_height(1.6)
+                        .color(pal.text_secondary),
+                )
                 .max_width(560)
-                .max_height(sub_ty.size() * 1.6 * 3.0)
+                .max_height(t::BODY_LG * 1.6 * 3.0)
                 .clip(true),
             )
             .push(buttons);
-        let clear = Color::from_rgba8(0x07, 0x08, 0x0c, 0.0);
-        let solid = Color::from_rgb8(0x07, 0x08, 0x0c);
+        let ink = |a: f32| Color { a, ..pal.frame };
         let scrim = |bg: iced::Background| -> El<'_> {
             container(space())
                 .width(Length::Fill)
@@ -1195,28 +995,19 @@ impl App {
         };
         Stack::with_children(vec![
             container(space())
-                .style(style::fill(t::surface()))
+                .style(style::fill(pal.surface))
                 .width(Length::Fill)
                 .height(Length::Fill)
                 .into(),
             backdrop,
-            scrim(gradient(
-                90.0,
-                &[
-                    (0.0, Color::from_rgba8(0x07, 0x08, 0x0c, 0.94)),
-                    (0.65, clear),
-                ],
-            )),
-            scrim(match &hp.hero.overlay {
-                Some(f) => t::background(f),
-                None => gradient(180.0, &[(0.45, clear), (1.0, solid)]),
-            }),
+            scrim(gradient(90.0, &[(0.0, ink(0.94)), (0.65, ink(0.0))])),
+            scrim(gradient(180.0, &[(0.45, ink(0.0)), (1.0, ink(1.0))])),
             container(container(col).max_width(680))
                 .width(Length::Fill)
                 .height(Length::Fill)
                 .align_y(Alignment::End)
                 .padding(Padding {
-                    left: t::page_pad(),
+                    left: t::PAGE_PAD,
                     bottom: t::S8,
                     ..Padding::ZERO
                 })
@@ -1275,11 +1066,11 @@ impl App {
                 if ri == h.row {
                     want_y = top;
                 }
-                top += gs.of(*k).band(h.items(*k).len());
+                top += gs.of(*k).band();
             }
             if strip(k) {
                 let vh = if h.vh > 0.0 { h.vh } else { win_h };
-                let bh = gs.of(k).band(h.items(k).len());
+                let bh = gs.of(k).band();
                 let target = if want_y < h.off {
                     want_y
                 } else if want_y + bh > h.off + vh {
@@ -1300,11 +1091,11 @@ impl App {
                     AbsoluteOffset { x: 0.0, y: 0.0 },
                 ));
             }
-            // Strip: bring the focused card into view (a grid has no sideways scroll).
-            if strip(k) && !gs.of(k).grid {
+            // Strip: bring the focused card into view .
+            if strip(k) {
                 let g = gs.of(k);
                 let cur = h.strips.get(&h.row).copied().unwrap_or(0.0);
-                let x = virt::into_view(cur, self_w - 2.0 * g.inset, g.cell_w(), h.col);
+                let x = virt::into_view(cur, self_w - 2.0 * t::PAGE_PAD, g.cell_w(), h.col);
                 if (x - cur).abs() > 0.5 {
                     h.strips.insert(h.row, x);
                     tasks.push(operation::scroll_to(
@@ -1361,37 +1152,9 @@ pub fn strip_id(ri: usize) -> Id {
     Id::from(format!("strip-{ri}"))
 }
 
-/// Previous / next buttons that scroll the strip by a page.
-fn row_arrows<'a>(g: &Geo, ri: usize) -> El<'a> {
-    let size = g.arrows.size.unwrap_or(22.0);
-    let ink = g.arrows.color.map_or_else(t::text, |c| {
-        let [r, g, b, a] = c.to_f32();
-        Color { r, g, b, a }
-    });
-    let btn = |glyph: &'static str, dir: f32| -> El<'a> {
-        Press::new(container(text(glyph).size(size)).center(Length::Fill))
-            .width(size + 8.0)
-            .height(size + 8.0)
-            .on_press(Message::HomeStripPage(ri, dir))
-            .style(move |s| iced::widget::button::Style {
-                text_color: if matches!(
-                    s,
-                    iced::widget::button::Status::Hovered | iced::widget::button::Status::Pressed
-                ) {
-                    t::accent_text()
-                } else {
-                    ink
-                },
-                ..Default::default()
-            })
-            .into()
-    };
-    row![btn("\u{2039}", -1.0), btn("\u{203A}", 1.0)].into()
-}
-
 fn note<'a>(s: &str) -> El<'a> {
     container(text(s.to_string()).size(t::BODY).color(t::text_secondary()))
-        .padding([t::S6, t::page_pad()])
+        .padding([t::S6, t::PAGE_PAD])
         .into()
 }
 
@@ -1400,68 +1163,40 @@ fn strip(k: HRow) -> bool {
 }
 
 /// A titled band holding one strip in a hairline panel, fading out at the right edge.
-fn strip_band<'a>(
-    title: &str,
-    text_: &str,
-    meta: String,
-    strip: El<'a>,
-    g: &Geo,
-    ri: usize,
-) -> El<'a> {
+fn strip_band<'a>(title: &str, text_: &str, meta: String, strip: El<'a>) -> El<'a> {
     let fade = container(space())
         .width(48)
         .height(Length::Fill)
-        .style(|_| container::Style {
-            background: Some(gradient(
-                90.0,
-                &[
-                    (0.0, Color::from_rgba8(0x07, 0x08, 0x0c, 0.0)),
-                    (1.0, Color::from_rgba8(0x07, 0x08, 0x0c, 0.94)),
-                ],
-            )),
-            ..Default::default()
+        .style(|_| {
+            let ink = |a: f32| Color { a, ..t::frame() };
+            container::Style {
+                background: Some(gradient(90.0, &[(0.0, ink(0.0)), (1.0, ink(0.94))])),
+                ..Default::default()
+            }
         });
-    let body: El<'a> = if g.grid || !g.framed {
-        strip
-    } else {
-        Stack::with_children(vec![
-            strip,
-            container(fade)
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .align_x(Alignment::End)
-                .into(),
-        ])
-        .into()
-    };
-    let framed = g.framed;
-    let panel = container(body).clip(true).style(move |_| container::Style {
-        border: if framed {
-            style::border(t::hairline(), 1.0, t::r_panel())
-        } else {
-            style::border(t::NONE, 0.0, 0.0)
-        },
+    let body = Stack::with_children(vec![
+        strip,
+        container(fade)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_x(Alignment::End)
+            .into(),
+    ]);
+    let panel = container(body).clip(true).style(|_| container::Style {
+        border: style::border(t::hairline(), 1.0, t::R_PANEL),
         ..Default::default()
     });
-    let mut col = column![].spacing(t::S6);
-    if !g.title_t.hidden {
-        col = col.push(
-            container(section_with(
-                title,
-                text_,
-                meta,
-                &g.title_t,
-                g.inset,
-                g.details,
-                (g.arrows.shown() && !g.grid).then(|| row_arrows(g, ri)),
-            ))
-            .height(g.head_title_h()),
-        );
-    }
     band(
-        container(col.push(container(panel).padding([0.0, g.inset]))).padding(Padding {
-            top: band_pad(),
-            bottom: band_pad(),
+        container(
+            column![
+                container(section(title, text_, meta)).height(SECTION_H),
+                container(panel).padding([0.0, t::PAGE_PAD])
+            ]
+            .spacing(t::S6),
+        )
+        .padding(Padding {
+            top: BAND_PAD,
+            bottom: BAND_PAD,
             ..Padding::ZERO
         }),
     )
@@ -1474,7 +1209,7 @@ mod tests {
     #[test]
     fn cards_fill_the_row_exactly() {
         let (w, h) = row_dims(1280.0, 190.0, 1.5);
-        let avail = 1280.0 - 2.0 * t::page_pad() - 1.0;
+        let avail = 1280.0 - 2.0 * t::PAGE_PAD - 1.0;
         let cols = ((w + 2.0 * t::S3) * 0.0 + avail / (w + 2.0 * t::S3)).floor();
         assert!(cols >= 5.0 && (w + 2.0 * t::S3) * cols <= avail + 1.0);
         assert_eq!(h, (w * 1.5).round());
@@ -1595,100 +1330,15 @@ mod tests {
         );
     }
 
-    fn parts(css: &str, sec: Option<cz::Section>) -> Parts {
-        cz::parse(css).unwrap().layout.parts(Some(Page::Home), sec)
-    }
-
     #[test]
-    fn the_empty_layout_reproduces_todays_geometry() {
-        let p = Parts::default();
-        let poster = geo_for(1280.0, 176.0, HRow::Latest(0), &p);
-        let wide = geo_for(1280.0, 176.0, HRow::Resume, &p);
+    fn the_strips_and_bands_add_up() {
+        let poster = geo_for(1280.0, 176.0, HRow::Latest(0));
+        let wide = geo_for(1280.0, 176.0, HRow::Resume);
         assert_eq!(poster.dims, row_dims(1280.0, 190.0, 1.5));
         assert_eq!(wide.dims, row_dims(1280.0, 300.0, 9.0 / 16.0));
         assert_eq!((poster.art, wide.art), (Art::Poster, Art::Landscape));
-        // The built-in constants: cell, caption, band, header and page padding.
-        assert_eq!(
-            crate::widget::cell::cell_h(300.0),
-            300.0 + 24.0 + 50.0 + 1.0
-        );
-        assert_eq!(
-            poster.band(10),
-            2.0 * 48.0 + 72.0 + 24.0 + poster.look.cell_h(poster.dims.1) + 2.0
-        );
+        assert_eq!(cell_h(300.0), 300.0 + 24.0 + 50.0 + 1.0);
         assert_eq!(band_h(300.0), 2.0 * 48.0 + 72.0 + 24.0 + 375.0 + 2.0);
-        assert_eq!((t::header_h(), t::page_pad()), (56.0, 48.0));
-        assert_eq!(poster.look.pad, t::S3);
-        assert_eq!(poster.inset, t::PAGE_PAD);
-        assert!(!poster.grid && !poster.hidden);
-        assert_eq!(hero_cfg(&p, 1280.0, 800.0), Some((500.0, false)));
-    }
-
-    #[test]
-    fn card_row_and_hero_settings_change_the_geometry() {
-        let css = ".card{aspect-ratio:16/9;width:300px;--title-position:none} .row{display:grid;gap:8px;--row-columns:4;padding:24px} .hero{height:640px;--hero-style:banner}";
-        let g = geo_for(
-            1280.0,
-            176.0,
-            HRow::Latest(0),
-            &parts(css, Some(cz::Section::Latest)),
-        );
-        assert_eq!(
-            (g.art, g.grid, g.cols, g.inset, g.look.pad),
-            (Art::Landscape, true, 4, 24.0, 4.0)
-        );
-        assert_eq!(g.look.caption_h(), 0.0);
-        assert_eq!(g.dims.1, (g.dims.0 * 9.0 / 16.0).round());
-        assert_eq!(g.rows(9), 3);
-        // No caption: the cell is the image plus its padding.
-        assert_eq!(g.look.cell_h(g.dims.1), g.dims.1 + 8.0 + 1.0);
-        assert_eq!(
-            hero_cfg(&parts(css, None), 1280.0, 800.0),
-            Some((640.0, true))
-        );
-        let none = parts(".hero{display:none}", None);
-        assert_eq!(hero_cfg(&none, 1280.0, 800.0), None);
-        let hidden = geo_for(
-            1280.0,
-            176.0,
-            HRow::Resume,
-            &parts(".section-resume{display:none}", Some(cz::Section::Resume)),
-        );
-        assert!(hidden.hidden);
-    }
-
-    #[test]
-    fn sections_follow_order_and_hidden_ones_drop() {
-        let order = cz::parse(".section-latest{order:-1} .section-next-up{order:5}")
-            .unwrap()
-            .layout
-            .section_order();
-        let mut v = vec![
-            HRow::Nav,
-            HRow::Hero,
-            HRow::Resume,
-            HRow::NextUp,
-            HRow::Latest(0),
-            HRow::Latest(1),
-        ];
-        arrange(&mut v, order, |k| k == HRow::Latest(1), true);
-        assert_eq!(
-            v,
-            [
-                HRow::Nav,
-                HRow::Hero,
-                HRow::Latest(0),
-                HRow::Resume,
-                HRow::NextUp
-            ]
-        );
-        let mut v = vec![HRow::Nav, HRow::Resume, HRow::Latest(0)];
-        arrange(&mut v, order, |_| false, false);
-        assert_eq!(
-            v,
-            [HRow::Nav, HRow::Resume, HRow::Latest(0)],
-            "a server's own order stays"
-        );
     }
 
     #[test]
@@ -1698,7 +1348,7 @@ mod tests {
     }
 
     #[test]
-    fn slides_keep_todays_hero_first_without_a_theme_and_follow_the_order_with_one() {
+    fn the_newest_item_leads_the_slides() {
         let art = |id: &str| Media {
             backdrop_tag: Some("t".into()),
             ..media(id)
@@ -1717,8 +1367,6 @@ mod tests {
             items: Load::Ready(vec![art("m")]),
         }];
         let ids = |v: Vec<Media>| v.into_iter().map(|m| m.id).collect::<Vec<_>>();
-        let order = &nocturne_core::hero::DEFAULT_ORDER;
-        assert_eq!(ids(h.compute_slides(order, false)), ["r", "m"]);
-        assert_eq!(ids(h.compute_slides(order, true)), ["m", "r"]);
+        assert_eq!(ids(h.compute_slides()), ["m", "r"]);
     }
 }

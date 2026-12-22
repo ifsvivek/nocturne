@@ -1,37 +1,22 @@
-//! Engine tests: selectors and the cascade, layout goldens, hostile input, the essential floor, safe mode, the virtual
-//! container, navigation, transitions and the expressibility of the built-in "Glass" theme's building blocks.
+//! Engine tests: selectors and the cascade, layout goldens, hostile input, the virtual container, navigation and transitions.
 use crate::select::{self, HOVER, MatchCx};
 use crate::*;
 use std::rc::Rc;
 
 mod cascade;
-mod compat;
 mod default_sheet;
 mod engine;
-mod floor;
 mod hostile;
 mod layout;
 mod nav;
-mod perf;
 mod selectors;
 mod spec;
 mod virt;
-
-#[test]
-fn only_engine_sheets_are_layered_over_the_default_sheet() {
-    for (name, css) in nocturne_core::customize::PRESETS {
-        assert!(!is_engine_sheet(css), "{name} is a stage-1 theme");
-    }
-    for (name, css) in STARTERS {
-        assert!(is_engine_sheet(css), "{name} uses the engine vocabulary");
-    }
-}
 
 pub(crate) fn scene_with(doc: &Doc, sheet: Sheet, vp: (f32, f32), it: Interaction) -> Scene {
     Scene::build(
         doc.clone(),
         Rc::new(sheet),
-        Rc::new(Fonts::new()),
         vp,
         it,
         None,
@@ -43,12 +28,6 @@ pub(crate) fn scene_with(doc: &Doc, sheet: Sheet, vp: (f32, f32), it: Interactio
 
 pub(crate) fn scene(doc: &Doc, css: &str, vp: (f32, f32)) -> Scene {
     scene_with(doc, Sheet::parse(css), vp, Interaction::default())
-}
-
-pub(crate) fn find(doc: &Doc, class: &str) -> Vec<Id> {
-    (0..doc.len())
-        .filter(|&i| doc.nodes[i].classes.iter().any(|c| c == class))
-        .collect()
 }
 
 /// page > .a > span.c("hello"), page > .b[data-kind=movie]

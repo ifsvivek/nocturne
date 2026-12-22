@@ -1,6 +1,5 @@
 //! Cell text shared by Home, browse and search: captions, badges and the source mark.
 use nocturne_core::catalog::Catalog;
-use nocturne_core::customize::EpisodeFormat;
 use nocturne_core::source::{Kind, Media};
 
 /// Mono line under a title: kind (or episode / artist) and the year / runtime.
@@ -33,22 +32,13 @@ pub fn coming_line(m: &Media) -> String {
         .join(" \u{b7} ")
 }
 
-/// The line under an episode's series title on a landscape card: "S1:E2 · Name" as built in,
-/// "S1:E2 - Name" (`short`) or "Season 1, Episode 2 - Name" (`long`) when a theme asks.
-pub fn episode_line(m: &Media, fmt: Option<EpisodeFormat>) -> String {
-    let (code, sep) = match (fmt, m.season_number, m.number) {
-        (Some(EpisodeFormat::Long), Some(s), Some(e)) => {
-            (format!("Season {s}, Episode {e}"), " - ")
-        }
-        (Some(EpisodeFormat::Long), None, Some(e)) => (format!("Episode {e}"), " - "),
-        (Some(_), ..) => (m.short_ep(), " - "),
-        (None, ..) => (m.short_ep(), " \u{b7} "),
-    };
-    [code, m.title.clone()]
+/// The line under an episode's series title on a landscape card: "S1:E2 · Name".
+pub fn episode_line(m: &Media) -> String {
+    [m.short_ep(), m.title.clone()]
         .into_iter()
         .filter(|s| !s.is_empty())
         .collect::<Vec<_>>()
-        .join(sep)
+        .join(" \u{b7} ")
 }
 
 /// The line under a show on Home's Latest row when several episodes arrived at once ("3 new episodes"), else the usual caption.
@@ -85,15 +75,7 @@ mod tests {
         assert_eq!(badge(&m), None);
         m.kind = Kind::Episode;
         (m.season_number, m.number, m.title) = (Some(1), Some(2), "Pilot".into());
-        assert_eq!(episode_line(&m, None), "S1:E2 \u{b7} Pilot");
-        assert_eq!(
-            episode_line(&m, Some(EpisodeFormat::Short)),
-            "S1:E2 - Pilot"
-        );
-        assert_eq!(
-            episode_line(&m, Some(EpisodeFormat::Long)),
-            "Season 1, Episode 2 - Pilot"
-        );
+        assert_eq!(episode_line(&m), "S1:E2 \u{b7} Pilot");
         m.kind = Kind::Series;
         m.unplayed = Some(3);
         assert_eq!(latest_caption(&m), "3 new episodes");

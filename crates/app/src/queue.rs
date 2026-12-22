@@ -248,11 +248,11 @@ impl AudioQueue {
                         background: if on {
                             Some(t::accent_tint().into())
                         } else if matches!(s, Status::Hovered) {
-                            Some(t::GLASS.into())
+                            Some(t::hover().into())
                         } else {
                             None
                         },
-                        text_color: if on { t::accent_text() } else { t::text() },
+                        text_color: t::text(),
                         border: crate::style::border(t::NONE, 0.0, 6.0),
                         shadow: Shadow::default(),
                         snap: false,

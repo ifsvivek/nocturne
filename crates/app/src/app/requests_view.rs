@@ -35,7 +35,7 @@ pub(super) fn pill<'a>(b: Badge) -> El<'a> {
     let (ink, edge, bg) = match b {
         Badge::Declined | Badge::Failed => (t::danger(), t::danger(), t::danger_tint()),
         Badge::Available | Badge::Approved => (t::accent_text(), t::accent(), t::accent_tint()),
-        _ => (t::text_secondary(), t::hairline_strong(), t::GLASS),
+        _ => (t::text_secondary(), t::hairline_strong(), t::hover()),
     };
     container(
         text(b.label())
@@ -480,7 +480,7 @@ impl App {
             _ => self.seerr_list(page, p),
         };
         scroll(page.padding(Padding {
-            top: t::header_h() + t::S8,
+            top: t::HEADER_H + t::S8,
             bottom: t::S8,
             ..Padding::ZERO
         }))
@@ -507,30 +507,30 @@ impl App {
                 Message::Requests(Msg::Tab(tab)),
             ));
         }
-        page = page.push(container(tabs).padding([t::S3, t::page_pad()]));
+        page = page.push(container(tabs).padding([t::S3, t::PAGE_PAD]));
         if let Some(q) = self.rq.quota.as_ref() {
             let lines: Vec<String> = [Kind::Movie, Kind::Tv]
                 .into_iter()
                 .filter_map(|k| rq::quota_text(q, k).map(|t| format!("{}s: {t}", kind_word(k))))
                 .collect();
             if !lines.is_empty() {
-                page = page.push(container(dim(lines.join("   "))).padding([0.0, t::page_pad()]));
+                page = page.push(container(dim(lines.join("   "))).padding([0.0, t::PAGE_PAD]));
             }
         }
         if let Some(n) = &p.note {
             page = page.push(
                 container(text(n.clone()).size(t::CONTROL_TEXT).color(t::danger()))
-                    .padding([t::S2, t::page_pad()]),
+                    .padding([t::S2, t::PAGE_PAD]),
             );
         }
         match &p.list {
             Load::Loading => {
-                page = page.push(container(dim("Loading your requests")).padding([t::S4, t::page_pad()]))
+                page = page.push(container(dim("Loading your requests")).padding([t::S4, t::PAGE_PAD]))
             }
             Load::Failed => {
                 page = page.push(
                     container(dim("Couldn't read your requests from Seerr. Close this page and open it again to retry."))
-                        .padding([t::S4, t::page_pad()]),
+                        .padding([t::S4, t::PAGE_PAD]),
                 )
             }
             Load::Ready(all) => {
@@ -547,7 +547,7 @@ impl App {
                     });
                 }
                 for r in shown {
-                    page = page.push(container(column![self.rq_row(r, p.busy), rule()]).padding([0.0, t::page_pad()]));
+                    page = page.push(container(column![self.rq_row(r, p.busy), rule()]).padding([0.0, t::PAGE_PAD]));
                 }
             }
         }
@@ -757,7 +757,7 @@ impl App {
             .width(Length::Fill)
             .align_x(Alignment::End)
             .padding(Padding {
-                top: t::header_h() + t::S3,
+                top: t::HEADER_H + t::S3,
                 right: t::S6,
                 ..Padding::ZERO
             })

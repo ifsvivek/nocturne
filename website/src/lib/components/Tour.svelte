@@ -4,7 +4,7 @@
   import { shipped, serverShipped } from "#lib/site.js";
   // 0.5.2 copy is not marked ahead of time: it shows only once VERSION reaches 0.5.2 and replaces the 0.5 copy it outdates.
   const v052 = shipped("0.5.2");
-  // 0.6.0 copy (player choice, Calendar, Requests, links, themes gallery) is gated the same way and text only until its captures exist.
+  // 0.6.0 copy (player choice, Calendar, Requests, links) is gated the same way and text only until its captures exist.
   const v060 = shipped("0.6.0");
   // 0.7.0 copy (the gateway, Discover and requests without Seerr) is gated the same way.
   const v070 = shipped("0.7.0");
@@ -52,23 +52,13 @@
     ["Remote control", "Other Jellyfin apps see this computer as a device and can play, pause, seek, skip, stop, and change the volume and tracks. Needs server changes on. Tried through the server, not yet from a phone app.", ""],
     ["One watched state", "Mark a title watched and its copies on your other sources follow, matched by IMDb, TMDB or TVDB id, never by title. Server copies change only with server changes on, each on its own server.", ""],
   ];
-  // Themes and Server UI: [title, text]. 0.5.2 rebuilt both on the native CSS engine.
-  const look = v052 ? [
-    ...(v060 ? [["Themes gallery", "Settings, Themes opens on a Gallery with the tabs Official, Community and My themes: a card for each theme with a preview, its author and licence, and one click to install. Downloads come from this website over https, are checked against a published sha256, and stop when you turn theme downloads off. Anyone can propose a community theme by pull request. Themes you add by hand keep working and are marked as not from the gallery."]] : []),
-    ["Theme Studio", "Themes, Open Studio: point at any part of the live app and change it with controls for colour, size, spacing, shape, shadow, type, layout and hover, on that element only or on all like it. Undo and redo, and a CSS tab that stays in sync both ways: the Studio writes real CSS you can edit by hand, save, use for one server or all, and export."],
-    ["NOCTURNE and Glass", "Two built-in themes: NOCTURNE, the default look, and Glass, with a black canvas, a glass header pill, a full-bleed hero that rotates and shows the title as logo art, pill buttons and an accent rail before each section title. Spotlight, Marquee, Feed and Classic are starters to build from."],
-    ["Paste a Jellyfin theme", "Paste a stylesheet, its @import line or an https address. Its imports, fonts and pictures are fetched, the preview covers the whole app until you Keep or Revert, and Settings, Themes lists what was fetched, which fonts loaded and what did not apply."],
-    ["Fetched safely", "Theme files come over https from public addresses only (your own server excepted), with no cookies or sign-in and with size, time and count limits. They are kept in the cache and fetched again only when you ask, and one switch in Settings, Themes turns all downloading off."],
-    ["Your server's own look", "When a source uses its server's UI and the server has its web client, Home, the header, libraries and the item page are built natively with the web client's own page structure, then styled with the server's own stylesheets, its branding and your theme, in the browser's order. Most community Jellyfin themes look as they do in the browser. Nothing is bundled and nothing runs: the stylesheets and the icon font are read from the server."],
-    ["One server's UI over another", "Each source, All and your local folders can use NOCTURNE's layout, their own server's UI or another server's: its home sections and its look, filled with what you are browsing. Only in this app: nothing is written to either server."],
-    ["Safe look", "Ctrl+Shift+0, or starting with NOCTURNE_SAFE_THEME=1, brings back the built-in look at once, whatever theme is saved."],
-    ["Home sections", "Settings, Sources, Sections reorders and switches the server's home sections for your account. That is a change on the server, so it needs server changes on."],
-  ] : [
-    ["Themes", "Colours, corner radii, the window background and a font. Cards: shape, size, caption, shadow and a hover zoom. Home rows as a carousel or a grid, the hero as a billboard, a banner or none, the header's height and items, and the order of Home's sections."],
-    ["Marquee and Feed", "Two built-in examples to start from: Marquee, a billboard and wide carousels without captions; Feed, a grid of thumbnails with the title and details below."],
-    ["Import", "Paste a stylesheet, open a .css file or type one https address, fetched once and refreshed only when you ask. A preview lasts 15 seconds unless you keep it. Nothing in a stylesheet runs or loads, and every line NOCTURNE cannot use is listed with its line and column."],
-    ["Per server", "One theme for the whole app, and optionally a different one for each server."],
-    ["Server UI", "Optional per server, off for new ones. With that server alone in the source filter, Home follows the server's own layout: its home sections in its order and its libraries in your order. The server's branding CSS becomes its theme, and its sign-in page shows the server's login disclaimer."],
+  // Server UI: [title, text].
+  const layout = [
+    ...(v052 ? [
+    ["One server's UI over another", "Each source, All and your local folders can use NOCTURNE's layout, their own server's or another server's: its home sections, filled with what you are browsing. Only in this app: nothing is written to either server."],
+    ] : [
+    ["Server UI", "Optional per server, off for new ones. With that server alone in the source filter, Home follows the server's own layout: its home sections in its order and its libraries in your order. Its sign-in page shows the server's login disclaimer."],
+    ]),
     ["Home sections", "Settings, Sources, Sections reorders and switches the server's home sections for your account. That is a change on the server, so it needs server changes on."],
   ];
   // Scene 11, shown from 0.6.0: [title, text].
@@ -242,33 +232,16 @@
   </section>
 
   <section class="pb-[clamp(110px,14vw,220px)]" aria-labelledby="s9">
-    <header class="reveal wrap mb-[clamp(32px,4vw,56px)] text-center"><span class="role">Scene 9</span><h2 id="s9" class="scene-title">Your look</h2><Next v="0.5.0" class="mt-5 ml-0" /></header>
-    <div class="reveal mx-auto w-[min(1320px,100%-40px)]"><Shot name="themes" sizes={framed} /></div>
-    <p class="subtitle">{v052
-      ? "Themes are CSS that NOCTURNE lays out and draws itself, with no browser inside: real flex, grid and positioning on Home, the header, libraries, search, the detail page and the player's controls. Build one by pointing at the app, or paste one from the web."
-      : "Themes are CSS that NOCTURNE reads itself and draws natively, with no browser inside. They restyle NOCTURNE's own parts, in Settings, Themes."}</p>
-    <div class="stagger mx-auto mt-[clamp(56px,7vw,96px)] grid w-[min(1520px,100%-40px)] gap-6 md:grid-cols-2">
-      <figure class="m-0"><Shot name="marquee" sizes={two} /><figcaption class="mt-4 text-sm text-ink-2">Marquee: a billboard under a see-through header and wide carousels without captions.</figcaption></figure>
-      <figure class="m-0"><Shot name="feed" sizes={two} /><figcaption class="mt-4 text-sm text-ink-2">Feed: no billboard, a grid of thumbnails with the title and details below.</figcaption></figure>
-    </div>
-    {#if v052}
-    <div class="stagger mx-auto mt-[clamp(56px,7vw,96px)] grid w-[min(1520px,100%-40px)] gap-6 md:grid-cols-2">
-      <figure class="m-0"><Shot name="glass" sizes={two} /><figcaption class="mt-4 text-sm text-ink-2">Glass: a black canvas, a glass header pill, a full-bleed hero and squircle cards.</figcaption></figure>
-      <figure class="m-0"><Shot name="studio" sizes={two} /><figcaption class="mt-4 text-sm text-ink-2">Theme Studio: pick an element of the live screen and change it with controls.</figcaption></figure>
-    </div>
-    {/if}
+    <header class="reveal wrap mb-[clamp(32px,4vw,56px)] text-center"><span class="role">Scene 9</span><h2 id="s9" class="scene-title">Your server's Home</h2><Next v="0.5.0" class="mt-5 ml-0" /></header>
     <dl class="stagger mx-auto mt-14 grid w-[min(1000px,100%-40px)] gap-x-14 gap-y-10 md:grid-cols-2">
-      {#each look as [t, d]}
+      {#each layout as [t, d]}
         <div class="rule pt-5"><dt class="role">{t}</dt><dd class="m-0 mt-3 text-ink-2">{d}</dd></div>
       {/each}
     </dl>
     <div class="stagger wrap mt-[clamp(56px,7vw,96px)] grid gap-x-8 gap-y-12 md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] md:items-end">
-      <figure class="m-0"><Shot name="server-ui" sizes={left} /><figcaption class="mt-4 text-sm text-ink-2">Server UI: with Study alone in the source filter, Home follows that server's own layout and branding.</figcaption></figure>
+      <figure class="m-0"><Shot name="server-ui" sizes={left} /><figcaption class="mt-4 text-sm text-ink-2">Server UI: with Study alone in the source filter, Home follows that server's own layout.</figcaption></figure>
       <figure class="m-0"><Shot name="sections-crop" sizes={right} /><figcaption class="mt-4 text-sm text-ink-2">Settings, Sources, Sections: the server's home sections for your account, editable once server changes are on.</figcaption></figure>
     </div>
-    <p class="mx-auto mt-10 mb-0 w-[min(1000px,100%-40px)] text-sm text-ink-3">{v052
-      ? "Not a browser: nothing in a theme runs, so what a theme builds with JavaScript is missing, and effects without a native equivalent differ: backdrop blur becomes a translucent fill, and masks, conic gradients and blur, saturate or contrast filters are not drawn. Settings, Admin and setup keep their own screens and take a theme's colours, radii and fonts."
-      : "Not arbitrary web CSS: each page keeps its structure, and a Jellyfin web theme applies only partly, mostly its colours, radii and font. Letter spacing is read but not drawn; density, type size and backdrop blur are applied approximately."}</p>
   </section>
 
   <section class="pb-[clamp(110px,14vw,220px)]" aria-labelledby="s6">
@@ -289,7 +262,6 @@
     <div class="stagger wrap mt-14 grid gap-10 md:grid-cols-2">
       <figure class="m-0"><Shot name="calendar" sizes={two} /><figcaption class="mt-4 text-sm text-ink-2">Calendar, week view: on your server, airing soon and not on your servers.</figcaption></figure>
       <figure class="m-0"><Shot name="requests" sizes={two} /><figcaption class="mt-4 text-sm text-ink-2">Requests: what you asked your Seerr server for, and its status.</figcaption></figure>
-      <figure class="m-0 md:col-span-2 md:mx-auto md:w-1/2"><Shot name="gallery" sizes={two} /><figcaption class="mt-4 text-sm text-ink-2">Themes gallery: official themes with a preview, one click to install.</figcaption></figure>
     </div>
   </section>
   {/if}

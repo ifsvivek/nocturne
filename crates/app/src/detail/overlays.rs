@@ -133,7 +133,7 @@ impl Detail {
                         background: if on {
                             Some(Background::Color(t::accent_tint()))
                         } else if matches!(s, Status::Hovered | Status::Pressed) {
-                            Some(Background::Color(t::GLASS))
+                            Some(Background::Color(t::hover()))
                         } else {
                             None
                         },

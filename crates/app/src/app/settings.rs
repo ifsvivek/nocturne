@@ -8,7 +8,7 @@ use crate::style::{self, border};
 use crate::theme as t;
 use crate::widget::popover::Popover;
 use crate::widget::press::Press;
-use crate::widget::{empty_state, icon, menu_row, mono, switch, tracked, value_chip};
+use crate::widget::{empty_state, icon, menu_row, mono, switch, tip, tracked, value_chip};
 use iced::border::Radius;
 use iced::widget::button::{Status, Style};
 use iced::widget::operation;
@@ -147,7 +147,7 @@ fn card<'a>(items: Vec<El<'a>>) -> El<'a> {
 
 /// Corner radius of item `k` of `n` in a card, so a hover fill follows the card's corners.
 fn corners(k: usize, n: usize) -> Radius {
-    let r = t::r_panel();
+    let r = t::R_PANEL;
     let mut x = Radius::new(0.0);
     if k == 0 {
         x = x.top(r);
@@ -181,7 +181,7 @@ fn link_row<'a>(title: &str, help: &str, meta: String, k: usize, n: usize, m: Me
     .on_press(m)
     .style(move |st| Style {
         background: match st {
-            Status::Hovered => Some(t::GLASS.into()),
+            Status::Hovered => Some(t::hover().into()),
             Status::Pressed => Some(t::accent_tint().into()),
             _ => None,
         },
@@ -291,7 +291,7 @@ impl App {
             .width(Length::Fill)
             .height(Length::Fill)
             .padding(Padding {
-                top: t::header_h(),
+                top: t::HEADER_H,
                 ..Padding::ZERO
             })
             .into()
@@ -364,7 +364,7 @@ impl App {
                 .style(move |st| Style {
                     background: match st {
                         _ if on => Some(t::accent_tint().into()),
-                        Status::Hovered => Some(t::GLASS.into()),
+                        Status::Hovered => Some(t::hover().into()),
                         Status::Pressed => Some(t::accent_tint().into()),
                         _ => None,
                     },
@@ -421,7 +421,7 @@ impl App {
                 .on_press(Message::SetBack)
                 .style(|st| Style {
                     background: matches!(st, Status::Hovered | Status::Pressed)
-                        .then_some(t::GLASS.into()),
+                        .then_some(t::hover().into()),
                     text_color: t::text(),
                     border: border(t::NONE, 0.0, t::R_CTL),
                     ..Default::default()
@@ -443,7 +443,7 @@ impl App {
                     col = col.push(empty_state(
                         "search",
                         "No settings match",
-                        "Try a shorter word, such as subtitles, theme, gateway or Trakt. Esc clears the search.",
+                        "Try a shorter word, such as subtitles, accent, gateway or Trakt. Esc clears the search.",
                     ));
                 }
                 for sec in Section::ALL {
@@ -476,12 +476,6 @@ impl App {
                         "Walk through where your media lives and how NOCTURNE behaves.",
                         String::new(),
                         Message::RunSetup,
-                    )],
-                    Section::Appearance => vec![(
-                        "Themes",
-                        "Colours, corner radii and a font from a CSS file, for the whole app or one server.",
-                        String::new(),
-                        Message::Themes(super::themes::Msg::Open),
                     )],
                     Section::Sources => vec![(
                         "Sources",
@@ -603,7 +597,7 @@ impl App {
             .on_press(Message::SetRow(i))
             .style(move |st| Style {
                 background: match st {
-                    Status::Hovered | Status::Pressed => Some(t::GLASS.into()),
+                    Status::Hovered | Status::Pressed => Some(t::hover().into()),
                     _ if on => Some(t::accent_tint().into()),
                     _ => None,
                 },
@@ -687,6 +681,52 @@ impl App {
         .into()
     }
 
+    /// The accent colours as a row of dots; the name of the chosen one stands beside them and every dot names itself on hover. `on`: the row has the keyboard, so the chosen dot carries the focus ring (left and right move it).
+    fn accent_dots(&self, on: bool) -> El<'_> {
+        let cur = self.settings.accent_index();
+        let mut dots = row![
+            text(s::ACCENTS[cur].1)
+                .size(t::CONTROL_TEXT)
+                .color(t::text_secondary())
+        ]
+        .spacing(t::S1)
+        .align_y(Alignment::Center);
+        for (k, (_, name)) in s::ACCENTS.iter().enumerate() {
+            let chosen = k == cur;
+            let dot = container(space().width(18).height(18)).style(move |_| container::Style {
+                background: Some(t::swatch(k).into()),
+                border: border(t::hairline_strong(), 1.0, 9.0),
+                ..Default::default()
+            });
+            let press = Press::new(container(dot).center(30))
+                .on_press(Message::SetChoose(s::ACCENT_ROW, k))
+                .style(move |st| Style {
+                    border: border(
+                        match st {
+                            _ if chosen && on => t::ring(),
+                            _ if chosen => t::text(),
+                            Status::Hovered | Status::Pressed => t::edge(),
+                            _ => t::NONE,
+                        },
+                        2.0,
+                        15.0,
+                    ),
+                    shadow: if chosen && on {
+                        iced::Shadow {
+                            color: t::glow(),
+                            blur_radius: 8.0,
+                            ..Default::default()
+                        }
+                    } else {
+                        iced::Shadow::default()
+                    },
+                    ..Default::default()
+                });
+            dots = dots.push(tip(press, name));
+        }
+        dots.into()
+    }
+
     /// The value chip of Settings row `i`; for a multi-choice row it carries a caret and, while
     /// open, its drop-down menu (an overlay, so the page's scroll never clips it).
     fn setting_chip(&self, i: usize, value: &str, on: bool) -> El<'_> {
@@ -719,6 +759,9 @@ impl App {
                 Message::SetRow(i),
             );
         }
+        if i == s::ACCENT_ROW {
+            return self.accent_dots(on);
+        }
         let Some((labels, cur)) = self.settings.choices(i) else {
             return switch(value == "On", on, Message::SetRow(i));
         };
@@ -732,11 +775,7 @@ impl App {
                 .map(|(k, name)| {
                     menu_row(
                         row![
-                            text(name).size(t::BODY).color(if k == cur {
-                                t::accent_text()
-                            } else {
-                                t::text()
-                            }),
+                            text(name).size(t::BODY),
                             space().width(Length::Fill),
                             mono(if k == cur { "\u{2713}" } else { "" }),
                         ]
@@ -853,10 +892,6 @@ impl App {
                 .reduced(crate::platform::system_reduces_motion()),
         );
         self.apply_write_settings();
-        if self.themes.remote() != self.settings.remote_css {
-            self.themes.set_remote(self.settings.remote_css);
-            self.th_reapply();
-        }
         Task::batch([
             self.refresh_couch(),
             self.probe_monitor(),
@@ -880,6 +915,10 @@ impl App {
                 Service::Sonarr
             };
             return self.disc_msg(super::discover::Msg::ArrOpen(svc));
+        }
+        // The accents are all in view: Enter takes the next one, as the arrows do.
+        if i == s::ACCENT_ROW {
+            return self.cycle_setting(i, 1);
         }
         let Some((labels, cur)) = self.settings.choices(i) else {
             return self.cycle_setting(i, 1);

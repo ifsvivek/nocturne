@@ -2,11 +2,11 @@
 //! slot, a hole slot reporting its bounds, hover, press, click and wheel mapped to elements, navigation keys, the safe-mode chord.
 use super::hole::hole;
 use super::styled::{Nav, Styled, StyledEvent};
-use iced::keyboard::{self, Key, Modifiers, key::Named};
+use iced::keyboard::{Key, key::Named};
 use iced::widget::{Id as WidgetId, text_input};
 use iced::{Element, Event, Point, Rectangle, Size, mouse, window};
 use iced_test::{Simulator, selector};
-use nocturne_style::{Builders, Dir, Doc, Fonts, Interaction, Scene, Sheet, approx};
+use nocturne_style::{Builders, Dir, Doc, Interaction, Scene, Sheet, approx};
 use std::rc::Rc;
 use std::sync::MutexGuard;
 use std::time::Instant;
@@ -39,7 +39,6 @@ fn scene(css: &str) -> Scene {
     Scene::build(
         d,
         Rc::new(Sheet::parse(css)),
-        Rc::new(Fonts::new()),
         (1024.0, 768.0),
         Interaction::default(),
         None,
@@ -94,11 +93,7 @@ fn typing_works_in_a_text_input_slot() {
     let msgs = type_into(&s, &mut typed, "hey");
     assert_eq!(typed, "hey");
     // The styled tree saw none of it as navigation.
-    assert!(
-        !msgs
-            .iter()
-            .any(|m| matches!(m, T::Ev(StyledEvent::Nav(_) | StyledEvent::SafeMode)))
-    );
+    assert!(!msgs.iter().any(|m| matches!(m, T::Ev(StyledEvent::Nav(_)))));
 }
 
 #[test]
@@ -203,27 +198,6 @@ fn keys_the_slot_uses_are_not_navigation_but_others_are() {
 }
 
 #[test]
-fn the_safe_mode_chord_wins_over_a_focused_slot() {
-    let _g = serial();
-    let s = scene(CSS);
-    let mut sim = Simulator::new(view(&s, ""));
-    sim.click(selector::id(WidgetId::new("in"))).unwrap();
-    let chord = Event::Keyboard(keyboard::Event::KeyPressed {
-        key: Key::Character("0".into()),
-        modified_key: Key::Character("0".into()),
-        physical_key: keyboard::key::Physical::Code(keyboard::key::Code::Digit0),
-        location: keyboard::Location::Standard,
-        modifiers: Modifiers::CTRL | Modifiers::SHIFT,
-        text: None,
-        repeat: false,
-    });
-    sim.simulate([chord]);
-    let msgs: Vec<T> = sim.into_messages().collect();
-    assert!(msgs.contains(&T::Ev(StyledEvent::SafeMode)), "{msgs:?}");
-    assert!(!msgs.iter().any(|m| matches!(m, T::Typed(_))));
-}
-
-#[test]
 fn a_hidden_slot_takes_no_space_and_no_input() {
     let _g = serial();
     let s = scene(&format!("{CSS} .search {{ display: none }}"));
@@ -248,7 +222,6 @@ fn scroller(x: f32) -> Scene {
         Rc::new(Sheet::parse(
             ".list { height: 100px; width: 300px; overflow-y: scroll } .strip { height: 20px; width: 200px; overflow-x: scroll; display: flex }",
         )),
-        Rc::new(Fonts::new()),
         (1024.0, 768.0),
         Interaction::default(),
         None,
@@ -357,7 +330,6 @@ fn an_element_with_a_title_names_itself_to_the_tooltip() {
     let s = Scene::build(
         d,
         Rc::new(Sheet::parse(CSS)),
-        Rc::new(Fonts::new()),
         (1024.0, 768.0),
         Interaction::default(),
         None,

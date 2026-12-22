@@ -119,7 +119,7 @@ impl App {
             .width(Length::Fill)
             .height(Length::Fill)
             .padding(Padding {
-                top: t::header_h(),
+                top: t::HEADER_H,
                 ..Padding::ZERO
             })
             .into()

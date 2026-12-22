@@ -95,15 +95,6 @@ pub fn on_boot() -> Task<Message> {
             ))),
             "calendar-next" => Some(Message::Calendar(crate::app::calendar::Msg::Step(1))),
             "open-sources" => Some(Message::OpenSources),
-            // The Themes page: open it, type the path in `NOCTURNE_THEME_FILE` into the file field,
-            // import it, preview it, apply it.
-            "open-themes" => Some(Message::Themes(crate::app::themes::Msg::Open)),
-            "theme-path" => Some(Message::Themes(crate::app::themes::Msg::Path(
-                std::env::var("NOCTURNE_THEME_FILE").unwrap_or_default(),
-            ))),
-            "theme-import" => Some(Message::Themes(crate::app::themes::Msg::Import)),
-            "theme-preview" => Some(Message::Themes(crate::app::themes::Msg::Preview)),
-            "theme-apply" => Some(Message::Themes(crate::app::themes::Msg::Apply)),
             // `open-folders-1`: the Local folders screen of source id 1.
             n if n.starts_with("open-folders-") => n[13..].parse().ok().map(|i| {
                 Message::Src(crate::app::message::SrcAct::Folders(
@@ -124,31 +115,6 @@ pub fn on_boot() -> Task<Message> {
             n if n.starts_with("search-") => Some(Message::Search(
                 crate::app::search::SMsg::Input(n[7..].replace('_', " ")),
             )),
-            // `NOCTURNE_THEME_REPORT=<file>`: what the active theme did (counts, imports, fonts) as JSON.
-            "theme-report" => Some(Message::Themes(crate::app::themes::Msg::Report(
-                std::env::var("NOCTURNE_THEME_REPORT").unwrap_or_default(),
-            ))),
-            // Theme Studio QA: runs the file in `NOCTURNE_STUDIO_SCRIPT` (see `app::studio::script_msgs`).
-            #[cfg(feature = "theme-engine")]
-            "studio-script" => Some(Message::Studio(crate::app::studio::Msg::Script)),
-            // Themes gallery QA: `gallery-official`, `gallery-community`, `gallery-mine`, `gallery-refresh`, `gallery-view-editor`, `gallery-view-gallery`, `gallery-search-<text>`, `gallery-install-<id>`, `gallery-apply-<id>`.
-            n if n.starts_with("gallery-") => {
-                use crate::app::themes_gallery::{GMsg, Tab};
-                let g = match &n[8..] {
-                    "official" => GMsg::Tab(Tab::Official),
-                    "community" => GMsg::Tab(Tab::Community),
-                    "mine" => GMsg::Tab(Tab::Mine),
-                    "refresh" => GMsg::Refresh,
-                    "view-editor" => GMsg::View(crate::app::themes_gallery::View::Editor),
-                    "view-gallery" => GMsg::View(crate::app::themes_gallery::View::Gallery),
-                    i if i.starts_with("search-") => GMsg::Search(i[7..].replace('_', " ")),
-                    i if i.starts_with("install-") => GMsg::Install(i[8..].into()),
-                    i if i.starts_with("apply-") => GMsg::Apply(i[6..].into()),
-                    _ => return None,
-                };
-                Some(Message::Themes(crate::app::themes::Msg::Gallery(g)))
-            }
-            "theme-safe" => Some(Message::Themes(crate::app::themes::Msg::Safe)),
             n if n.starts_with("sections-") => n[9..].parse().ok().map(|i| {
                 Message::Src(crate::app::message::SrcAct::Sections(
                     nocturne_core::source::SourceId(i),

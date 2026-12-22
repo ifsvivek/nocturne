@@ -1,17 +1,13 @@
 //! Warnings grouped by kind: a count and the first few examples per kind, so a noisy kind never hides a rare one.
 use std::collections::BTreeMap;
 
-/// Ordered by importance: the first kinds are the ones a theme author should look at first.
+/// Ordered by importance.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Kind {
-    /// The essential floor overrode a theme rule.
-    Floor,
     /// A size, count or time limit cut something off.
     Limit,
     Syntax,
     UnsupportedSelector,
-    /// A jellyfin-web selector with no counterpart in NOCTURNE's trees (see `compat.rs`): the rest of the theme still applies.
-    Compat,
     UnsupportedAtRule,
     UnsupportedProperty,
     BadValue,
@@ -28,11 +24,9 @@ pub enum Kind {
 impl Kind {
     pub fn label(self) -> &'static str {
         match self {
-            Kind::Floor => "essential controls kept visible",
             Kind::Limit => "limits reached",
             Kind::Syntax => "syntax problems",
             Kind::UnsupportedSelector => "unsupported selectors",
-            Kind::Compat => "jellyfin selectors with no counterpart",
             Kind::UnsupportedAtRule => "unsupported at-rules",
             Kind::UnsupportedProperty => "unsupported properties",
             Kind::BadValue => "values that could not be read",
@@ -45,7 +39,7 @@ impl Kind {
 
     /// Low-priority kinds are accepted rules, not failures.
     pub fn is_failure(self) -> bool {
-        !matches!(self, Kind::NoEffect | Kind::Approximated | Kind::Compat)
+        !matches!(self, Kind::NoEffect | Kind::Approximated)
     }
 }
 

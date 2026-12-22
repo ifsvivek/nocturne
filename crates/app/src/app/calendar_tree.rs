@@ -1,4 +1,4 @@
-//! The Calendar page as an element tree for the theme engine (`nocturne-style`): the scope `.page-calendar` with a `.page-head` (title, the view switch and the previous / today / next buttons), a `.calendar-bar` (the period, the legend, the key hints) and a scrolling `.calendar-body` holding the month grid, the week columns or the agenda. Stable parts for a stylesheet: `.calendar` (with `.calendar-month`, `.calendar-weekview` or `.calendar-agenda`), `.calendar-day` (`.today`, `.outside`), `.calendar-daynum`, `.calendar-entry` (`.status-on-server`, `.status-soon`, `.status-elsewhere`; `:focus` is the selection), `.calendar-pic`, `.calendar-show`, `.calendar-meta`, `.calendar-more`, `.calendar-note`. A click is a `Message::Calendar`; the keyboard is `cal_key`.
+//! The Calendar page as an element tree for the element-tree renderer (`nocturne-style`): the scope `.page-calendar` with a `.page-head` (title, the view switch and the previous / today / next buttons), a `.calendar-bar` (the period, the legend, the key hints) and a scrolling `.calendar-body` holding the month grid, the week columns or the agenda. Stable parts for a stylesheet: `.calendar` (with `.calendar-month`, `.calendar-weekview` or `.calendar-agenda`), `.calendar-day` (`.today`, `.outside`), `.calendar-daynum`, `.calendar-entry` (`.status-on-server`, `.status-soon`, `.status-elsewhere`; `:focus` is the selection), `.calendar-pic`, `.calendar-show`, `.calendar-meta`, `.calendar-more`, `.calendar-note`. A click is a `Message::Calendar`; the keyboard is `cal_key`.
 use super::App;
 use super::calendar::{Item, Msg, month_geo, month_split};
 use super::header_tree::{Tree, dims, px};
@@ -25,11 +25,11 @@ impl App {
     /// The page as a tree, or `None` when the Calendar is not in view.
     pub(super) fn calendar_tree(&self) -> Option<Tree> {
         // In a server's own layout the page is the hand-written list (that layout has no stylesheet for it).
-        if !self.at_calendar() || self.jf_base().is_some() {
+        if !self.at_calendar() {
             return None;
         }
         let c = &self.cal;
-        let pad = t::page_pad();
+        let pad = t::PAGE_PAD;
         let (start, end) = c.range();
         let weeks = (end.0 - start.0) / 7;
         let (cell_h, cap) = month_geo(self.win.height, weeks);
@@ -44,7 +44,7 @@ impl App {
             &format!(
                 "height: {}; padding-top: {}",
                 px(self.win.height),
-                px(t::header_h() + t::S4)
+                px(t::HEADER_H + t::S4)
             ),
         );
         let in_range = cal::within(&c.entries, start, end);
@@ -140,7 +140,7 @@ impl App {
                 },
             );
         }
-        let inner = (self.eng_width() - 2.0 * pad).max(300.0);
+        let inner = (self.win.width - 2.0 * pad).max(300.0);
         let mut sel_node: Option<Id> = None;
         let mut hits: Vec<(Id, Message)> = vec![];
         let mut pick = |node: Id, it: Item, tree: &mut Tree| {

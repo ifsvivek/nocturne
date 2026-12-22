@@ -5,7 +5,7 @@
 //! `nocturne-jellyfin-user`.
 use crate::profile::{ProfileKind, Sources, UiFrom};
 use crate::source::SourceId;
-use nocturne_jellyfin::{Branding, DisplayPrefs, UserConfig};
+use nocturne_jellyfin::{DisplayPrefs, UserConfig};
 use std::collections::HashMap;
 
 /// jellyfin-web's `MAX_SECTIONS`.
@@ -147,30 +147,16 @@ pub struct ServerUi {
     pub my_media_excludes: Vec<String>,
     pub latest_excludes: Vec<String>,
     pub hide_played_in_latest: bool,
-    pub css: Option<String>,
-    pub disclaimer: Option<String>,
-    /// The server's own jellyfin-web stylesheets (`webcss`), the base layer of Jellyfin layout mode. `None`: the server runs without its web client.
-    pub web_css: Option<std::sync::Arc<String>>,
-    /// The icon font of that web client (`family`, ttf bytes), registered with the text shaper so ligature text draws icons.
-    pub web_font: Option<(String, std::sync::Arc<Vec<u8>>)>,
-    /// The stylesheets the server's start page adds (plugins): applied after the web client's own, before the branding.
-    pub plugins: Option<std::sync::Arc<crate::webcss::Plugins>>,
 }
 
 impl ServerUi {
-    pub fn new(prefs: &DisplayPrefs, cfg: &UserConfig, branding: &Branding) -> Self {
-        let text = |o: &Option<String>| o.clone().filter(|s| !s.trim().is_empty());
+    pub fn new(prefs: &DisplayPrefs, cfg: &UserConfig) -> Self {
         Self {
             sections: home_sections(prefs),
             ordered_views: cfg.ordered_views.clone(),
             my_media_excludes: cfg.my_media_excludes.clone(),
             latest_excludes: cfg.latest_items_excludes.clone(),
             hide_played_in_latest: cfg.hide_played_in_latest,
-            css: text(&branding.custom_css),
-            disclaimer: text(&branding.login_disclaimer),
-            web_css: None,
-            web_font: None,
-            plugins: None,
         }
     }
 
@@ -250,10 +236,8 @@ impl Editor {
 /// What the app knows about a server whose UI might be used, right now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Avail {
-    /// Its `ServerUi` is loaded; `branded`: it has custom CSS (the default look of a server).
-    Ready {
-        branded: bool,
-    },
+    /// Its `ServerUi` is loaded.
+    Ready,
     /// Being fetched: the NOCTURNE layout shows meanwhile, without a note.
     Loading,
     SignedOut,
@@ -298,7 +282,7 @@ impl UiNote {
 /// Whose UI to show for one browsing context.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Pick {
-    /// The server whose layout and branding apply; `None` is the NOCTURNE layout.
+    /// The server whose layout applies; `None` is the NOCTURNE layout.
     pub from: Option<SourceId>,
     /// `from` is the very server being browsed, so its library order and exclusions apply too.
     pub own: bool,
@@ -307,12 +291,6 @@ pub struct Pick {
 }
 
 impl Pick {
-    /// The server whose branding CSS is the theme layer (the `ui` argument of
-    /// `customize::Store::active_with`).
-    pub fn branding_from(&self) -> Option<SourceId> {
-        self.from
-    }
-
     /// The only server the home-sections editor may be offered for: the one being browsed with its
     /// own UI. A borrowed UI is read-only, and nothing is ever written to its server.
     pub fn editable(&self) -> Option<SourceId> {
@@ -341,23 +319,6 @@ pub fn pick(
             None => Pick::default(),
         };
     }
-    // Never chosen: a server shows its own UI when it has branding, everything else NOCTURNE's.
-    if sources.ui_chosen(ctx).is_none() {
-        let own = ctx.filter(|c| {
-            sources
-                .get(*c)
-                .is_some_and(|p| p.enabled && matches!(p.kind, ProfileKind::Jellyfin { .. }))
-        });
-        return match own.map(|c| (c, avail(c))) {
-            Some((c, Avail::Ready { branded: true })) => Pick {
-                from: Some(c),
-                own: true,
-                note: None,
-            },
-            // Not chosen, so nothing to explain.
-            _ => Pick::default(),
-        };
-    }
     let target = match sources.ui_chosen(ctx).unwrap_or_default() {
         UiFrom::Nocturne => return Pick::default(),
         UiFrom::SelfServer => match ctx {
@@ -384,7 +345,7 @@ pub fn pick(
         return fallback(Some(UiNote::Disabled(target)));
     }
     match avail(target) {
-        Avail::Ready { .. } => Pick {
+        Avail::Ready => Pick {
             from: Some(target),
             own: ctx == Some(target),
             note: None,
@@ -409,12 +370,6 @@ pub fn wanted(sources: &Sources) -> Vec<SourceId> {
             v.push(i);
         }
     };
-    // A server nobody chose a look for is loaded to find out whether it has branding.
-    for p in &sources.profiles {
-        if sources.ui_chosen(Some(p.id)).is_none() {
-            add(p.id);
-        }
-    }
     for (k, to) in &sources.ui_from {
         let ctx = k.parse().ok().map(SourceId);
         match *to {
@@ -430,7 +385,7 @@ pub fn wanted(sources: &Sources) -> Vec<SourceId> {
     v
 }
 
-/// The layout to use for `pick`: the chosen server's sections and branding, and its library order
+/// The layout to use for `pick`: the chosen server's sections, and its library order
 /// and exclusions only when it is the server being browsed. `None`: the NOCTURNE layout.
 pub fn effective(pick: &Pick, loaded: &HashMap<SourceId, ServerUi>) -> Option<ServerUi> {
     let ui = loaded.get(&pick.from?)?;
@@ -438,17 +393,12 @@ pub fn effective(pick: &Pick, loaded: &HashMap<SourceId, ServerUi>) -> Option<Se
 }
 
 impl ServerUi {
-    /// This server's UI applied to another source's data: the section list and CSS carry over;
+    /// This server's UI applied to another source's data: the section list carries over;
     /// the library order, exclusions and "hide played" belong to this server's libraries and
     /// users, so they are dropped.
     pub fn foreign(&self) -> ServerUi {
         ServerUi {
             sections: self.sections.clone(),
-            css: self.css.clone(),
-            disclaimer: self.disclaimer.clone(),
-            web_css: self.web_css.clone(),
-            web_font: self.web_font.clone(),
-            plugins: self.plugins.clone(),
             ..Default::default()
         }
     }
@@ -517,14 +467,8 @@ mod tests {
     }
 
     #[test]
-    fn branding_and_skipped_rows() {
-        let b = Branding {
-            custom_css: Some("  ".into()),
-            login_disclaimer: Some("Hello".into()),
-        };
-        let ui = ServerUi::new(&DisplayPrefs::default(), &UserConfig::default(), &b);
-        assert!(ui.css.is_none());
-        assert_eq!(ui.disclaimer.as_deref(), Some("Hello"));
+    fn rows_nocturne_does_not_draw_are_skipped() {
+        let ui = ServerUi::new(&DisplayPrefs::default(), &UserConfig::default());
         assert!(!ui.shown().contains(&LiveTv) && ui.shown().contains(&Resume));
     }
 
@@ -544,7 +488,7 @@ mod tests {
     }
 
     fn ready(_: SourceId) -> Avail {
-        Avail::Ready { branded: false }
+        Avail::Ready
     }
 
     #[test]
@@ -565,7 +509,6 @@ mod tests {
         assert!(s.set_ui_from(Some(b), UiFrom::Source(a)));
         let p = pick(&s, Some(b), None, &ready);
         assert_eq!((p.from, p.own), (Some(a), false));
-        assert_eq!(p.branding_from(), Some(a));
         assert_eq!(p.editable(), None, "a borrowed UI is never editable");
         // "All" and the local folder use B's UI
         assert!(s.set_ui_from(None, UiFrom::Source(b)));
@@ -635,11 +578,6 @@ mod tests {
             my_media_excludes: vec!["x".into()],
             latest_excludes: vec!["y".into()],
             hide_played_in_latest: true,
-            css: Some("a{}".into()),
-            disclaimer: Some("d".into()),
-            web_css: None,
-            web_font: None,
-            plugins: None,
         };
         let loaded = HashMap::from([(a, ui.clone())]);
         let libs = || ["x", "y", "z"].map(String::from).to_vec();
@@ -655,7 +593,7 @@ mod tests {
         .unwrap();
         assert_eq!(own, ui);
         assert_eq!(own.tiles(libs(), |s| s.as_str()), ["z", "y"]);
-        // over another server: sections and CSS only, that server's libraries untouched
+        // over another server: sections only, that server's libraries untouched
         let foreign = effective(
             &Pick {
                 from: Some(a),
@@ -666,7 +604,6 @@ mod tests {
         )
         .unwrap();
         assert_eq!(foreign.shown(), [Section::Latest, Section::Resume]);
-        assert_eq!(foreign.css.as_deref(), Some("a{}"));
         assert_eq!(foreign.tiles(libs(), |s| s.as_str()), libs());
         assert_eq!(foreign.latest_libs(libs(), |s| s.as_str()), libs());
         assert!(!foreign.hide_played_in_latest && foreign.ordered_views.is_empty());
@@ -686,49 +623,24 @@ mod tests {
     }
 
     #[test]
-    fn branded_servers_default_to_their_own_ui_and_an_explicit_choice_wins() {
+    fn a_server_nobody_chose_a_layout_for_shows_nocturnes() {
         let (mut s, a, b, l) = setup();
-        let branded = |x: SourceId| Avail::Ready { branded: x == a };
-        // never chosen: branding -> self, no branding -> NOCTURNE, local and "All" -> NOCTURNE
-        let p = pick(&s, Some(a), None, &branded);
-        assert_eq!((p.from, p.own, p.note), (Some(a), true, None));
-        assert_eq!(pick(&s, Some(b), None, &branded), Pick::default());
-        assert_eq!(pick(&s, Some(l), None, &branded), Pick::default());
-        // "All" never chosen follows the first server: its branding, or what was chosen for it
-        let plain = |_: SourceId| Avail::Ready { branded: false };
-        let p = pick(&s, None, None, &branded);
-        assert_eq!((p.from, p.own), (Some(a), false));
-        assert_eq!(pick(&s, None, None, &plain), Pick::default());
+        for ctx in [None, Some(a), Some(b), Some(l)] {
+            assert_eq!(pick(&s, ctx, None, &ready), Pick::default());
+        }
+        // "All" never chosen follows what was chosen for the first server.
         s.set_ui_from(Some(a), UiFrom::Source(b));
-        let p = pick(&s, None, None, &plain);
+        let p = pick(&s, None, None, &ready);
         assert_eq!((p.from, p.own), (Some(b), false), "All shows B's UI");
         s.set_ui_from(Some(a), UiFrom::Nocturne);
-        assert_eq!(pick(&s, None, None, &branded), Pick::default());
-        s.ui_from.clear();
-        // still loading or offline: NOCTURNE without a note
-        assert_eq!(
-            pick(&s, Some(a), None, &|_| Avail::Loading),
-            Pick::default()
-        );
-        assert_eq!(
-            pick(&s, Some(a), None, &|_| Avail::Unreachable),
-            Pick::default()
-        );
-        // an explicit NOCTURNE is kept and wins over the default
-        assert!(s.set_ui_from(Some(a), UiFrom::Nocturne));
-        assert_eq!(s.ui_chosen(Some(a)), Some(UiFrom::Nocturne));
-        assert_eq!(pick(&s, Some(a), None, &branded), Pick::default());
-        // an explicit choice of another server's UI wins over the default too
-        assert!(s.set_ui_from(Some(a), UiFrom::Source(b)));
-        let p = pick(&s, Some(a), None, &|_| Avail::Ready { branded: true });
-        assert_eq!((p.from, p.own), (Some(b), false));
+        assert_eq!(pick(&s, None, None, &ready), Pick::default());
     }
 
     #[test]
     fn wanted_lists_the_servers_to_load() {
         let (mut s, a, b, l) = setup();
-        // servers nobody chose a look for are probed for branding
-        assert_eq!(wanted(&s), [a, b]);
+        // a server nobody chose a layout for is not read
+        assert!(wanted(&s).is_empty());
         s.set_ui_from(Some(a), UiFrom::Nocturne);
         s.set_ui_from(Some(b), UiFrom::Nocturne);
         assert!(wanted(&s).is_empty());

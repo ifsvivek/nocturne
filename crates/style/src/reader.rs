@@ -1,19 +1,23 @@
-//! A tolerant, non-recursive CSS reader: comments are blanked, top-level rules are split into
-//! selectors and declarations, at-rules are reported and skipped whole. It knows nothing about
-//! meaning; `mod.rs` translates. Positions are char indices into the (comment-blanked) input.
-use super::{MAX_DECLS, MAX_RULES, WarningKind, Warnings};
+//! A tolerant, non-recursive CSS reader: comments are blanked, top-level rules are split into selectors and declarations, at-rules are skipped whole (`sheet.rs` handles `@media` and the like before it calls this). It knows nothing about meaning; problems are only counted.
+use crate::sheet::{MAX_DECLS, MAX_RULES};
+
+/// Read a stylesheet into rules plus the number of problems skipped.
+pub fn read_rules(source: &str) -> (Vec<Rule>, usize) {
+    let mut chars: Vec<char> = source.chars().collect();
+    let mut problems = 0;
+    blank_comments(&mut chars, &mut problems);
+    let rules = parse(&chars, &mut problems);
+    (rules, problems)
+}
 
 pub struct Decl {
     pub name: String,
     pub value: String,
-    pub pos: usize,
-    /// `!important` was written (the single-layer translators ignore it; the element-tree cascade honours it).
     pub important: bool,
 }
 
 pub struct Rule {
-    /// Each selector with the char index it starts at.
-    pub sels: Vec<(String, usize)>,
+    pub sels: Vec<String>,
     pub decls: Vec<Decl>,
 }
 
@@ -82,7 +86,7 @@ fn block_end(c: &[char], open: usize) -> usize {
 }
 
 /// Replace every comment with spaces (newlines kept so line numbers stay right).
-pub fn blank_comments(c: &mut [char], w: &mut Warnings) {
+fn blank_comments(c: &mut [char], w: &mut usize) {
     let mut i = 0;
     while i < c.len() {
         match c[i] {
@@ -107,7 +111,7 @@ pub fn blank_comments(c: &mut [char], w: &mut Warnings) {
                     }
                 }
                 if !closed {
-                    w.push(start, WarningKind::SyntaxError, "unterminated comment");
+                    *w += 1;
                 }
             }
             _ => i += 1,
@@ -119,25 +123,14 @@ fn text(c: &[char], a: usize, b: usize) -> String {
     c[a.min(c.len())..b.min(c.len())].iter().collect()
 }
 
-fn first_non_ws(c: &[char], a: usize, b: usize) -> usize {
-    (a..b.min(c.len()))
-        .find(|&i| !c[i].is_whitespace())
-        .unwrap_or(a)
-}
-
-fn decl(c: &[char], a: usize, b: usize, w: &mut Warnings) -> Option<Decl> {
-    let pos = first_non_ws(c, a, b);
+fn decl(c: &[char], a: usize, b: usize, w: &mut usize) -> Option<Decl> {
     let raw = text(c, a, b);
     if raw.trim().is_empty() {
         return None;
     }
     let colon = find(&c[..b], a, &[':']);
     if colon >= b {
-        w.push(
-            pos,
-            WarningKind::SyntaxError,
-            format!("expected `name: value`, found `{}`", clip(raw.trim())),
-        );
+        *w += 1;
         return None;
     }
     let mut name = text(c, a, colon).trim().to_string();
@@ -149,11 +142,7 @@ fn decl(c: &[char], a: usize, b: usize, w: &mut Warnings) -> Option<Decl> {
             .chars()
             .all(|ch| ch.is_alphanumeric() || ch == '-' || ch == '_')
     {
-        w.push(
-            pos,
-            WarningKind::SyntaxError,
-            format!("`{}` is not a property name", clip(&name)),
-        );
+        *w += 1;
         return None;
     }
     let mut value = text(c, colon + 1, b).trim().to_string();
@@ -166,40 +155,23 @@ fn decl(c: &[char], a: usize, b: usize, w: &mut Warnings) -> Option<Decl> {
         value = value.trim_end().to_string();
     }
     if value.is_empty() && !name.starts_with("--") {
-        w.push(
-            pos,
-            WarningKind::SyntaxError,
-            format!("`{name}` has no value"),
-        );
+        *w += 1;
         return None;
     }
     Some(Decl {
         name,
         value,
-        pos,
         important,
     })
 }
 
-pub fn clip(s: &str) -> String {
-    let mut t: String = s.chars().take(60).collect();
-    if s.chars().count() > 60 {
-        t.push_str("...");
-    }
-    t
-}
-
-fn decls(c: &[char], start: usize, end: usize, w: &mut Warnings) -> Vec<Decl> {
+fn decls(c: &[char], start: usize, end: usize, w: &mut usize) -> Vec<Decl> {
     let c = &c[..end.min(c.len())];
     let (mut out, mut i) = (vec![], start);
     while i < c.len() {
         let j = find(c, i, &[';', '{']);
         if j < c.len() && c[j] == '{' {
-            w.push(
-                first_non_ws(c, i, j),
-                WarningKind::UnsupportedSelector,
-                "nested rules are not supported",
-            );
+            *w += 1;
             i = block_end(c, j) + 1;
             continue;
         }
@@ -209,74 +181,30 @@ fn decls(c: &[char], start: usize, end: usize, w: &mut Warnings) -> Vec<Decl> {
     out
 }
 
-fn selectors(c: &[char], a: usize, b: usize) -> Vec<(String, usize)> {
+fn selectors(c: &[char], a: usize, b: usize) -> Vec<String> {
     let c = &c[..b];
     let (mut out, mut s) = (vec![], a);
     while s <= b {
         let e = find(c, s, &[',']);
-        let from = first_non_ws(c, s, e);
-        let t = text(c, from, e).trim().to_string();
+        let t = text(c, s, e).trim().to_string();
         if !t.is_empty() {
-            out.push((t, from));
+            out.push(t);
         }
         s = e + 1;
     }
     out
 }
 
-fn at_rule(c: &[char], i: usize, w: &mut Warnings) -> usize {
-    let name: String = c[i + 1..]
-        .iter()
-        .take_while(|ch| ch.is_alphanumeric() || **ch == '-')
-        .collect::<String>()
-        .to_ascii_lowercase();
+fn at_rule(c: &[char], i: usize, w: &mut usize) -> usize {
+    *w += 1;
     let j = find(c, i, &[';', '{']);
     if j >= c.len() || c[j] == ';' {
-        match name.as_str() {
-            "import" => w.push(
-                i,
-                WarningKind::RemoteResource,
-                "`@import` is not fetched; styles from other files or sites are ignored",
-            ),
-            "charset" => {}
-            _ => w.push(
-                i,
-                WarningKind::UnsupportedAtRule,
-                format!("`@{name}` is not supported"),
-            ),
-        }
         return j + 1;
     }
-    let end = block_end(c, j);
-    match name.as_str() {
-        "font-face" => w.push(
-            i,
-            WarningKind::FontNotDownloaded,
-            "`@font-face` is not supported: fonts are never downloaded or loaded from a stylesheet",
-        ),
-        "media" | "supports" | "container" | "layer" => w.push(
-            i,
-            WarningKind::UnsupportedAtRule,
-            format!(
-                "`@{name}` blocks are skipped with the {} characters inside",
-                end.saturating_sub(j)
-            ),
-        ),
-        "keyframes" | "-webkit-keyframes" => w.push(
-            i,
-            WarningKind::UnsupportedAtRule,
-            "`@keyframes`: animations are not supported",
-        ),
-        _ => w.push(
-            i,
-            WarningKind::UnsupportedAtRule,
-            format!("`@{name}` is not supported"),
-        ),
-    }
-    end + 1
+    block_end(c, j) + 1
 }
 
-pub fn parse(c: &[char], w: &mut Warnings) -> Vec<Rule> {
+fn parse(c: &[char], w: &mut usize) -> Vec<Rule> {
     let (mut rules, mut decl_total, mut i) = (vec![], 0usize, 0usize);
     loop {
         while i < c.len() && c[i].is_whitespace() {
@@ -286,23 +214,19 @@ pub fn parse(c: &[char], w: &mut Warnings) -> Vec<Rule> {
             break;
         }
         if rules.len() >= MAX_RULES || decl_total >= MAX_DECLS {
-            w.push(
-                i,
-                WarningKind::LimitReached,
-                "stylesheet too large: the rest was not read",
-            );
+            *w += 1;
             break;
         }
         match c[i] {
             '}' => {
-                w.push(i, WarningKind::SyntaxError, "unmatched `}`");
+                *w += 1;
                 i += 1;
             }
             '@' => i = at_rule(c, i, w),
             _ => {
                 let open = find(c, i, &['{']);
                 if open >= c.len() {
-                    w.push(i, WarningKind::SyntaxError, "rule without a `{ }` block");
+                    *w += 1;
                     break;
                 }
                 let end = block_end(c, open);

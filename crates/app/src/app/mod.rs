@@ -12,6 +12,9 @@ mod catalog;
 mod cells;
 mod couch;
 mod details;
+pub(crate) mod discover;
+mod discover_srv;
+mod discover_view;
 mod downloads;
 #[cfg(feature = "theme-engine")]
 pub(crate) mod engine_ui;
@@ -28,18 +31,9 @@ mod home;
 #[cfg(feature = "theme-engine")]
 mod home_tree;
 mod images;
-#[cfg(feature = "theme-engine")]
-pub(crate) mod jf;
-#[cfg(feature = "theme-engine")]
-pub(crate) use home_tree::CardIn;
-pub(crate) mod discover;
-mod discover_srv;
-mod discover_view;
 pub mod message;
 mod onboard;
 mod online;
-#[cfg(feature = "theme-engine")]
-mod pics;
 mod play;
 mod preview;
 mod remote;
@@ -54,12 +48,6 @@ pub(crate) mod servers;
 mod settings;
 pub(crate) mod smart;
 mod sources;
-#[cfg(feature = "theme-engine")]
-pub(crate) mod studio;
-#[cfg(feature = "theme-engine")]
-mod studio_view;
-pub(crate) mod themes;
-pub(crate) mod themes_gallery;
 pub(crate) mod trakt;
 
 use crate::account::{self, Accounts, Event as AcctEvent, devices, picker};
@@ -259,14 +247,8 @@ pub struct App {
     rescan: HashSet<SourceId>,
     launch_scan: bool,
     src_open: bool,
-    /// Saved themes and the Themes page.
-    themes: nocturne_core::customize::Store,
-    th: themes::State,
     #[cfg(feature = "theme-engine")]
     eng: engine_ui::EngineUi,
-    /// The Theme Studio (pick mode, edit panel, working CSS).
-    #[cfg(feature = "theme-engine")]
-    studio: studio::Studio,
     /// Source whose removal waits for the confirmation dialog.
     confirm: Option<SourceId>,
     /// The extra-header dialog of a server.
@@ -382,17 +364,25 @@ pub struct App {
     preview: Option<preview::Preview>,
 }
 
+/// Make the settings' mode, accent and glass the look of the app; `true` when it changed. `dark`: whatever the mode says. The hand-written screens (`NOCTURNE_ENGINE_UI=0`, no element-tree engine) are dark only: their controls over pictures use the page's colours.
+fn look(s: &Settings, dark: bool) -> bool {
+    #[cfg(feature = "theme-engine")]
+    let engine = !std::env::var("NOCTURNE_ENGINE_UI").is_ok_and(|v| v == "0");
+    #[cfg(not(feature = "theme-engine"))]
+    let engine = false;
+    let light = engine && !dark && s.mode.light(crate::platform::system_light());
+    t::apply(light, &s.accent, s.glass())
+}
+
 impl App {
     pub fn boot(cfg: Option<nocturne_jellyfin::Config>) -> (Self, Task<Message>) {
         crate::timing::mark("boot");
-        let (settings, settings_notice) = Settings::load_checked();
-        crate::motion::set_reduced(
-            settings
-                .reduce_motion
-                .reduced(crate::platform::system_reduces_motion()),
-        );
+        let (mut settings, settings_notice) = Settings::load_checked();
+        settings.system_reduced = crate::platform::system_reduces_motion();
+        crate::motion::set_reduced(settings.reduce_motion.reduced(settings.system_reduced));
+        // Before the first frame.
+        look(&settings, false);
         crate::couch::set(settings.couch == nocturne_core::settings::CouchMode::On);
-        let remote_css = settings.remote_css;
         // Opening the image cache scans its directory; that happens after the first frame.
         let cache_max = u64::from(settings.image_cache_mb) * 1024 * 1024;
         let open_disk = run(
@@ -424,16 +414,8 @@ impl App {
             rescan: HashSet::new(),
             launch_scan: false,
             src_open: false,
-            themes: {
-                let mut s = nocturne_core::customize::Store::load();
-                s.set_remote(remote_css);
-                s
-            },
-            th: Default::default(),
             #[cfg(feature = "theme-engine")]
             eng: Default::default(),
-            #[cfg(feature = "theme-engine")]
-            studio: Default::default(),
             confirm: None,
             hdr: None,
             server_ui: HashMap::new(),
@@ -559,12 +541,16 @@ impl App {
     }
 
     pub fn theme(&self) -> iced::Theme {
-        iced::Theme::Dark
+        if t::light() {
+            iced::Theme::Light
+        } else {
+            iced::Theme::Dark
+        }
     }
 
     /// Couch mode scales the whole UI (type, targets and spacing together).
     pub fn scale_factor(&self) -> f32 {
-        crate::couch::factor() * crate::theme::font_scale()
+        crate::couch::factor()
     }
 
     pub fn title(&self) -> String {
@@ -669,18 +655,14 @@ impl App {
         if busy {
             return Some(Duration::from_millis(200));
         }
-        // The hero's timer: a theme that draws the progress hairline needs a step a second, otherwise the app wakes only when the slide changes.
+        // The hero's timer: the app wakes only when the slide changes.
         #[cfg(feature = "theme-engine")]
         if self.eng.enabled
             && self.eng_home_active()
             && let Some(h) = self.stack.first().and_then(|p| p.home.as_deref())
             && h.carousel.running()
         {
-            return Some(if self.hero_hairline() {
-                Duration::from_secs(1)
-            } else {
-                h.carousel.next_in(Instant::now())
-            });
+            return Some(h.carousel.next_in(Instant::now()));
         }
         None
     }
@@ -713,16 +695,15 @@ impl App {
         }
         crate::redraw::log(&msg);
         let task = self.update_inner(msg);
-        #[cfg(feature = "theme-engine")]
-        self.studio_ext_sync();
         let ui = self.sync_ui();
-        let theme = self.sync_theme();
+        let relook = self.sync_look();
         #[cfg(feature = "theme-engine")]
-        let eng = self.eng_sync(dirties);
-        #[cfg(feature = "theme-engine")]
-        let eng = Task::batch([eng, self.pics_sync()]);
+        let eng = self.eng_sync(dirties || relook);
         #[cfg(not(feature = "theme-engine"))]
-        let eng = Task::none();
+        let eng = {
+            let _ = relook;
+            Task::none()
+        };
         #[cfg(feature = "theme-engine")]
         if let Some(t0) = t0 {
             // `NOCTURNE_ENGINE_STATS=1`: what one update cost (handling the message and rebuilding what it changed).
@@ -731,7 +712,20 @@ impl App {
                 t0.elapsed().as_micros()
             );
         }
-        Task::batch([task, ui, theme, eng])
+        Task::batch([task, ui, eng])
+    }
+
+    /// Follow the mode (or the desktop's), the accent and the glass setting while the app runs; `true` when the look changed. The player page is dark in both modes: it is a picture with controls on it.
+    fn sync_look(&mut self) -> bool {
+        if !look(&self.settings, self.player.is_some()) {
+            return false;
+        }
+        (self.dots, self.glow) = (tex::dots(), tex::glow());
+        #[cfg(feature = "theme-engine")]
+        for d in self.stack.iter_mut().filter_map(|p| p.det.as_deref_mut()) {
+            d.relook();
+        }
+        true
     }
 
     fn update_inner(&mut self, msg: Message) -> Task<Message> {
@@ -739,19 +733,6 @@ impl App {
             Message::Key(k) => self.on_key(k),
             #[cfg(feature = "theme-engine")]
             Message::Eng(w, e) => self.eng_event(w, e),
-            #[cfg(feature = "theme-engine")]
-            Message::Pic(raw, p) => {
-                crate::widget::pics::put(raw, p);
-                // An `img` takes its natural size from the picture: lay the scenes out again.
-                self.eng_relayout();
-                Task::none()
-            }
-            #[cfg(feature = "theme-engine")]
-            Message::Studio(m) => self.studio_msg(m),
-            #[cfg(feature = "theme-engine")]
-            Message::HeroStep(d) => self.hero_step(d),
-            #[cfg(feature = "theme-engine")]
-            Message::HeroGoto(i) => self.hero_goto(i),
             #[cfg(feature = "theme-engine")]
             Message::HeroToggle => self.hero_toggle(),
             #[cfg(feature = "theme-engine")]
@@ -769,8 +750,6 @@ impl App {
                 #[cfg(feature = "theme-engine")]
                 let hero = self.hero_tick(now);
                 self.sync_detail();
-                #[cfg(feature = "theme-engine")]
-                self.sync_player_css();
                 self.sync_ob();
                 Task::batch([
                     #[cfg(feature = "theme-engine")]
@@ -839,13 +818,11 @@ impl App {
             Message::CloseRequested(_) => self.quit(),
             Message::Back => {
                 self.src_open = false;
-                self.th.open = false;
                 self.back();
                 self.page_wants()
             }
             Message::Forward => {
                 self.src_open = false;
-                self.th.open = false;
                 self.forward();
                 self.page_wants()
             }
@@ -982,21 +959,7 @@ impl App {
                 self.fan_answer(pid, kind, epoch, origin, r)
             }
             Message::ServerUi(id, r) => {
-                #[cfg(feature = "theme-engine")]
-                let font = r.as_ref().and_then(|u| u.web_font.clone());
                 self.server_ui_answer(id, r);
-                #[cfg(feature = "theme-engine")]
-                if let Some((_, bytes)) = font {
-                    return iced::font::load(std::borrow::Cow::Owned(bytes.to_vec()))
-                        .map(move |_| Message::JfFont(id));
-                }
-                Task::none()
-            }
-            #[cfg(feature = "theme-engine")]
-            Message::JfFont(id) => {
-                if !self.eng.icons_ready.contains(&id) {
-                    self.eng.icons_ready.push(id);
-                }
                 Task::none()
             }
             Message::SectionsSaved(id, ok) => self.sections_saved(id, ok),
@@ -1040,23 +1003,6 @@ impl App {
                     h.strips.insert(row, x);
                 }
                 self.home_wants()
-            }
-            Message::HomeStripPage(row, dir) => {
-                let vw = self.win.width - 2.0 * t::page_pad();
-                // The engine's strips scroll in their scene, not in an Iced scrollable.
-                #[cfg(feature = "theme-engine")]
-                if self.eng_home_active() {
-                    return self.eng_strip_page(row, dir * vw * 0.9);
-                }
-                let Some(h) = self.stack.first_mut().and_then(|p| p.home.as_deref_mut()) else {
-                    return Task::none();
-                };
-                let x = (h.strips.get(&row).copied().unwrap_or(0.0) + dir * vw * 0.9).max(0.0);
-                h.strips.insert(row, x);
-                iced::widget::operation::scroll_to(
-                    home::strip_id(row),
-                    iced::widget::scrollable::AbsoluteOffset { x, y: 0.0 },
-                )
             }
             Message::Browse(pid, m) => self.browse_msg(pid, m),
             Message::Search(m) => self.search_msg(m),
@@ -1114,7 +1060,6 @@ impl App {
                 self.retry_page()
             }
             Message::OpenSources => self.open_sources(),
-            Message::Themes(m) => self.themes_msg(m),
             Message::DebugView(v, tries) => {
                 let ready = self
                     .stack
@@ -1385,7 +1330,6 @@ impl App {
         self.fwd.clear();
         self.admin_open = false;
         self.src_open = false;
-        self.th.open = false;
         self.settings_open = false;
         self.account_back = None;
         // The admin section follows the account's own rights.
@@ -1463,7 +1407,6 @@ impl App {
         self.admin_open = false;
         self.settings_open = false;
         self.src_open = false;
-        self.th.open = false;
         self.menu = false;
         self.my_tag = None;
         self.hooks = Arc::new(SyncHooks::new(None, false, false));
@@ -1957,7 +1900,6 @@ impl App {
         self.rq.page = None;
         self.ns.page = None;
         self.src_open = false;
-        self.th.open = false;
         self.menu = false;
         self.admin_open = false;
         if let Some(mut a) = self.adm.take() {
@@ -1976,14 +1918,6 @@ impl App {
     // ---- keyboard ----
 
     fn on_key(&mut self, mut k: Key) -> Task<Message> {
-        // The safe look works on every screen, over a player and over every dialog.
-        if k.ctrl && k.shift && matches!(k.name.as_str(), "0" | ")") {
-            return self.safe_theme();
-        }
-        #[cfg(feature = "theme-engine")]
-        if let Some(t) = self.studio_key(&k) {
-            return t;
-        }
         // The remote's Menu key outside the player opens the account menu.
         if k.name == "menu" && self.player.is_none() {
             k.name = "a".into();
@@ -2075,20 +2009,9 @@ impl App {
         if self.folders.is_some() {
             return self.folders_key(key);
         }
-        if self.th.open {
-            if key == "escape" {
-                return if self.is_previewing() {
-                    self.themes_msg(themes::Msg::Revert)
-                } else {
-                    self.themes_msg(themes::Msg::Close)
-                };
-            }
-            return Task::none();
-        }
         if self.src_open {
             if matches!(key, "escape" | "backspace") {
                 self.src_open = false;
-                self.th.open = false;
             }
             return Task::none();
         }
@@ -2353,7 +2276,6 @@ impl App {
                 self.ns_sign_in_page()
             }
             Phase::Ready if self.folders.is_some() => self.folders_page(),
-            Phase::Ready if self.th.open => self.themes_page(),
             Phase::Ready if self.src_open => self.sources_page(),
             Phase::Ready if self.settings_open => self.settings_page(),
             Phase::Ready if self.rq.page_open() => self.requests_page(),
@@ -2389,15 +2311,6 @@ impl App {
             if let Some(h) = self.hints() {
                 layers.push(h);
             }
-            #[cfg(feature = "theme-engine")]
-            if self.studio.open {
-                // The panel sits beside the player: the video hole is laid out narrower and its bounds follow.
-                return iced::widget::row![
-                    Element::from(Stack::with_children(layers)),
-                    self.studio_panel()
-                ]
-                .into();
-            }
             return Stack::with_children(layers).into();
         }
         let ready = matches!(self.phase, Phase::Ready);
@@ -2409,11 +2322,6 @@ impl App {
                 .opacity(o)
                 .into()
         };
-        // Jellyfin layout mode paints the server's own page (the engine draws its background): no glow or dots of NOCTURNE's.
-        #[cfg(feature = "theme-engine")]
-        let plain = self.jf_base().is_some();
-        #[cfg(not(feature = "theme-engine"))]
-        let plain = false;
         let mut layers: Vec<Element<Message>> = vec![
             container(space())
                 .width(Length::Fill)
@@ -2421,10 +2329,8 @@ impl App {
                 .style(crate::style::page)
                 .into(),
         ];
-        if !plain {
-            layers.push(layer(&self.glow, 1.0));
-            layers.push(layer(&self.dots, 0.09));
-        }
+        layers.push(layer(&self.glow, 1.0));
+        layers.push(layer(&self.dots, 0.09));
         layers.push(body);
         let setting_up = self.folders.as_ref().is_some_and(|f| f.setup) || self.ob_away.is_some();
         if ready && !setting_up {
@@ -2450,11 +2356,8 @@ impl App {
                 && !self.settings_open
                 && !self.rq.page_open()
                 && self.ns.page.is_none()
-                && !self.th.open
                 && !self.src_open
                 && self.folders.is_none()
-                && !plain
-                && !t::header_back()
                 && let Some(c) = self.crumbs()
             {
                 layers.push(c);
@@ -2521,9 +2424,6 @@ impl App {
         if self.smart.is_open() {
             layers.push(self.smart_dialog());
         }
-        if self.is_previewing() {
-            layers.push(self.theme_preview_bar());
-        }
         if let Some((n, _)) = &self.note {
             layers.push(
                 container(
@@ -2538,15 +2438,6 @@ impl App {
                 .padding(t::S6)
                 .into(),
             );
-        }
-        #[cfg(feature = "theme-engine")]
-        if self.studio.open {
-            // The Theme Studio docks at the right; the live app keeps the rest of the window.
-            return iced::widget::row![
-                Element::from(Stack::with_children(layers)),
-                self.studio_panel()
-            ]
-            .into();
         }
         Stack::with_children(layers).into()
     }

@@ -1,4 +1,4 @@
-//! The search overlay as an element tree for the theme engine (`nocturne-style`): the scope `.page-search`, a `.search-layer` (the scrim, closing on a click outside) holding the `.search-panel` with the query field (a real `text_input`, hosted as a slot) and the `.search-list` of `.hit` rows under `.hit-group` headings (or the recent searches). The selection is the focused row, so a theme styles `.hit:focus`. The keyboard stays with `search_key` (arrows move the selection, Enter picks, Escape closes); the overlay only reveals the selected row.
+//! The search overlay as an element tree for the element-tree renderer (`nocturne-style`): the scope `.page-search`, a `.search-layer` (the scrim, closing on a click outside) holding the `.search-panel` with the query field (a real `text_input`, hosted as a slot) and the `.search-list` of `.hit` rows under `.hit-group` headings (or the recent searches). The selection is the focused row, so a theme styles `.hit:focus`. The keyboard stays with `search_key` (arrows move the selection, Enter picks, Escape closes); the overlay only reveals the selected row.
 use super::App;
 use super::cells::mark_for;
 use super::header_tree::{Slot, Tree, dims};
@@ -24,7 +24,6 @@ impl App {
         let tag = d.add(head, "span.search-tag");
         d.text(tag, "SEARCH");
         let input = d.add(head, "div.slot.search-input");
-        d.essential(input);
         let state = d.add(head, "span.search-tag");
         d.text(state, if s.loading { "searching" } else { "esc" });
         d.add(panel, "div.rule");

@@ -355,43 +355,6 @@ fn borders_padding_and_box_sizing() {
 }
 
 #[test]
-fn custom_font_family_resolves_against_installed_and_registered_fonts() {
-    let (mut d, a, _, c) = small();
-    d.inline(a, "font-family: 'Inter', 'Noto Sans', sans-serif");
-    let mut fonts = Fonts::new();
-    fonts.set_installed(["Noto Sans".to_string(), "DejaVu Sans".to_string()]);
-    let build = |f: &Fonts| {
-        Scene::build(
-            d.clone(),
-            Rc::new(Sheet::parse("")),
-            Rc::new(f.clone()),
-            (800.0, 600.0),
-            Interaction::default(),
-            None,
-            &Builders::new(),
-            &mut approx,
-        )
-        .unwrap()
-    };
-    assert_eq!(
-        build(&fonts).text_style(c).font,
-        FontChoice::Named("Noto Sans".into())
-    );
-    fonts.register("inter");
-    assert_eq!(
-        build(&fonts).text_style(c).font,
-        FontChoice::Named("inter".into())
-    );
-    fonts.unregister("inter");
-    assert_eq!(
-        fonts.resolve(&["serif".into(), "Noto Sans".into()]),
-        FontChoice::Serif
-    );
-    assert_eq!(fonts.resolve(&["monospace".into()]), FontChoice::Monospace);
-    assert_eq!(fonts.resolve(&["Nope".into()]), FontChoice::Default);
-}
-
-#[test]
 fn font_weight_keywords_numbers_and_relative() {
     let (d, a, _, c) = small();
     let wt = |css: &str, n: Id| scene(&d, css, (800.0, 600.0)).style(n).weight;
@@ -439,7 +402,6 @@ fn the_measure_cache_shapes_each_text_once() {
     let s = Scene::build(
         d.clone(),
         Rc::new(Sheet::parse(".p { width: 90px }")),
-        Rc::new(Fonts::new()),
         (800.0, 600.0),
         Interaction::default(),
         None,
@@ -505,58 +467,6 @@ fn an_absolute_box_is_placed_against_its_nearest_positioned_ancestor() {
         [10.0, 10.0, 5.0, 5.0],
         "the page is positioned: its child is placed against it"
     );
-}
-
-#[test]
-fn jellyfin_web_page_padding_rules_apply() {
-    // `!important` padding in a media block, a `:not()` on the same element, `em` of the page's own font size, an absolute page with `contain` and vendor-prefixed flex.
-    let mut d = Doc::new("html");
-    let page = d.add(0, "div.page.libraryPage");
-    let inner = d.add(page, "div.in");
-    let s = scene(
-        &d,
-        ".page { bottom: 0; contain: layout style size; left: 0; position: absolute; right: 0; top: 0 } .libraryPage { padding-top: 7em !important } @media (min-width:100em){.libraryPage:not(.noSecondaryNavPage){padding-top:4.6em!important}} .in { height: 10px } html { font-size: 93% } .page { display: -webkit-flex; display: flex; -webkit-flex-direction: column; flex-direction: column }",
-        (2000.0, 600.0),
-    );
-    assert_eq!(r(&s, inner)[1], 4.6 * 14.88);
-}
-
-/// Needs a jellyfin-web install: `JFWEB=/usr/share/jellyfin/web cargo test -p nocturne-style jf_real -- --ignored --nocapture`.
-#[test]
-#[ignore]
-fn jf_real_css_home_page() {
-    let dir = std::env::var("JFWEB").expect("JFWEB");
-    let mut css = String::new();
-    for e in std::fs::read_dir(&dir).unwrap() {
-        let p = e.unwrap().path();
-        let n = p.file_name().unwrap().to_string_lossy().to_string();
-        if n.starts_with("main.jellyfin.") && n.ends_with(".css") {
-            css += &std::fs::read_to_string(&p).unwrap();
-        }
-    }
-    css += &std::fs::read_to_string(format!("{dir}/themes/dark/theme.css")).unwrap();
-    let mut d = Doc::new("html");
-    d.attr(0, "dir", "ltr");
-    d.nodes[0].classes.push("layout-desktop".into());
-    let body = d.add(0, "body");
-    let main = d.add(body, "main");
-    let skin = d.add(main, "div.skinBody");
-    let page = d.add(skin, "div.page.mainAnimatedPage.homePage.libraryPage.allLibraryPage.pageWithAbsoluteTabs.withTabs");
-    let tab = d.add(page, "div.tabContent.pageTabContent.is-active");
-    let h = d.add(tab, "h2.sectionTitle.sectionTitle-cards.padded-left");
-    d.text(h, "x");
-    let s = scene(&d, &css, (1920.0, 1080.0));
-    for n in [body, main, skin, page, tab, h] {
-        eprintln!(
-            "{} {:?} pad {:?}",
-            s.doc.describe(n),
-            s.rects[n],
-            s.style(n).layout.padding
-        );
-    }
-    for l in s.warnings().lines() {
-        eprintln!("{l}");
-    }
 }
 
 #[test]

@@ -1,5 +1,5 @@
-//! Server UI glue: the "Use the UI of" choice (Settings > Sources), the read of the servers' layouts
-//! and branding, and the home-sections editor. The rules are in `nocturne_core::server_ui`;
+//! Server UI glue: the "Use the UI of" choice (Settings > Sources), the read of the servers' layouts,
+//! and the home-sections editor. The rules are in `nocturne_core::server_ui`;
 //! the layout itself is `Home::layout` in `home.rs`. The editor writes through `nocturne-jellyfin-user`
 //! and only with `allow_server_writes` on and never with a developer token.
 use super::message::{Message, SrcAct};
@@ -33,9 +33,7 @@ impl App {
         match self.catalog.slot(id).map(|s| &s.status) {
             Some(Status::SignedOut) => Avail::SignedOut,
             Some(Status::Offline { .. }) => Avail::Unreachable,
-            _ if let Some(u) = self.server_ui.get(&id) => Avail::Ready {
-                branded: u.css.is_some(),
-            },
+            _ if self.server_ui.contains_key(&id) => Avail::Ready,
             _ => match self.ui_state.get(&id) {
                 Some(false) => Avail::Unreachable,
                 _ => Avail::Loading,
@@ -78,20 +76,10 @@ impl App {
                 .get(i)
                 .map_or("A server".into(), |p| p.label.clone())
         };
-        p.note.map(|n| n.message(&label)).or_else(|| {
-            // Jellyfin layout mode needs the server's own web client for its stylesheets.
-            p.from
-                .filter(|i| self.server_ui.get(i).is_some_and(|u| u.web_css.is_none()))
-                .map(|i| {
-                    format!(
-                        "{} runs without its web client: NOCTURNE's layout is used with the server's sections and branding.",
-                        label(i)
-                    )
-                })
-        })
+        p.note.map(|n| n.message(&label))
     }
 
-    /// Load every wanted server's UI that is online and not yet loaded (three small GETs each), and
+    /// Load every wanted server's UI that is online and not yet loaded (small GETs), and
     /// apply what changed to Home. Cheap when nothing changed; called after every message.
     pub(super) fn sync_ui(&mut self) -> Task<Message> {
         let mut tasks = vec![];
@@ -132,7 +120,7 @@ impl App {
         }
     }
 
-    /// An answer: cached per source, its branding becomes that server's theme layer. Whether it is
+    /// An answer: cached per source. Whether it is
     /// used is `ui_pick`'s call, so a choice that changed meanwhile needs no special case.
     pub(super) fn server_ui_answer(&mut self, id: SourceId, r: Option<ServerUi>) {
         let Some(ui) = r else {
@@ -140,7 +128,6 @@ impl App {
             return;
         };
         self.ui_state.remove(&id);
-        self.themes.set_branding(id, ui.css.clone());
         self.server_ui.insert(id, ui);
         self.ui_gen += 1;
     }
@@ -169,11 +156,10 @@ impl App {
     pub(super) fn forget_server_ui(&mut self, id: SourceId) {
         self.server_ui.remove(&id);
         self.ui_state.remove(&id);
-        self.themes.set_branding(id, None);
         self.ui_gen += 1;
     }
 
-    /// The look `ctx` has now: the saved choice, else the default (the server's own with branding).
+    /// The look `ctx` has now: the saved choice, else NOCTURNE's.
     pub(super) fn ui_current(&self, ctx: Option<SourceId>) -> UiFrom {
         self.sources.ui_chosen(ctx).unwrap_or_else(|| {
             match ctx.filter(|c| self.ui_pick_in(Some(*c), None).own) {
@@ -181,23 +167,6 @@ impl App {
                 None => UiFrom::Nocturne,
             }
         })
-    }
-
-    /// The hint next to the choice while it is the default: the user never chose, and the server has branding.
-    pub(super) fn ui_default_hint(&self, ctx: Option<SourceId>) -> Option<String> {
-        if self.sources.ui_chosen(ctx).is_some() {
-            return None;
-        }
-        if ctx.is_none() {
-            // Mirrors `server_ui::pick`: the first enabled server, whatever look it has.
-            let first = self.sources.first_server()?;
-            return Some(format!(
-                "Automatic: the combined view follows the look chosen for {}, the first server, and shows the items of every source",
-                first.label
-            ));
-        }
-        (self.ui_current(ctx) == UiFrom::SelfServer)
-            .then(|| "default: this server's look, it has a custom theme".into())
     }
 
     /// The label of one choice, for the button.

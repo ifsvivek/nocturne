@@ -4,7 +4,7 @@
 use super::*;
 use crate::anim::Anims;
 use crate::paint::{self, Ease, Fill, Fit};
-use nocturne_core::customize::value::Color;
+use crate::value::Color;
 use std::time::{Duration, Instant};
 
 fn solo(css: &str) -> (Scene, Id) {

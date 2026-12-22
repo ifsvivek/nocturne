@@ -60,7 +60,7 @@ fn look(s: Status, primary: bool, dim: bool) -> Style {
     let mut bg = if primary {
         Some(if hot { t::accent_hover() } else { t::accent() })
     } else if hot {
-        Some(t::GLASS)
+        Some(t::hover())
     } else {
         None
     };
@@ -141,7 +141,7 @@ pub fn chip_button<'a>(label: &str, primary: bool, on: Msg) -> Element<'a, Msg> 
         } else {
             (
                 if hot {
-                    t::GLASS
+                    t::hover()
                 } else {
                     Color {
                         a: 0.93,
@@ -410,21 +410,13 @@ pub fn bar(p: &Player) -> Element<'_, Msg> {
     .center_y(36);
 
     let body = column![row1, row2];
-    let fill = Color {
-        a: if p.video { 0.77 } else { 0.96 },
-        ..t::frame()
-    };
-    // `.player-controls { background }` replaces the fixed scrim.
-    let look_bg = t::parts(None, None)
-        .player_controls
-        .background
-        .as_ref()
-        .map(t::background);
+    // Translucent over a picture, on the page colour without one.
+    let base = (!p.video).then(t::frame);
     let bar = container(body)
         .width(Length::Fill)
         .height(BAR_H)
         .style(move |_| container::Style {
-            background: Some(look_bg.unwrap_or(Background::Color(fill))),
+            background: Some(crate::style::sheet(t::glass_sheet(&t::colors(), base))),
             border: iced::Border {
                 color: t::hairline_strong(),
                 width: 1.0,

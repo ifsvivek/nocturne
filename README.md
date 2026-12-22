@@ -24,12 +24,8 @@ Screenshots to capture for each release, from the generated demo library (script
 docs/screenshots/home.webp       Home with the hero, Continue Watching and a latest row
 docs/screenshots/detail.webp     A movie page with the versions and sources picker open
 docs/screenshots/player.webp     In-window playback with the controls shown
-docs/screenshots/themes.webp     Settings > Themes with the built-in themes
-docs/screenshots/studio.webp     Theme Studio with an element picked on Home
-docs/screenshots/server-look.webp  Home drawn in a server's own look (Jellyfin layout mode)
 docs/screenshots/calendar.webp   Calendar, week view, with entries marked On your server, Airing soon and Not on your servers (make-demo-library.sh build --upcoming)
 docs/screenshots/requests.webp   The Requests page (throwaway Seerr, scripts/test-seerr.sh)
-docs/screenshots/gallery.webp    Settings > Themes, Gallery view with the Official cards
 docs/screenshots/gateway.webp    Settings > Gateway with the gateway on (loopback address, demo data)
 docs/screenshots/discover.webp   Requests > Discover (scripts/mock-requests.py)
 docs/screenshots/dashboard.webp  The server's web dashboard, Dashboard page (debug nocturne-server with NOCTURNE_SERVER_FAKE=1, temp XDG dirs, headless Chromium)
@@ -47,10 +43,9 @@ docs/screenshots/first-run-server.webp  First run, Where is your media? with A N
 | | |
 |---|---|
 | ![Movie page with the versions and sources picker](docs/screenshots/detail.webp) | ![Playback inside the app window](docs/screenshots/player.webp) |
-| ![Settings > Themes with the built-in themes](docs/screenshots/themes.webp) | ![Theme Studio editing an element of Home](docs/screenshots/studio.webp) |
-| ![Home in a Jellyfin server's own look](docs/screenshots/server-look.webp) | ![Settings > Gateway with the address, QR code and devices](docs/screenshots/gateway.webp) |
-| ![Requests > Discover with trending titles](docs/screenshots/discover.webp) | ![The server's web dashboard](docs/screenshots/dashboard.webp) |
-| ![The dashboard's download queue](docs/screenshots/queue.webp) | ![Settings > NOCTURNE Servers in the app](docs/screenshots/app-servers.webp) |
+| ![Settings > Gateway with the address, QR code and devices](docs/screenshots/gateway.webp) | ![Requests > Discover with trending titles](docs/screenshots/discover.webp) |
+| ![The server's web dashboard](docs/screenshots/dashboard.webp) | ![The dashboard's download queue](docs/screenshots/queue.webp) |
+| ![Settings > NOCTURNE Servers in the app](docs/screenshots/app-servers.webp) | |
 | ![The Jellyfin web client playing from the NOCTURNE server, no Jellyfin installed](docs/screenshots/web-play.webp) | ![The app's Home browsing a NOCTURNE server](docs/screenshots/app-home-server.webp) |
 | ![The dashboard's Users page with roles and age limits](docs/screenshots/users.webp) | ![The dashboard's role editor](docs/screenshots/roles.webp) |
 | ![The dashboard's Library after a scan of existing folders](docs/screenshots/server-library.webp) | ![First run: Where is your media? with A NOCTURNE server](docs/screenshots/first-run-server.webp) |
@@ -64,7 +59,7 @@ Screenshots show a generated demo library, not personal media.
 - One library over local folders and any number of Jellyfin servers, each with its own account. A title found in several places appears once, with the other copies offered as versions and sources.
 - Local folders are scanned for names, `.nfo` files and sidecar artwork. Files are never modified, moved or deleted.
 - Video plays inside the app window through libmpv with hardware decoding, or in VLC or an mpv window if you prefer. HDR video is tone-mapped to SDR, with an optional HDR pop-out window.
-- Themes are CSS, drawn by a native engine with no browser inside. A gallery installs the official ones in a click, Theme Studio edits any element of the live screens, and each server can use its own look.
+- One look, dark or light (or as your desktop says), with eight accent colours and a glass effect you can switch off.
 - A Calendar of upcoming episodes from your servers and Trakt, and optional requests to a Seerr server for titles you do not have yet.
 - A gateway for your phone and TV: one Jellyfin-compatible address over all your servers and folders, so Jellyfin apps and the Jellyfin web client can browse and play from it. Off by default, part of the server since 0.7.5.
 - A Requests button with a Discover view of trending, popular and upcoming titles, and requests through Seerr, or kept on your computer with optional Radarr and Sonarr.

@@ -8,8 +8,7 @@ use crate::theme as t;
 use crate::widget::popover::Popover;
 use crate::widget::press::Press;
 use crate::widget::{
-    avatar, icon, menu_row, mono, nav_link, nav_link_icon, rule, source_mark, tip, value_chip,
-    wordmark,
+    avatar, menu_row, mono, nav_link, rule, source_mark, tip, value_chip, wordmark,
 };
 use iced::widget::button::{Status, Style};
 use iced::widget::{column, container, mouse_area, opaque, row, scrollable, space, text};
@@ -33,7 +32,7 @@ pub(super) fn hist_button<'a>(
             .on_press_maybe(enabled.then_some(m))
             .style(move |s| Style {
                 background: matches!(s, Status::Hovered | Status::Pressed)
-                    .then_some(t::GLASS.into()),
+                    .then_some(t::hover().into()),
                 text_color: if enabled {
                     t::text()
                 } else {
@@ -55,7 +54,6 @@ impl App {
         self.admin_open
             || self.settings_open
             || self.src_open
-            || self.th.open
             || self.rq.page_open()
             || self.ns.page.is_some()
     }
@@ -77,36 +75,19 @@ impl App {
             .and_then(|p| p.home.as_deref())
             .filter(|h| h.layout().get(h.row) == Some(&HRow::Nav))
             .map(|h| h.col);
-        let hp = t::parts(None, None);
-        let icons = hp.header.link_icons == Some(true);
-        let ico = |l: &Link| icons.then(|| link_icon(l, libs)).flatten();
         let mut nav_row = row![].spacing(t::S1).align_y(Alignment::Center);
-        if hp.header.align == Some(nocturne_core::customize::HeaderAlign::Center) {
-            // The links fit in the strip: push them to the middle (they scroll as before when not).
-            let (_, vw, _) = self.nav_geom();
-            let content: f32 = self.nav_widths().iter().sum();
-            nav_row = nav_row.push(space().width(((vw - content) / 2.0).max(0.0)));
-        }
         for (n, link) in self.nav_links().into_iter().enumerate() {
             let focused = nav_focus == Some(n);
             nav_row = nav_row.push(match link {
-                Link::Home => nav_link_icon(
-                    "Home",
-                    ico(&link),
-                    at_home && !blur,
-                    focused,
-                    Message::GoHome,
-                ),
-                Link::Kind(k) => nav_link_icon(
+                Link::Home => nav_link("Home", at_home && !blur, focused, Message::GoHome),
+                Link::Kind(k) => nav_link(
                     k.label(),
-                    ico(&link),
                     cur.is_some_and(|c| c.1 == k.scope().key) && !at_home && !blur,
                     focused,
                     Message::OpenKind(k),
                 ),
-                Link::Lib(i) => nav_link_icon(
+                Link::Lib(i) => nav_link(
                     &libs[i].title,
-                    ico(&link),
                     Some((libs[i].origin, libs[i].id.as_str())) == cur && !at_home && !blur,
                     focused,
                     Message::OpenLibrary(i),
@@ -118,9 +99,8 @@ impl App {
                         && !blur,
                     focused,
                 ),
-                Link::Global(gi) => nav_link_icon(
+                Link::Global(gi) => nav_link(
                     GLOBALS[gi].1,
-                    ico(&link),
                     cur.is_some_and(|c| c.1 == GLOBALS[gi].0) && !at_home && !blur,
                     focused,
                     Message::OpenGlobal(gi),
@@ -129,25 +109,18 @@ impl App {
                     cur.is_some_and(|c| c.1.starts_with("smart-")) && !at_home && !blur,
                     focused,
                 ),
-                Link::Calendar => nav_link_icon(
+                Link::Calendar => nav_link(
                     "Calendar",
-                    ico(&link),
                     cur.is_some_and(|c| c.1 == "calendar") && !at_home && !blur,
                     focused,
                     Message::Calendar(super::calendar::Msg::Open),
                 ),
-                Link::Admin => nav_link_icon(
-                    "Admin",
-                    ico(&link),
-                    self.admin_open,
-                    focused,
-                    Message::OpenAdmin,
-                ),
+                Link::Admin => nav_link("Admin", self.admin_open, focused, Message::OpenAdmin),
             });
         }
         // Couch mode drops the pointer-sized history buttons (B goes back) and keeps the big tabs.
         let mut brand = row![].spacing(t::S1).align_y(Alignment::Center);
-        if !crate::couch::on() && t::header_item(t::HeaderItem::History) {
+        if !crate::couch::on() {
             brand = brand
                 .push(hist_button(
                     "\u{2039}",
@@ -163,29 +136,8 @@ impl App {
                 ))
                 .push(space().width(t::S3));
         }
-        let name: El = match hp
-            .header_brand
-            .shown()
-            .then(|| self.brand_text(&hp.header_brand))
-        {
-            Some(n) => {
-                let b = &hp.header_brand;
-                let ty = t::typo(
-                    &nocturne_core::customize::Text {
-                        font_size: b.font_size,
-                        font_weight: b.font_weight,
-                        color: b.color,
-                        ..Default::default()
-                    },
-                    t::BODY_LG,
-                    iced::font::Weight::Bold,
-                );
-                ty.text(n, t::text()).wrapping(text::Wrapping::None).into()
-            }
-            None => wordmark(t::BODY),
-        };
         let left = row![
-            brand.push(name),
+            brand.push(wordmark(t::BODY)),
             // Many sources make a long link row: it scrolls sideways (wheel, chevrons, or the focus
             // on Home) instead of pushing the search and avatar out of the window.
             self.nav_strip(nav_row),
@@ -278,68 +230,25 @@ impl App {
                 "Show one source or all",
             ));
         }
-        if hp.header_icons.hidden == Some(false) {
-            right = right.push(tip(
-                Press::new(icon("people", 22.0, t::text()))
-                    .on_press(Message::SyncPlay(crate::syncplay::Msg::OpenScreen))
-                    .style(|_| Style::default()),
-                "Watch together",
-            ));
-        }
         if let Some(r) = requests {
             right = right.push(r);
         }
         if let Some(r) = server {
             right = right.push(r);
         }
-        if t::header_item(t::HeaderItem::Search) {
-            right = right.push(search);
-        }
-        if t::header_item(t::HeaderItem::Account) {
-            right = right.push(self.avatar());
-        }
+        right = right.push(search).push(self.avatar());
         let right = row![right].spacing(t::S4).align_y(Alignment::Center);
         let bar = row![left, right]
             .align_y(Alignment::Center)
-            .height(t::header_h() - 1.0);
-        let head = container(column![
-            container(bar).padding([0.0, t::page_pad()]),
-            rule(),
-        ])
-        .width(Length::Fill)
-        .style(style::fill(t::header_bg()));
+            .height(t::HEADER_H - 1.0);
+        let head = container(column![container(bar).padding([0.0, t::PAGE_PAD]), rule(),])
+            .width(Length::Fill)
+            .style(style::fill(t::frame()));
         container(head)
             .width(Length::Fill)
             .height(Length::Fill)
             .align_y(Alignment::Start)
             .into()
-    }
-
-    /// The name `.header-brand` shows: the active server, the signed-in user or the app.
-    pub(super) fn brand_text(&self, b: &nocturne_core::customize::Brand) -> String {
-        use nocturne_core::customize::BrandContent;
-        let app = "NOCTURNE".to_string();
-        match b.content {
-            Some(BrandContent::User) => self.session().map_or(app, |(_, s)| s.user_name.clone()),
-            Some(BrandContent::App) => app,
-            // The server whose look is shown, else the one selected in the filter, else the last signed-in one.
-            _ => self
-                .theme_ui()
-                .or(match self.filter {
-                    nocturne_core::sources::SourceFilter::One(id) => Some(id),
-                    nocturne_core::sources::SourceFilter::All => None,
-                })
-                .or(self.active)
-                .map(|id| self.label_of(id))
-                .filter(|l| !l.is_empty())
-                .or_else(|| {
-                    self.catalog
-                        .online()
-                        .next()
-                        .map(|s| s.profile.label.clone())
-                })
-                .unwrap_or(app),
-        }
     }
 
     /// Initial in a hairline circle; opens the account menu.
@@ -429,20 +338,16 @@ impl App {
                 .clip(true),
             );
         }
-        // The header's colour, but opaque: the header is translucent (a faint show-through is fine for its big labels), yet buttons and text scrolling under the thin trail made it unreadable.
         let bar = container(r.height(28))
             .width(Length::Fill)
-            .padding([0.0, t::page_pad()])
-            .style(style::fill(iced::Color {
-                a: 1.0,
-                ..t::header_bg()
-            }));
+            .padding([0.0, t::PAGE_PAD])
+            .style(style::fill(t::frame()));
         Some(
             container(bar)
                 .width(Length::Fill)
                 .height(Length::Fill)
                 .padding(Padding {
-                    top: t::header_h(),
+                    top: t::HEADER_H,
                     ..Padding::ZERO
                 })
                 .align_y(Alignment::Start)
@@ -556,8 +461,8 @@ impl App {
                 .align_x(Alignment::End)
                 .align_y(Alignment::Start)
                 .padding(Padding {
-                    top: t::header_h() + 4.0,
-                    right: t::page_pad(),
+                    top: t::HEADER_H + 4.0,
+                    right: t::PAGE_PAD,
                     ..Padding::ZERO
                 }),
         ]
@@ -583,41 +488,10 @@ impl App {
 
 pub const NAV_ID: &str = "nav-scroll";
 
-/// The small icon in front of a header link (`--header-link-icons: on`).
-pub(super) fn link_icon(l: &Link, libs: &[nocturne_core::source::Media]) -> Option<&'static str> {
-    use nocturne_core::unified::UKind;
-    let by_collection = |c: Option<&str>| match c {
-        Some("movies") => "film",
-        Some("tvshows") => "tv",
-        Some("music") => "music",
-        _ => "folder",
-    };
-    Some(match l {
-        Link::Home => "home",
-        Link::Kind(UKind::Movies) => "film",
-        Link::Kind(UKind::Shows) => "tv",
-        Link::Kind(UKind::Music) => "music",
-        Link::Kind(_) => "folder",
-        Link::Lib(i) => by_collection(libs.get(*i)?.collection.as_deref()),
-        Link::Global(0) => "layers",
-        Link::Global(1) => "queue",
-        Link::Global(_) => "heart",
-        Link::Calendar => "calendar",
-        Link::Admin => "gear",
-        Link::Libraries | Link::Smart => return None,
-    })
-}
-
 /// Rough width of one header link (label at body size plus its padding and gap); the real widths
 /// are not known until layout, and the strip only needs to land near the focused link.
 pub(super) fn link_w(label: &str) -> f32 {
-    let size = t::typo(
-        &t::parts(None, None).header_link,
-        t::BODY,
-        iced::font::Weight::Medium,
-    )
-    .size();
-    label.chars().count() as f32 * size * 0.58 + 2.0 * t::S3 + t::S1
+    label.chars().count() as f32 * t::BODY * 0.58 + 2.0 * t::S3 + t::S1
 }
 
 /// Where to scroll the strip so link `col` is in view (`None`: already visible). `widths` are the
@@ -677,21 +551,9 @@ impl App {
         let content: f32 = self.nav_widths().iter().sum();
         (
             0.0,
-            (self.win.width - 2.0 * t::page_pad() - 600.0).max(200.0),
+            (self.win.width - 2.0 * t::PAGE_PAD - 600.0).max(200.0),
             content,
         )
-    }
-
-    /// Scroll task that brings link `col` into view.
-    pub(super) fn nav_reveal(&self, col: usize) -> Task<Message> {
-        let (off, vw, _) = self.nav_geom();
-        match nav_target(&self.nav_widths(), col, off, vw) {
-            Some(x) => iced::widget::operation::scroll_to(
-                iced::widget::Id::from(NAV_ID),
-                iced::widget::scrollable::AbsoluteOffset { x, y: 0.0 },
-            ),
-            None => Task::none(),
-        }
     }
 
     /// Chevrons and fades at the ends of the strip when links are hidden past them.
@@ -731,7 +593,7 @@ impl App {
                 .add_stop(1.0, t::frame());
             let chev = Press::new(container(text(glyph).size(t::HEADING)).center(Length::Fill))
                 .width(48)
-                .height(t::header_h() - 1.0)
+                .height(t::HEADER_H - 1.0)
                 .on_press(Message::NavPage(dir))
                 .style(|s| Style {
                     text_color: if matches!(s, Status::Hovered | Status::Pressed) {
@@ -766,9 +628,6 @@ impl App {
 
     /// The header's links for the libraries known now (see `unified::links`).
     pub(super) fn nav_links(&self) -> Vec<Link> {
-        if !t::header_item(t::HeaderItem::Nav) {
-            return vec![];
-        }
         let home = self.stack.first();
         let libs = home.map_or(&[][..], |h| h.libs.items());
         let several = home.is_some_and(|h| h.fan.contributors() > 1);

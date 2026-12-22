@@ -913,7 +913,7 @@ fn badge<'a, M: 'a>(name: &str, active: bool) -> Container<'a, M> {
     ))
     .center(44)
     .style(move |_| container::Style {
-        background: Some(if active { t::accent_tint() } else { t::GLASS }.into()),
+        background: Some(if active { t::accent_tint() } else { t::hover() }.into()),
         border: border(
             if active {
                 t::accent()
@@ -951,7 +951,7 @@ fn plate<'a, M: 'a>(
                     t::hairline()
                 },
                 1.0,
-                t::r_panel(),
+                t::R_PANEL,
             ),
             ..Default::default()
         });
@@ -960,7 +960,7 @@ fn plate<'a, M: 'a>(
         .width(w)
         .height(h)
         .style(move |_| container::Style {
-            background: Some(t::GLASS.into()),
+            background: Some(t::hover().into()),
             border: border(
                 if active {
                     t::accent()
@@ -968,7 +968,7 @@ fn plate<'a, M: 'a>(
                     t::hairline_strong()
                 },
                 1.0,
-                t::r_panel() + 4.0,
+                t::R_PANEL + 4.0,
             ),
             shadow: if active {
                 glow_shadow(0.5)
@@ -989,7 +989,7 @@ fn keycap<'a, M: 'a>(s: &str) -> Element<'a, M> {
     .padding([3.0, t::S2])
     .style(|_| container::Style {
         background: Some(t::control().into()),
-        border: border(t::edge(), 1.0, t::r_xs() + 1.0),
+        border: border(t::edge(), 1.0, t::R_XS + 1.0),
         ..Default::default()
     })
     .into()
@@ -1037,7 +1037,7 @@ fn cta<'a>(label: &str, primary: bool, focused: bool, msg: Msg) -> Element<'a, M
             } else {
                 (
                     if hot {
-                        Some(t::GLASS)
+                        Some(t::hover())
                     } else if focused {
                         Some(t::accent_tint())
                     } else {
