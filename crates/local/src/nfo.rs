@@ -563,7 +563,8 @@ mod tests {
 
     #[test]
     fn table() {
-        let cases: &[(&str, fn(&Meta) -> bool)] = &[
+        type Case = (&'static str, fn(&Meta) -> bool);
+        let cases: &[Case] = &[
             // BOM, CRLF
             ("\u{feff}<movie>\r\n<title>B</title>\r\n</movie>", |m| {
                 m.title.as_deref() == Some("B")
