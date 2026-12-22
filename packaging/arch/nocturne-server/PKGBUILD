@@ -15,7 +15,7 @@ optdepends=('gnome-keyring: Secret Service provider for indexer keys and source 
             'cloudflared: the tunnel module'
             'gvfs-smb: SMB mounts in the storage module'
             'nfs-utils: NFS mounts in the storage module'
-            'ffmpeg: stream details, transcoding and subtitle conversion of local files in the gateway'
+            'ffmpeg: thumbnails cut from videos, stream details and subtitle conversion of local files (playback is always direct)'
             'jellyfin-web: the web client the official Jellyfin phone apps load from the gateway when no Jellyfin server is a source')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/server-v$pkgver.tar.gz")
 sha256sums=('121ac532a482df8026bfb6933fbdbb58156e428ed06ada9237bdea514fdfbbbb')

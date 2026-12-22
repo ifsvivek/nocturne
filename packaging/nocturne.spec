@@ -6,7 +6,7 @@
 Name:           nocturne
 Version:        %{?pkgver}%{!?pkgver:0.7.8}
 Release:        1%{?dist}
-Summary:        Native media center for local folders and Jellyfin servers
+Summary:        Native media center for local folders, Jellyfin and NOCTURNE servers
 License:        GPL-3.0-or-later
 URL:            https://nocturne.ifsvivek.in
 Source0:        %{name}-%{version}.tar.gz
@@ -29,8 +29,8 @@ Recommends:     google-noto-sans-fonts
 Recommends:     gnome-keyring
 
 %description
-One cinematic, searchable library over local media and any number of Jellyfin
-servers, playing video inside the app window through libmpv. Not affiliated
+One cinematic, searchable library over local media, any number of Jellyfin
+and NOCTURNE servers, playing video inside the app window through libmpv. Not affiliated
 with the Jellyfin project.
 
 %prep

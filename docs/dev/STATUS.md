@@ -3,9 +3,14 @@
 Maintainer working notes for the public tree. User-facing status is in
 [FEATURES.md](../FEATURES.md) and [QA_REPORT.md](../QA_REPORT.md); plans are in [ROADMAP.md](../ROADMAP.md).
 
-## Brand and design system (unreleased)
+## 2.0 and 1.0 (unreleased): what the coming releases are
 
-`brand/` holds the mark, tokens and brand book, all generated ([BRAND.md](../BRAND.md)); the app, dashboard, site and packages use them. Open: the app draws only dark, red, glass (`Palette::light`, the other accents, `Glass::Off` and the settings keys `accent` and `glass` wait for the Appearance settings); custom themes are to be removed; the dashboard and the landing page get their own re-layout; the website and README screenshots still show the old blue look and need a recapture.
+App 2.0.0 and server 1.0.0 (the CHANGELOG headings are set by the release step). The goal is a media server that Jellyfin's own apps work with and a desktop app with one look; what is measured is in [PARITY.md](PARITY.md), which clients were targeted in [COMPATIBILITY.md](../COMPATIBILITY.md).
+
+- **Direct play only.** The app has no Quality menu and no transcode fallback; the gateway offers every file as itself and answers 404 on the HLS routes; a subtitle or audio format the player cannot decode is reported. The transcoder (`crates/gateway/src/transcode.rs`) is dormant behind the unsupported `[gateway] transcoding` key, in no UI. ffmpeg and ffprobe are used for thumbnails, stream details and subtitle conversion only. The "Transcoding of local files (server 0.8.0)" and theme-engine notes below are history.
+- **One built-in look and the new brand.** `brand/` holds the mark, tokens and brand book, all generated ([BRAND.md](../BRAND.md)); the app, dashboard, site and packages use them. Settings > Appearance: mode (System, Light, Dark), eight accents, glass on or off. Custom themes, Theme Studio, the gallery, custom CSS and per-server looks are removed; `crates/style` remains as the internal renderer of the built-in stylesheet. The website and README screenshots are recaptured at release.
+- **Server since 0.8.2**: Prowlarr import, `[downloads] after_download`, season-pack and absolute-numbering import, Refresh artwork and the TMDB key setting, generated thumbnails and backdrops, the live folder watcher, richer `.nfo` details, image resizing, playlists and collections for Jellyfin apps, list filters and seasons for local items, and the redesigned dashboard.
+- **Not planned**: SyncPlay through the gateway, Live TV, DLNA, Jellyfin plugins, any transcoding, the server on Windows and macOS ([ROADMAP.md](../ROADMAP.md)).
 
 ## Requests reach the NOCTURNE server (unreleased)
 
@@ -46,7 +51,7 @@ Server 0.8.0: users and roles on the server (SERVER_PLAN.md section 10). `server
 
 Built: the header's Requests entry (top right, `app/header.rs` and `header_tree.rs`), the Discover view (`core/discover.rs` pure, `core/discover_fetch.rs` reads from Seerr, TMDB with the user's key, Trakt and Radarr / Sonarr lookup; `app/discover.rs` and `discover_view.rs`), the native request list (`core/wishlist.rs`, `$XDG_DATA_HOME/nocturne/wishlist.json`) and the optional Radarr and Sonarr connection (`crates/arr`, keys in the keyring, `ArrConfirmed` minted only in `nat_confirm`). Verified with headless screenshots against `scripts/mock-requests.py` (mock TMDB, Seerr, Radarr, Sonarr). Not yet run against real throwaway services: Docker was not running, so `scripts/test-arr.sh` and the new live tests (`crates/arr/tests/live.rs`, `discover_lists_and_filters_read_through_seerr`) are untested; Sonarr's season-monitoring body (no `monitor` preset, the `seasons` flags decide) needs confirming against a real Sonarr 4.
 
-## 0.5.2 in progress: the theme engine
+## 0.5.2: the theme engine (history: user themes, Studio and Glass-as-a-theme were removed in 2.0)
 
 Glass (built-in theme, `crates/style/themes/glass.css`) and its app features are in: the Home hero carousel (`app/hero_ui.rs`, slides from `Home::compute_slides`, timer from the root tick, leaving slide faded by an in-place scene edit), expandable hero description, skeleton hooks, `data-scrolled` header scrim. Known limits: strips use one fixed gutter (stage-1 `.row padding`, no `@media`), slides do not fade in (only the leaving one fades out), favourites are not a hero source on Home.
 

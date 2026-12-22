@@ -3,6 +3,7 @@
 ## Using NOCTURNE
 
 - [Features](FEATURES.md): what the app does, by area.
+- [Jellyfin app compatibility](COMPATIBILITY.md): which Jellyfin apps work with the server, what does not, how to report a problem.
 - [Sources](SOURCES.md): how local folders and several servers become one catalog.
 - [Platforms](PLATFORMS.md): supported systems, package formats and what each platform lacks.
 - [Writes](WRITES.md): which actions change data on a server, and the switches that gate them.
@@ -32,7 +33,7 @@
 
 ## Configuration files
 
-- Settings: `$XDG_CONFIG_HOME/nocturne/settings.toml` (default `~/.config/nocturne/`). Preferences only. Saved themes are in `themes.toml` next to it.
+- Settings: `$XDG_CONFIG_HOME/nocturne/settings.toml` (default `~/.config/nocturne/`). Preferences only.
 - Sources: `sources.toml` in the same directory lists servers (address, user name, label) and local folders, their order and whether each is enabled. No secrets.
 - Sign-in tokens: the system keyring (Secret Service), one per server account. Never a file.
 - Local library: the index, manual matches and local watch state are under `$XDG_DATA_HOME/nocturne/local/`. Deleting that directory only makes NOCTURNE forget what it learned; media files are untouched.

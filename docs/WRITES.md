@@ -52,7 +52,7 @@ By default NOCTURNE only reads. One setting, **Settings > Allow NOCTURNE to chan
 - `smart.json`: smart collection rules
 - `downloads.json`: the offline-copy queue (the files themselves go to the folder you chose)
 - `preferred.json`: source preference per title
-- `$XDG_CONFIG_HOME/nocturne/`: `settings.toml`, `sources.toml`, `themes.toml` (saved themes: CSS text and the per-server assignment), `accounts.toml`, `servers.toml` (no secrets)
+- `$XDG_CONFIG_HOME/nocturne/`: `settings.toml`, `sources.toml`, `accounts.toml`, `servers.toml` (no secrets)
 - `wishlist.json`: requests made without Seerr (kind, ids, seasons, status; no keys)
 - keyring: the Seerr session cookie (`seerr:<address>`), the Radarr and Sonarr API keys (`radarr:<address>`, `sonarr:<address>`), server tokens, the per-server extra header value, TMDB / OpenSubtitles keys and logins, the Trakt client id and tokens
 
