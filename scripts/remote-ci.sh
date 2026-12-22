@@ -20,8 +20,9 @@ fi
 
 ssh "${ssh_opts[@]}" "$REMOTE" "mkdir -p $dest"
 excl=(--exclude=/target --exclude=/dist --exclude=/keys --exclude=node_modules --exclude=/.claude --exclude=/website/build --exclude=/website/.svelte-kit --exclude=/website/static/repo)
-# A git worktree has a `.git` file pointing into this machine's repository; the server gets a throwaway snapshot repository instead.
-if [ -f "$here/.git" ]; then excl+=(--exclude=/.git); fi
+# The git history is never copied (it is large and a worktree's `.git` points into this machine): the server clones its own mirror of the
+# public repository and commits the working tree on top, so the history part of the secret scan still sees every pushed commit.
+excl+=(--exclude=/.git)
 rsync -az --delete -e "ssh ${ssh_opts[*]}" "${excl[@]}" "$here/" "$REMOTE:$dest/"
 
 cmd=${*:-scripts/ci-checks.sh}
@@ -30,9 +31,10 @@ set -euo pipefail
 cd "\$HOME/$dest"
 export CARGO_TARGET_DIR="\$HOME/nocturne-ci/target" CARGO_TERM_COLOR=never
 export PATH="\$HOME/.cargo/bin:\$(ls -d \$HOME/.local/share/fnm/node-versions/*/installation/bin 2>/dev/null | tail -1):\$PATH"
-if [ ! -d .git ] || [ -f .git/NOCTURNE_SNAPSHOT ]; then
-  rm -rf .git; git init -q; touch .git/NOCTURNE_SNAPSHOT
-  git add -A; git -c user.name=ci -c user.email=ci@localhost commit -qm snapshot
-fi
+mirror="\$HOME/nocturne-ci/mirror.git"
+if [ -d "\$mirror" ]; then git -C "\$mirror" fetch -q --prune --tags origin '+refs/heads/*:refs/heads/*' || true
+else git clone -q --mirror https://github.com/ifsvivek/nocturne.git "\$mirror"; fi
+rm -rf .git; git clone -q --no-checkout "\$mirror" .nocturne-clone && mv .nocturne-clone/.git .git && rmdir .nocturne-clone
+git add -A; git -c user.name=ci -c user.email=ci@localhost commit -qm snapshot --allow-empty
 $cmd
 EOF
