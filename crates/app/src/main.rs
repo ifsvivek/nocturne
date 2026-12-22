@@ -83,6 +83,16 @@ fn run() -> iced::Result {
         timing::mark("fonts loaded");
     });
     platform::install_term_handlers();
+    // Debug builds only: `NOCTURNE_LOOK=light,blue,solid` (mode, accent, glass) sets the look of the previews below, which never read the settings file.
+    #[cfg(debug_assertions)]
+    if let Ok(l) = std::env::var("NOCTURNE_LOOK") {
+        let p: Vec<&str> = l.split(',').collect();
+        theme::apply(
+            p.first() == Some(&"light"),
+            p.get(1).copied().unwrap_or("red"),
+            p.get(2) != Some(&"solid"),
+        );
+    }
     // Debug builds only: run the player page alone on a local file (see player/preview.rs).
     #[cfg(debug_assertions)]
     if std::env::var("NOCTURNE_PREVIEW").as_deref() == Ok("player") {

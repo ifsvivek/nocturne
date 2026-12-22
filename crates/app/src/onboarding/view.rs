@@ -56,7 +56,7 @@ impl Onboarding {
             Step::News1 => self.news1(),
             Step::News2 => self.news2(),
         };
-        if self.win.height < 680.0 || self.tall() {
+        if self.win.height < 860.0 || self.tall() {
             iced::widget::scrollable(
                 container(inner)
                     .center_x(Length::Fill)
@@ -620,7 +620,10 @@ impl Onboarding {
             r = r.push(plate(
                 inner,
                 w.into(),
-                (if self.compact() { 216.0 } else { 250.0 }).into(),
+                // Narrow cards wrap the copy onto more lines: a fixed height clipped it at 900 px.
+                ((if self.compact() { 216.0 } else { 250.0 })
+                    + ((300.0 - w) / 45.0).max(0.0).ceil() * 22.0)
+                    .into(),
                 false,
             ));
         }

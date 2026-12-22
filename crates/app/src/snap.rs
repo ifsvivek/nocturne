@@ -13,6 +13,8 @@ pub fn on_boot() -> Task<Message> {
     let keys = keys.split(',').filter_map(|k| {
         let (name, ms) = k.split_once('@')?;
         let msg = match name {
+            // `toast-<text>` (`_` is a space): shows that toast.
+            n if n.starts_with("toast-") => Some(Message::Toast(n[6..].replace('_', " "))),
             "open-admin" => Some(Message::OpenAdmin),
             "run-setup" => Some(Message::RunSetup),
             "open-settings" => Some(Message::MenuAct(crate::app::message::AcctAct::Settings)),
