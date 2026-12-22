@@ -533,3 +533,68 @@ async fn movie_episode_album_and_book_from_search_to_import() {
     assert_eq!(t.get("/library/jobs").await.as_array().unwrap().len(), 5);
     sh.stop();
 }
+
+/// The TMDB key: saved in the secrets, never returned, tested before saving, removed with a blank.
+#[tokio::test(flavor = "multi_thread")]
+async fn tmdb_key_is_write_only() {
+    let d = tempfile::tempdir().unwrap();
+    let mut cfg = ServerConfig::default();
+    cfg.http.port = {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        l.local_addr().unwrap().port()
+    };
+    cfg.library.enabled = true;
+    let sh = Shared::new(
+        Paths::under(d.path()),
+        cfg,
+        Secrets::memory(),
+        Registry::new(with(
+            Backend::Fake(Arc::new(FakeDownloader::default())),
+            Engine::new(
+                Arc::new(FakeIndexer::default()),
+                Arc::new(FakeMeta::default()),
+            ),
+        )),
+    )
+    .unwrap();
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    tokio::spawn(nocturne_server::http::run(sh.clone(), Some(tx)));
+    let addr = rx.await.unwrap()[0];
+    let http = reqwest::Client::new();
+    let base = format!("http://{addr}/api/v1");
+    let v: Value = http
+        .post(format!("{base}/setup"))
+        .json(&json!({"username": "admin", "password": "correct horse", "code": nocturne_server::auth::setup_code(&sh.paths)}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let t = T {
+        base,
+        tok: v["token"].as_str().unwrap().into(),
+        http,
+    };
+    let m = "/library/metadata";
+    assert_eq!(t.get(m).await["tmdb_configured"], false);
+    let r = t
+        .http
+        .post(format!("{}{m}/test", t.base))
+        .bearer_auth(&t.tok)
+        .json(&json!({"tmdb_key": "bad"}))
+        .send()
+        .await
+        .unwrap();
+    assert!(r.status().is_client_error(), "a refused key is an error");
+    t.req("PUT", m, Some(json!({"tmdb_key": " secret-key "})))
+        .await;
+    assert_eq!(sh.secrets.get("tmdb").as_deref(), Some("secret-key"));
+    let got = t.get(m).await;
+    assert_eq!(got["tmdb_configured"], true);
+    assert!(!got.to_string().contains("secret-key"));
+    t.post(&format!("{m}/test"), json!({})).await;
+    t.req("PUT", m, Some(json!({"tmdb_key": ""}))).await;
+    assert_eq!(t.get(m).await["tmdb_configured"], false);
+    assert!(sh.secrets.get("tmdb").is_none());
+}

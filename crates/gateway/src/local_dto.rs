@@ -209,6 +209,36 @@ fn art(m: &mut Map<String, Value>, a: &nocturne_local::Art) {
     }
 }
 
+/// The `ImageTags.Primary` value of an item the server draws a placeholder poster for ([`crate::images::placeholder_svg`]); the NOCTURNE app draws its own instead of fetching it.
+pub const PLACEHOLDER_TAG: &str = "placeholder";
+
+fn placeholder_if_bare(m: &mut Map<String, Value>, has_poster: bool) {
+    if !has_poster {
+        m["ImageTags"] = json!({"Primary": PLACEHOLDER_TAG});
+    }
+}
+
+/// The display name behind a member id (for its placeholder poster); only things that have posters.
+pub fn poster_title(lib: &Library, member: &str) -> Option<String> {
+    match parse_member(member)? {
+        Target::File(_, lid) => lib
+            .view(lid)
+            .filter(|v| v.kind == Kind::Movie)
+            .map(|v| v.title),
+        Target::Series(_, show) => lib
+            .series()
+            .into_iter()
+            .find(|s| s.show == show)
+            .map(|s| s.name),
+        Target::Season(_, show, n) => Some(if n == 0 {
+            format!("{show} Specials")
+        } else {
+            format!("{show} Season {n}")
+        }),
+        _ => None,
+    }
+}
+
 /// A file: movie, episode or track. `full` adds the media source (needs a `stat` of the file).
 pub fn file_dto(lib: &Library, v: &View, c: &Ctx, full: bool) -> Value {
     let member = item_id(c.src, v.id);
@@ -247,6 +277,9 @@ pub fn file_dto(lib: &Library, v: &View, c: &Ctx, full: bool) -> Value {
     m.insert("ProviderIds".into(), ids_json(&v.ids));
     m.insert("DateCreated".into(), iso(v.added).into());
     art(&mut m, &v.art);
+    if v.kind == Kind::Movie {
+        placeholder_if_bare(&mut m, v.art.poster.is_some());
+    }
     people(&mut m, c, &v.people);
     if let (Kind::Episode, Some(show)) = (v.kind, &v.show) {
         let sm = format!("series:{}:{show}", c.src.0);
@@ -375,6 +408,7 @@ pub fn series_dto(s: &Series, c: &Ctx) -> Value {
         json!({"PlaybackPositionTicks": 0, "PlayCount": 0, "IsFavorite": false, "Played": false, "Key": member}),
     );
     art(&mut m, &s.art);
+    placeholder_if_bare(&mut m, s.art.poster.is_some());
     people(&mut m, c, &s.people);
     Value::Object(m)
 }
@@ -398,9 +432,11 @@ pub fn season_dto(lib: &Library, show: &str, n: u32, c: &Ctx) -> Value {
         "UserData".into(),
         json!({"PlaybackPositionTicks": 0, "PlayCount": 0, "IsFavorite": false, "Played": false, "Key": member}),
     );
-    if lib.season_poster(show, n).is_some() {
+    let has = lib.season_poster(show, n).is_some();
+    if has {
         m.insert("ImageTags".into(), json!({"Primary": "local"}));
     }
+    placeholder_if_bare(&mut m, has);
     Value::Object(m)
 }
 
@@ -443,6 +479,8 @@ pub struct Filter {
     /// Exactly these member ids (`Ids`), when given.
     pub ids: Option<Vec<String>>,
     pub recursive: bool,
+    /// `/Items/Latest` grouping: episodes appear as their series, once, at the newest episode.
+    pub group_series: bool,
 }
 
 /// The items of one local source matching `f`, as DTOs, unsorted.
@@ -531,6 +569,7 @@ pub fn query(lib: &Library, f: &Filter, c: &Ctx) -> Vec<Value> {
                     );
                 }
             }
+            None if f.group_series => out.extend(latest_series(lib, c)),
             None => out.extend(
                 lib.items(Kind::Episode)
                     .iter()
@@ -546,6 +585,48 @@ pub fn query(lib: &Library, f: &Filter, c: &Ctx) -> Vec<Value> {
         );
     }
     filter_rest(out, f)
+}
+
+/// One `(show, newest added, new unplayed episodes)` per show; "new" = added within [`NEW_WINDOW`] of the newest.
+fn group_latest(eps: impl Iterator<Item = (String, u64, bool)>) -> Vec<(String, u64, u32)> {
+    let mut all: HashMap<String, Vec<(u64, bool)>> = HashMap::new();
+    for (show, added, played) in eps {
+        all.entry(show).or_default().push((added, played));
+    }
+    all.into_iter()
+        .map(|(show, v)| {
+            let newest = v.iter().map(|e| e.0).max().unwrap_or(0);
+            let n = v
+                .iter()
+                .filter(|(a, p)| !p && a + NEW_WINDOW >= newest)
+                .count();
+            (show, newest, n as u32)
+        })
+        .collect()
+}
+
+const NEW_WINDOW: u64 = 3 * 86_400;
+
+/// The shows with new episodes as Series DTOs (`DateCreated` = newest episode, `UserData.UnplayedItemCount` = how many arrived).
+fn latest_series(lib: &Library, c: &Ctx) -> Vec<Value> {
+    let by_show: HashMap<String, Series> = lib
+        .series()
+        .into_iter()
+        .map(|s| (s.show.clone(), s))
+        .collect();
+    let eps = lib.items(Kind::Episode);
+    let g = group_latest(
+        eps.iter()
+            .filter_map(|v| Some((v.show.clone()?, v.added, lib.state(v.id).played))),
+    );
+    g.into_iter()
+        .filter_map(|(show, added, n)| {
+            let mut d = series_dto(by_show.get(&show)?, c);
+            d["DateCreated"] = iso(added).into();
+            d["UserData"]["UnplayedItemCount"] = n.into();
+            Some(d)
+        })
+        .collect()
 }
 
 fn filter_rest(v: Vec<Value>, f: &Filter) -> Vec<Value> {
@@ -691,6 +772,26 @@ mod tests {
         for bad in ["", "x", "view:1:other", "a:b", "series:x:y"] {
             assert!(parse_member(bad).is_none(), "{bad}");
         }
+    }
+
+    #[test]
+    fn latest_groups_episodes_by_show() {
+        let day = 86_400;
+        let g = group_latest(
+            [
+                ("A", 10 * day, false),
+                ("A", 10 * day + 5, false),
+                ("A", 2 * day, false), // old: not "new"
+                ("A", 10 * day, true), // played
+                ("B", 20 * day, false),
+            ]
+            .into_iter()
+            .map(|(s, a, p)| (s.to_string(), a, p)),
+        );
+        let get = |s: &str| g.iter().find(|x| x.0 == s).cloned().unwrap();
+        assert_eq!(g.len(), 2);
+        assert_eq!(get("A"), ("A".into(), 10 * day + 5, 2));
+        assert_eq!(get("B").2, 1);
     }
 
     #[test]
