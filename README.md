@@ -1,8 +1,6 @@
-<p align="center"><img src="packaging/nocturne.svg" alt="NOCTURNE" width="96"></p>
+<h1 align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="brand/svg/lockup-horizontal-negative.svg"><img src="brand/svg/lockup-horizontal-positive.svg" alt="NOCTURNE" width="360"></picture></h1>
 
-<h1 align="center">NOCTURNE</h1>
-
-<p align="center"><strong>Your media. Your night.</strong></p>
+<p align="center"><strong>YOUR MEDIA. YOUR NIGHT.</strong></p>
 
 <p align="center">A native media center written in Rust, in two parts: a desktop app where local folders and any number of Jellyfin and NOCTURNE servers appear as one library, with video inside the app window, and a headless server that manages, downloads and serves your library.</p>
 
