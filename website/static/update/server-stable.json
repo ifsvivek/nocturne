@@ -1,13 +1,13 @@
 {
-  "version": "0.8.1",
+  "version": "0.8.2",
   "date": "2026-12-22",
-  "notes_url": "https://github.com/ifsvivek/nocturne/releases/tag/server-v0.8.1",
+  "notes_url": "https://github.com/ifsvivek/nocturne/releases/tag/server-v0.8.2",
   "platforms": {
     "linux-x86_64": {
-      "url": "https://github.com/ifsvivek/nocturne/releases/download/server-v0.8.1/nocturne-server-0.8.1-x86_64-linux.tar.gz",
-      "size": 9949182,
-      "sha256": "d7b214b8586bf0feb3ed782ffca823701d0784f9f7b6160e67dada381e15869a",
-      "signature": "Anj1xOqACEkdNR8IhaS7n/OUHZtGtPjeEl0yExT96B0zKEI90lVUn4LC3X4BoKsDE9ymPIhyGiV9EpMgWALWCQ=="
+      "url": "https://github.com/ifsvivek/nocturne/releases/download/server-v0.8.2/nocturne-server-0.8.2-x86_64-linux.tar.gz",
+      "size": 10024009,
+      "sha256": "bfe59117d0a519a5009ba18312cbe0108d03408718fc32ed04ade96310ec6af8",
+      "signature": "ompee86UuUMLKulK91gfsiFJ/9YNSygv6h/QT0GsG8STsUJenWJliNwt+pLj3gqa6AQhq8rRfb3F1fF3svJAAA=="
     }
   }
 }
