@@ -1,5 +1,5 @@
 <script>
-  import { VERSION, shipped, serverShipped } from "#lib/site.js";
+  import { DIRECT, VERSION, shipped, serverShipped } from "#lib/site.js";
   // From docs/ROADMAP.md and FEATURES.md: what 0.5.x does not do, and where it is still rough. Revisit at every release.
   const missing = [
     shipped("0.6.0")
@@ -15,7 +15,8 @@
       "No built-in Usenet downloader: Newznab results are found but not grabbed",
       ...(serverShipped("0.8.0") ? [] : ["Several users with their own rights: the server has one administrator account for now"]),
     ] : []),
-    ...(serverShipped("0.8.0") ? [
+    ...(DIRECT ? ["Converting files for a device that cannot play them: the server sends every file as it is"] : []),
+    ...(serverShipped("0.8.0") && !DIRECT ? [
       "Hardware decoding for transcodes: only encoding can use the graphics card, and that is opt-in",
       "Text subtitles burned into the picture: they are always sent as separate files, which every app tried shows",
       "Converting music: songs play as they are",
@@ -52,7 +53,7 @@
       "The library manager was tested end to end with stand-ins for indexers and torrents, not yet against a long-running real setup.",
     ] : []),
     ...(serverShipped("0.8.0") ? [
-      "Dolby Vision profile 5 files are converted as if they were HDR10, so their colours come out wrong.",
+      ...(DIRECT ? [] : ["Dolby Vision profile 5 files are converted as if they were HDR10, so their colours come out wrong."]),
       "The official phone apps were tried through the Jellyfin web client they load, in a browser, not yet on every phone and TV.",
       "Pictures are public by id, as on a Jellyfin server, and search hints and Next Up of a user with an age limit are not filtered yet.",
     ] : []),

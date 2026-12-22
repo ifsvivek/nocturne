@@ -34,8 +34,9 @@
         <a class="text-ink-2 no-underline hover:text-accent-ink" href={REPO} rel="noopener">Source</a>
         <a class="text-ink-2 no-underline hover:text-accent-ink" href="{REPO}/tree/main/docs" rel="noopener">Documentation</a>
       {/if}
+      <a class="text-ink-2 no-underline hover:text-accent-ink" href="/features">Features</a>
       <a class="text-ink-2 no-underline hover:text-accent-ink" href="/#faq">FAQ</a>
-      <a class="text-ink-2 no-underline hover:text-accent-ink" href="/#limits">Limitations</a>
+      <a class="text-ink-2 no-underline hover:text-accent-ink" href="/features#limits">Limitations</a>
       <a class="text-ink-2 no-underline hover:text-accent-ink" href="/privacy">Privacy</a>
     </nav>
 
@@ -47,7 +48,8 @@
     </div>
 
     <div class="mx-auto mt-12 grid max-w-[72ch] gap-2 text-[0.8rem] text-ink-3">
-      <p class="m-0">NOCTURNE is an independent, unofficial project, not affiliated with or endorsed by Jellyfin. Other names belong to their owners. Screenshots show a generated demo library.</p>
+      <p class="m-0">NOCTURNE is an independent, unofficial project, not affiliated with or endorsed by Jellyfin. Other names belong to their owners. The films and shows here are invented: screenshots show a generated demo library, posters are drawn in code.</p>
+      <p class="m-0">This product uses the TMDB API but is not endorsed or certified by TMDB. TV data from TVmaze.com, licensed CC BY-SA 4.0. Trakt is a trademark of Trakt, Inc. NOCTURNE uses the Trakt API but is not affiliated with or endorsed by Trakt.</p>
       <p class="m-0">Free software under the GNU General Public License, version 3 or (at your option) any later version (GPL-3.0-or-later), with no warranty. Inter is under the SIL Open Font License.</p>
       <p class="m-0">Copyright (C) 2026 ifsvivek</p>
     </div>

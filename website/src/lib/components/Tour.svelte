@@ -1,7 +1,7 @@
 <script>
   import Shot from "./Shot.svelte";
   import Next from "./Next.svelte";
-  import { shipped, serverShipped } from "#lib/site.js";
+  import { APP_DIRECT, DIRECT, shipped, serverShipped } from "#lib/site.js";
   // 0.5.2 copy is not marked ahead of time: it shows only once VERSION reaches 0.5.2 and replaces the 0.5 copy it outdates.
   const v052 = shipped("0.5.2");
   // 0.6.0 copy (player choice, Calendar, Requests, links, themes gallery) is gated the same way and text only until its captures exist.
@@ -29,7 +29,7 @@
     "Speed and picture controls",
     "Chapters and trickplay thumbnails on the seek bar",
     "Skip intro and credits, next-episode autoplay, queue",
-    "Quality choice with transcode fallback",
+    APP_DIRECT ? "The original file, always: no transcode, no quality menu" : "Quality choice with transcode fallback",
     "Mini player, stats overlay, MPRIS media keys",
     ["Local files play through the same player, with their own resume points", "0.3.0"],
     ["Watch together (SyncPlay) on a Jellyfin server", "0.3.0"],
@@ -104,7 +104,7 @@
   // Scenes 15 and 16, shown from server 0.8.0: [title, text].
   const standalone = [
     ["No Jellyfin needed", "Point the server at the folders you already have. It scans them read-only, matches each film and show by its .nfo ids or by name and year, and fills in details, posters, backdrops, logos, cast and episode stills. Your files stay where they are, untouched."],
-    ["Plays on everything", "Each device says what it can play. What it can, plays as it is; what it cannot is converted on the fly with ffmpeg: HDR tone-mapped to SDR, another audio track, picture subtitles burned in, seeking anywhere. Hardware encoding is there if you switch it on."],
+    DIRECT ? ["Plays the original", "Every device gets the file as it is, with seeking anywhere and text subtitles beside it. Nothing is ever converted: a device that cannot decode a file cannot play it."] : ["Plays on everything", "Each device says what it can play. What it can, plays as it is; what it cannot is converted on the fly with ffmpeg: HDR tone-mapped to SDR, another audio track, picture subtitles burned in, seeking anywhere. Hardware encoding is there if you switch it on."],
     ["Your phone apps work", "The official Jellyfin apps on phones and TVs sign in to the server as if it were a Jellyfin server. It brings the web client they need from your system's jellyfin-web package or a one-click download, so no Jellyfin has to run anywhere."],
     ["The app on your desktop", "Pick A NOCTURNE server when NOCTURNE first starts. The server on the same computer is found at once, others by address or on the network, and its library appears as Media from that server."],
   ];
@@ -126,7 +126,7 @@
 
 <!-- Ten scenes (an eleventh from 0.6.0, a twelfth from 0.7.0, the thirteenth and fourteenth from 0.7.5, the fifteenth and sixteenth from server 0.8.0). The first is the story (many sources, one library); the others are large stills from the app with
      their copy set as a subtitle. 0.4 and 0.5 stills are 3840x2160 headless captures (see README). -->
-<div id="tour">
+<div id="tour" class="pt-[clamp(60px,8vw,120px)]">
   <section class="pb-[clamp(110px,14vw,220px)]" aria-labelledby="s0">
     <header class="reveal wrap mb-[clamp(32px,4vw,56px)] text-center"><span class="role">Scene 1</span><h2 id="s0" class="scene-title">One library</h2><Next class="mt-5 ml-0" /></header>
     <!-- Sources run as beams into one slit of light (the startup screen's moonlight), and leave as one line: the library. -->

@@ -1,10 +1,10 @@
 <script>
-  import { RELEASED, REPO, UI, shot } from "#lib/site.js";
+  import { UI, shot } from "#lib/site.js";
   import Next from "./Next.svelte";
   const s = shot("playback");
 </script>
 
-<!-- The opening: black letterbox bars, and between them the app playing a film. -->
+<!-- The features page opens on the app playing a film, between two black letterbox bars. -->
 <section class="grid min-h-[100svh] grid-rows-[auto_minmax(52svh,1fr)_auto] bg-frame">
   <div class="h-[clamp(64px,11vh,104px)]"></div>
   <div class="screen always-dark relative overflow-hidden">
@@ -12,21 +12,13 @@
     <div class="absolute inset-0 hero-scrim" aria-hidden="true"></div>
     <div class="relative grid h-full place-items-center px-5 py-16 text-center">
       <div>
-        <h1 class="title-in m-0 text-[clamp(3rem,1rem+11vw,12rem)] font-extrabold leading-[0.95] tracking-[-0.035em] text-ink">NOCTURNE<span class="sr-only">: a native cinematic media center for Linux</span></h1>
-        <p class="fade-in m-0 mt-6 text-[clamp(0.8rem,0.7rem+0.45vw,1.15rem)] font-medium tracking-[0.13em] text-ink">YOUR MEDIA. YOUR NIGHT.</p>
+        <h1 class="title-in display m-0 text-ink">Every feature, scene by scene</h1>
+        <p class="fade-in m-0 mt-6 text-[1.1rem] text-ink-2">Real captures of a generated demo library, and what each version brought.</p>
       </div>
     </div>
   </div>
-  <div class="wrap fade-in flex flex-wrap items-center justify-between gap-x-10 gap-y-5 py-[clamp(20px,4vh,40px)]">
-    <p class="m-0 max-w-[50ch] text-ink-2">A native media center for Linux. Local folders and Jellyfin servers in one cinematic library, read-only until you allow it. <Next /></p>
-    <div class="flex flex-wrap gap-3">
-      {#if RELEASED}
-        <a class="btn" href="/repo">Download</a>
-        <a class="btn btn-ghost" href={REPO} rel="noopener">Source</a>
-      {:else}
-        <a class="btn" href="#tour">Watch the tour</a>
-      {/if}
-    </div>
+  <div class="wrap fade-in py-[clamp(20px,4vh,40px)]">
+    <p class="m-0 max-w-[60ch] text-ink-2">A native media center for Linux. Local folders and Jellyfin servers in one cinematic library, read-only until you allow it. <Next /></p>
   </div>
 </section>
 
