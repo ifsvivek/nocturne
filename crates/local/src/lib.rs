@@ -426,6 +426,22 @@ pub struct Series {
     pub episodes: usize,
     pub details_from: Option<&'static str>,
     pub people: Vec<Person>,
+    /// `tvshow.nfo` as written (what [`Library::series_nfo`] looks up).
+    pub meta: Option<Meta>,
+}
+
+thread_local! {
+    static WALKS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+fn note_walk() {
+    WALKS.set(WALKS.get() + 1);
+}
+
+/// How often this thread walked a whole library, for tests that a list does not do so once per item.
+#[doc(hidden)]
+pub fn walks() -> u64 {
+    WALKS.get()
 }
 
 pub fn now_secs() -> u64 {
@@ -592,7 +608,16 @@ impl Library {
     // ---- views -------------------------------------------------------------------------------------------
 
     fn item(&self, id: LocalId) -> Option<&Item> {
-        self.index.items.iter().find(|i| i.id == id)
+        let v = &self.index.items;
+        // Ids are handed out in order and the list keeps it; the walk is for an index file somebody reordered.
+        if let Ok(i) = v.binary_search_by_key(&id, |i| i.id) {
+            return Some(&v[i]);
+        }
+        if v.is_sorted_by_key(|i| i.id) {
+            return None;
+        }
+        note_walk();
+        v.iter().find(|i| i.id == id)
     }
 
     fn in_roots(&self, it: &Item) -> bool {
@@ -857,6 +882,7 @@ impl Library {
 
     /// [`Library::views`] with their records. Copies of one episode (same show, season and episode, e.g. two release groups) are one entry: the best version, by resolution, then size.
     fn live(&self) -> Vec<(View, &Item)> {
+        note_walk();
         let all: Vec<(View, &Item)> = self
             .index
             .items
@@ -967,7 +993,8 @@ impl Library {
                     let d = naming::show_dir(&it.path)?;
                     self.index.shows.iter().find(|s| s.dir == d)
                 });
-                let meta = info.and_then(|s| s.meta.clone()).unwrap_or_default();
+                let nfo = info.and_then(|s| s.meta.clone());
+                let meta = nfo.clone().unwrap_or_default();
                 let first = &eps[0].0;
                 let om = first
                     .show
@@ -1018,6 +1045,7 @@ impl Library {
                     episodes: eps.len(),
                     details_from: om.map(|m| online::provider_label(&m.provider)),
                     people: om.map(|m| m.people.clone()).unwrap_or_default(),
+                    meta: nfo,
                 }
             })
             .collect();
@@ -1127,7 +1155,7 @@ impl Library {
 
     /// What the item's own `.nfo` said, before any layering (people, studios, dates, ratings, ...).
     pub fn nfo(&self, id: LocalId) -> Option<&Meta> {
-        self.index.items.iter().find(|i| i.id == id)?.nfo.as_ref()
+        self.item(id)?.nfo.as_ref()
     }
 
     fn show_info(&self, show: &str) -> Option<&ShowInfo> {
