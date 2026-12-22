@@ -108,7 +108,8 @@ impl Module for Library {
             *self.stop.lock().unwrap() = Some(tx);
             *sh.ext::<LibSlot>().0.write().unwrap() = Some(self.engine.clone());
             *sh.ext::<crate::api::JobSlot>().0.lock().unwrap() = self.engine.jobs(sh);
-            self.engine.spawn_loops(sh, rx);
+            self.engine.spawn_loops(sh, rx.clone());
+            spawn_change_checks(sh, self.engine.clone(), rx);
             Ok(())
         })
     }
@@ -132,8 +133,55 @@ fn eng(sh: &Shared) -> Result<Arc<Engine>, ApiErr> {
     sh.ext::<LibSlot>().get()
 }
 
-async fn libraries(State(sh): State<Shared>) -> ApiResult<Vec<Lib>> {
-    Ok(Json(sh.db.all()?))
+/// How often the folders are looked at (names and times of the directories only); a scan follows only when something changed.
+const CHECK_EVERY: std::time::Duration = std::time::Duration::from_secs(600);
+
+/// At start and then every [`CHECK_EVERY`]: each library whose folder changed since its last complete scan is scanned. The full `library_scan` job (every 6 h) still catches what a directory time cannot, such as a file replaced in place.
+fn spawn_change_checks(sh: &Shared, e: Arc<Engine>, mut stop: tokio::sync::watch::Receiver<bool>) {
+    let sh = sh.clone();
+    tokio::spawn(async move {
+        loop {
+            for l in sh.db.all::<Lib>().unwrap_or_default() {
+                if let Err(err) = scan_if_needed(&sh, &e, l.id, false).await {
+                    crate::slog!("scan of library {}: {err}", l.id);
+                }
+            }
+            tokio::select! {
+                () = tokio::time::sleep(CHECK_EVERY) => {}
+                _ = stop.wait_for(|s| *s) => return,
+                () = sh.stopped() => return,
+            }
+        }
+    });
+}
+
+/// Scan a library as the `library_scan` job unless the cheap check says nothing changed: then nothing runs and the job's last run stays what it was (the full scan stays due every 6 hours). `asked`: the user pressed Scan.
+async fn scan_if_needed(sh: &Shared, e: &Arc<Engine>, id: u64, asked: bool) -> Result<(), String> {
+    if e.needs_scan(sh, id, asked).await? {
+        e.scan_tracked(sh, id).await?;
+    } else if asked {
+        sh.module_event(
+            "library",
+            "scan",
+            serde_json::json!({"phase": "done", "summary": {"library": id, "unchanged": true}}),
+        );
+    }
+    Ok(())
+}
+
+/// The libraries, each with `offline`: its folder could not be read at the last scan (unmounted?), so its titles were left alone.
+async fn libraries(State(sh): State<Shared>) -> ApiResult<Vec<Value>> {
+    let all: Vec<Lib> = sh.db.all()?;
+    Ok(Json(
+        all.into_iter()
+            .map(|l| {
+                let off = crate::scan::is_offline(&sh, l.id);
+                let mut v = serde_json::to_value(&l).unwrap_or(Value::Null);
+                v["offline"] = off.into();
+                v
+            })
+            .collect(),
+    ))
 }
 
 /// A new library (or a moved one) is scanned for what is already in its folder.
@@ -141,7 +189,7 @@ async fn add_library(State(sh): State<Shared>, Json(mut l): Json<Lib>) -> ApiRes
     l.id = 0;
     no_overlap(&sh, &l)?;
     let id = Engine::save_library(&sh, l)?;
-    start_scan(&sh, id)?;
+    start_scan(&sh, id, false)?;
     saved(id)
 }
 
@@ -174,7 +222,7 @@ async fn put_library(
     let root = l.root.clone();
     let id = Engine::save_library(&sh, l)?;
     if old.as_ref() != Some(&root) {
-        start_scan(&sh, id)?;
+        start_scan(&sh, id, false)?;
     }
     crate::modules::gateway::libraries_changed(&sh).await;
     saved(id)
@@ -196,13 +244,18 @@ async fn delete_library(State(sh): State<Shared>, Path(id): Path<u64>) -> ApiRes
     ok()
 }
 
-/// Scan in the background; progress and the result come as `library` / `scan` module events.
-fn start_scan(sh: &Shared, id: u64) -> Result<(), ApiErr> {
+/// Scan in the background; progress and the result come as `library` / `scan` module events. `check`: skip it when the folder looks unchanged and nothing waits to be matched.
+fn start_scan(sh: &Shared, id: u64, check: bool) -> Result<(), ApiErr> {
     let e = eng(sh)?;
     sh.db.get::<Lib>(id)?.ok_or_else(ApiErr::not_found)?;
     let sh = sh.clone();
     tokio::spawn(async move {
-        if let Err(err) = e.scan_tracked(&sh, id).await {
+        let r = if check {
+            scan_if_needed(&sh, &e, id, true).await
+        } else {
+            e.scan_tracked(&sh, id).await.map(|_| ())
+        };
+        if let Err(err) = r {
             crate::slog!("scan of library {id}: {err}");
         }
     });
@@ -210,7 +263,7 @@ fn start_scan(sh: &Shared, id: u64) -> Result<(), ApiErr> {
 }
 
 async fn scan_library(State(sh): State<Shared>, Path(id): Path<u64>) -> ApiResult<Value> {
-    start_scan(&sh, id)?;
+    start_scan(&sh, id, true)?;
     ok()
 }
 
