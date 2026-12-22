@@ -223,7 +223,7 @@ mod tests {
         assert!(g.accounts["b"].prefs.is_empty() && !g.accounts.contains_key("legacy"));
         assert_eq!(g.accounts["b"].config.as_ref().unwrap()["SubtitleMode"], "Always");
         let mut f = g;
-        for i in 0..MAX_ENTRIES {
+        for i in 0..MAX_ENTRIES - 1 {
             f.put_pref("a", format!("id{i}|"), json!({})).unwrap();
         }
         assert_eq!(

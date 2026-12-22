@@ -34,6 +34,12 @@ pub struct UserRec {
     /// "Allow unrated items" (movies and series without a known age rating); `None`: the default of [`UserRec::allows_unrated`].
     #[serde(default)]
     pub allow_unrated: Option<bool>,
+    /// Tags that hide titles from them in Jellyfin apps (the `.nfo` tags of local items), lower case.
+    #[serde(default)]
+    pub blocked_tags: Vec<String>,
+    /// When not empty: only titles with one of these tags (see [`crate::auth::clean_tags`]).
+    #[serde(default)]
+    pub allowed_tags: Vec<String>,
     /// Requests per 7 days; `None` = no limit.
     #[serde(default)]
     pub request_quota: Option<u32>,
@@ -59,6 +65,18 @@ impl UserRec {
     pub fn owner(&self) -> bool {
         self.roles().iter().any(|r| r == crate::perm::OWNER)
     }
+}
+
+/// A tag list as stored: trimmed, lower case, no duplicates, at most 100 of at most 64 characters.
+pub fn clean_tags(tags: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    for t in tags {
+        let t = t.trim().to_lowercase();
+        if !t.is_empty() && t.chars().count() <= 64 && !out.contains(&t) && out.len() < 100 {
+            out.push(t);
+        }
+    }
+    out
 }
 
 /// Which libraries a user sees through the gateway: everything, or the listed library-manager folders, Jellyfin sources (ids of the `sources` module) and gateway folders (`[gateway] local` ids).
@@ -300,6 +318,8 @@ pub async fn create_user(sh: &Shared, name: &str, pw: &str, roles: Vec<String>) 
         access: LibAccess::default(),
         max_age: None,
         allow_unrated: None,
+        blocked_tags: vec![],
+        allowed_tags: vec![],
         request_quota: None,
         last_login: 0,
     };

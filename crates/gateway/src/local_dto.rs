@@ -510,6 +510,7 @@ fn file_dto(e: &Env, v: &View, full: bool) -> Value {
         let sid = c.gid(&sm).to_string();
         m.insert("SeriesId".into(), sid.clone().into());
         if let Some(s) = e.show(show) {
+            inherit_tags(&mut m, s);
             parent_art(&mut m, s, &sid);
             show_art = Some(&s.art);
             if let Some(n) = s
@@ -696,6 +697,13 @@ fn streams(p: Option<&nocturne_local::Probe>) -> Vec<Value> {
         .collect()
 }
 
+/// The show's `.nfo` tags on a season or episode, for `policy::allowed` only (a blocked show hides its episodes too); `items::finish` removes the field before a client sees it.
+fn inherit_tags(m: &mut Map<String, Value>, s: &Series) {
+    if let Some(meta) = s.meta.as_ref().filter(|m| !m.tags.is_empty()) {
+        m.insert("_SeriesTags".into(), json!(meta.tags));
+    }
+}
+
 /// A show. `full`: the whole cast.
 fn series_dto(e: &Env, s: &Series, full: bool) -> Value {
     let c = e.c;
@@ -822,6 +830,9 @@ fn season_dto(e: &Env, show: &str, n: u32) -> Value {
         m.insert("OfficialRating".into(), r.clone().into());
     }
     meta_fields(&mut m, &nfo, c);
+    if let Some(s) = e.show(show) {
+        inherit_tags(&mut m, s);
+    }
     // Seasons sort by number, however they are named.
     m.insert("SortName".into(), format!("{n:04}").into());
     if let Some(r) = row.filter(|r| r.added > 0) {

@@ -362,6 +362,8 @@ pub fn account_of(roles: &[auth::RoleRec], u: &auth::UserRec) -> Option<Account>
         sources,
         max_age: u.max_age,
         allow_unrated: u.allows_unrated(),
+        blocked_tags: u.blocked_tags.clone(),
+        allowed_tags: u.allowed_tags.clone(),
         shared: p.has(Perm::MediaSharedHistory),
     })
 }
@@ -476,6 +478,8 @@ fn migrate_account(sh: &Shared, gw: &GwState, had_account: bool) {
             access: auth::LibAccess::default(),
             max_age: None,
             allow_unrated: None,
+            blocked_tags: vec![],
+            allowed_tags: vec![],
             request_quota: None,
             last_login: 0,
         };

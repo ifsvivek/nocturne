@@ -532,6 +532,24 @@ async fn invites_let_someone_choose_their_own_password_once() {
     };
     assert_eq!(unrated(json!({"allow_unrated": true})).await, true);
     assert_eq!(unrated(json!({"allow_unrated": null})).await, false);
+    // Blocked and allowed tags: stored trimmed, lower case, without duplicates; absent leaves the list alone.
+    let (c, v) = s
+        .as_(
+            &s.owner,
+            "PUT",
+            &format!("/users/{kid_id}"),
+            Some(json!({"blocked_tags": [" Gore ", "gore", "", "Horror"], "allowed_tags": ["Family"]})),
+        )
+        .await;
+    assert_eq!(c, 200, "{v}");
+    let (_, u) = s.as_(&s.owner, "GET", &format!("/users/{kid_id}"), None).await;
+    assert_eq!(
+        (u["blocked_tags"].clone(), u["allowed_tags"].clone()),
+        (json!(["gore", "horror"]), json!(["family"]))
+    );
+    assert_eq!(unrated(json!({"max_age": 10})).await, false);
+    let (_, u) = s.as_(&s.owner, "GET", &format!("/users/{kid_id}"), None).await;
+    assert_eq!(u["blocked_tags"], json!(["gore", "horror"]));
     let (_, users) = s.as_(&s.owner, "GET", "/users", None).await;
     assert!(
         users

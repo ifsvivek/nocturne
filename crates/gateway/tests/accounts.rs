@@ -517,3 +517,193 @@ async fn resume_lists_each_local_item_once() {
     check(3, "ids learned").await;
     g.st.stop();
 }
+
+/// Display preferences and the user configuration are the signed-in account's own: another user id in the path changes nothing of theirs.
+#[tokio::test]
+async fn display_preferences_and_configuration_are_per_account() {
+    let g = start().await;
+    let (_, ta) = g.login("alice", "a1").await;
+    let (_, tb) = g.login("bob", "b1").await;
+    let (code, _) = g
+        .call(
+            "POST",
+            &ta,
+            "/DisplayPreferences/usersettings?client=emby",
+            Some(json!({"SortBy": "DateCreated", "CustomPrefs": {"x": "alice"}})),
+        )
+        .await;
+    assert_eq!(code, 204);
+    let (_, bob_sees) = g
+        .call("GET", &tb, "/DisplayPreferences/usersettings?client=emby", None)
+        .await;
+    assert_eq!(bob_sees["SortBy"], "SortName", "bob has his own, still the default");
+    let (_, alice_sees) = g
+        .call("GET", &ta, "/DisplayPreferences/usersettings?client=emby&userId=bob", None)
+        .await;
+    assert_eq!(alice_sees["CustomPrefs"]["x"], "alice");
+    // Bob names alice in the path: it is still his own record that changes.
+    let (code, _) = g
+        .call(
+            "POST",
+            &tb,
+            &format!("/Users/{}/Configuration", alice_id()),
+            Some(json!({"SubtitleMode": "Always", "SubtitleLanguagePreference": "fre"})),
+        )
+        .await;
+    assert_eq!(code, 204);
+    let (_, bob) = g.call("GET", &tb, "/Users/Me", None).await;
+    let (_, alice) = g.call("GET", &ta, "/Users/Me", None).await;
+    assert_eq!(bob["Configuration"]["SubtitleMode"], "Always");
+    assert_eq!(bob["Configuration"]["SubtitleLanguagePreference"], "fre");
+    assert_eq!(alice["Configuration"]["SubtitleMode"], "Default");
+    let (code, _) = g
+        .call(
+            "POST",
+            &ta,
+            "/DisplayPreferences/usersettings?client=emby",
+            Some(json!({"CustomPrefs": {"big": "x".repeat(70_000)}})),
+        )
+        .await;
+    assert_eq!(code, 413, "an entry is capped");
+    g.st.stop();
+}
+
+/// Blocked tags hide a title (and a show's seasons and episodes) from lists, details, search and the file itself; a list of allowed tags hides every title without one. Views and the like are not titles.
+#[tokio::test]
+async fn tags_hide_local_titles_everywhere() {
+    let boss_id = "c".repeat(32);
+    let kid = Account {
+        blocked_tags: vec!["gore".into()],
+        ..account(&alice_id(), "kid", false)
+    };
+    let pick = Account {
+        allowed_tags: vec!["family".into()],
+        ..account(&bob_id(), "pick", false)
+    };
+    let g = start_with(vec![kid, pick, account(&boss_id, "boss", true)]).await;
+    let media = g._d.path().join("media");
+    let put = |dir: std::path::PathBuf, file: &str, nfo: Option<(&str, &str)>| {
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(file), file).unwrap();
+        if let Some((name, xml)) = nfo {
+            std::fs::write(dir.join(name), xml).unwrap();
+        }
+    };
+    put(
+        media.join("Scary (2001)"),
+        "Scary (2001).mkv",
+        Some(("Scary (2001).nfo", "<movie><title>Scary</title><tag>Gore</tag></movie>")),
+    );
+    put(
+        media.join("Cosy (2002)"),
+        "Cosy (2002).mkv",
+        Some(("Cosy (2002).nfo", "<movie><title>Cosy</title><tag>family</tag></movie>")),
+    );
+    put(media.join("Plain (2003)"), "Plain (2003).mkv", None);
+    for (show, tag) in [("Grim Show", "gore"), ("Nice Show", "FAMILY")] {
+        let d = media.join(show);
+        put(
+            d.clone(),
+            "tvshow.nfo",
+            None,
+        );
+        std::fs::write(
+            d.join("tvshow.nfo"),
+            format!("<tvshow><title>{show}</title><tag>{tag}</tag></tvshow>"),
+        )
+        .unwrap();
+        put(d.join("Season 1"), &format!("{show} - S01E01.mkv"), None);
+    }
+    let index = g._d.path().join("index");
+    nocturne_local::Library::open(&index)
+        .unwrap()
+        .scan(
+            std::slice::from_ref(&media),
+            &std::sync::atomic::AtomicBool::new(false),
+            |_| {},
+        )
+        .unwrap();
+    g.st.set_upstreams(vec![Upstream {
+        id: SourceId(3),
+        label: "Local".into(),
+        kind: UpKind::Local {
+            roots: vec![media],
+            index: Some(index),
+        },
+        state: UpState::Ready,
+    }]);
+    let list = async |who: &str| -> (String, Vec<Value>) {
+        let (_, tok) = g.login(who, who).await;
+        let (code, v) = g
+            .call(
+                "GET",
+                &tok,
+                "/Items?Recursive=true&IncludeItemTypes=Movie,Series,Season,Episode",
+                None,
+            )
+            .await;
+        assert_eq!(code, 200, "{v}");
+        (tok, v["Items"].as_array().unwrap().clone())
+    };
+    let count = |items: &[Value], t: &str| items.iter().filter(|i| i["Type"] == t).count();
+    let (boss, all) = list("boss").await;
+    // movies, shows, seasons, episodes
+    assert_eq!(
+        [("Movie", 3), ("Series", 2), ("Season", 2), ("Episode", 2)].map(|(t, n)| count(&all, t) == n),
+        [true; 4],
+        "{all:?}"
+    );
+    let (kid, items) = list("kid").await;
+    assert_eq!(
+        [count(&items, "Movie"), count(&items, "Series"), count(&items, "Season"), count(&items, "Episode")],
+        [2, 1, 1, 1],
+        "the blocked movie and the whole blocked show are gone"
+    );
+    let (pick, items) = list("pick").await;
+    assert_eq!(
+        [count(&items, "Movie"), count(&items, "Series"), count(&items, "Season"), count(&items, "Episode")],
+        [1, 1, 1, 1],
+        "only family titles, and the family show's children"
+    );
+    // The blocked ones are reachable by id only for the boss.
+    let id_of = |name: &str| {
+        all.iter()
+            .find(|i| i["Name"] == name)
+            .unwrap_or_else(|| panic!("{name}"))["Id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let grim_ep = all
+        .iter()
+        .find(|i| i["Type"] == "Episode" && i["SeriesName"] == "Grim Show")
+        .unwrap()["Id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let (scary, plain) = (id_of("Scary"), id_of("Plain"));
+    for (what, id) in [("movie", &scary), ("episode of a blocked show", &grim_ep)] {
+        for path in [
+            format!("/Items/{id}"),
+            format!("/Users/{}/Items/{id}", alice_id()),
+            format!("/Videos/{id}/stream"),
+            format!("/Items/{id}/Download"),
+        ] {
+            assert_eq!(g.call("GET", &kid, &path, None).await.0, 404, "{what} {path}");
+            assert_eq!(g.call("GET", &boss, &path, None).await.0, 200, "boss {what} {path}");
+        }
+    }
+    assert_eq!(g.call("GET", &pick, &format!("/Items/{plain}"), None).await.0, 404);
+    assert_eq!(g.call("GET", &kid, &format!("/Items/{plain}"), None).await.0, 200);
+    let (_, hints) = g.call("GET", &kid, "/Search/Hints?SearchTerm=Scary", None).await;
+    assert_eq!(hints["SearchHints"].as_array().unwrap().len(), 0);
+    let (_, hints) = g.call("GET", &boss, "/Search/Hints?SearchTerm=Scary", None).await;
+    assert_eq!(hints["SearchHints"].as_array().unwrap().len(), 1);
+    // Folders are not titles: the allowed list leaves the views alone; the field of the show's tags never reaches a client.
+    let (_, views) = g.call("GET", &pick, "/UserViews", None).await;
+    assert!(!views["Items"].as_array().unwrap().is_empty(), "{views}");
+    assert!(!all.iter().any(|i| i.get("_SeriesTags").is_some()));
+    let (_, me) = g.call("GET", &kid, "/Users/Me", None).await;
+    assert_eq!(me["Policy"]["BlockedTags"], json!(["gore"]));
+    g.st.stop();
+}

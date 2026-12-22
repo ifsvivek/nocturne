@@ -306,6 +306,8 @@ pub struct UserView {
     max_age: Option<u32>,
     /// In effect (the user's choice or the default for their roles and limit).
     allow_unrated: bool,
+    blocked_tags: Vec<String>,
+    allowed_tags: Vec<String>,
     request_quota: Option<u32>,
     /// Sessions, API keys and Jellyfin devices.
     devices: usize,
@@ -327,6 +329,8 @@ fn user_view(sh: &Shared, roles: &[RoleRec], u: &UserRec, devs: &[Device]) -> Us
         access: u.access.clone(),
         max_age: u.max_age,
         allow_unrated: u.allows_unrated(),
+        blocked_tags: u.blocked_tags.clone(),
+        allowed_tags: u.allowed_tags.clone(),
         request_quota: u.request_quota,
         devices: devs.iter().filter(|d| d.user_id == u.id).count(),
         jellyfin_id: {
@@ -424,6 +428,10 @@ struct NewUser {
     #[serde(default)]
     allow_unrated: Option<bool>,
     #[serde(default)]
+    blocked_tags: Vec<String>,
+    #[serde(default)]
+    allowed_tags: Vec<String>,
+    #[serde(default)]
     request_quota: Option<u32>,
 }
 
@@ -444,6 +452,8 @@ async fn create_user(
     u.access = b.access.unwrap_or_default();
     u.max_age = b.max_age;
     u.allow_unrated = b.allow_unrated;
+    u.blocked_tags = auth::clean_tags(&b.blocked_tags);
+    u.allowed_tags = auth::clean_tags(&b.allowed_tags);
     u.request_quota = b.request_quota;
     auth::save_user(&sh, &mut u)?;
     activity::record(
@@ -468,6 +478,8 @@ fn blank() -> UserRec {
         access: LibAccess::default(),
         max_age: None,
         allow_unrated: None,
+        blocked_tags: vec![],
+        allowed_tags: vec![],
         request_quota: None,
         last_login: 0,
     }
@@ -485,6 +497,9 @@ struct UserPatch {
     /// `null` returns to the default for the user's roles and limit.
     #[serde(default, deserialize_with = "some")]
     allow_unrated: Option<Option<bool>>,
+    /// The whole list; absent leaves it.
+    blocked_tags: Option<Vec<String>>,
+    allowed_tags: Option<Vec<String>>,
     #[serde(default, deserialize_with = "some")]
     request_quota: Option<Option<u32>>,
 }
@@ -555,6 +570,17 @@ async fn put_user(
             } else {
                 "unrated items hidden".into()
             });
+        }
+    }
+    for (new, cur, mine, label) in [
+        (&b.blocked_tags, &cur.blocked_tags, &mut u.blocked_tags, "blocked tags"),
+        (&b.allowed_tags, &cur.allowed_tags, &mut u.allowed_tags, "allowed tags"),
+    ] {
+        if let Some(t) = new {
+            *mine = auth::clean_tags(t);
+            if mine != cur {
+                what.push(label.into());
+            }
         }
     }
     if let Some(q) = b.request_quota {
