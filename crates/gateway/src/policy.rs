@@ -29,6 +29,10 @@ pub struct Account {
     pub max_age: Option<u32>,
     /// May see movies and series without a known age rating (on the server: "Allow unrated items", off by default for Restricted / Kids and anyone with a parental limit).
     pub allow_unrated: bool,
+    /// Tags (lower case, from the `.nfo` of local items; a show's reach its seasons and episodes) that hide an item from this account.
+    pub blocked_tags: Vec<String>,
+    /// When not empty: titles (movies, shows, seasons, episodes) with none of these tags are hidden. Views, genres, people and music are not titles.
+    pub allowed_tags: Vec<String>,
     /// Owns the shared watched state: the sources' own (one account per source, the same for every gateway user) and the local libraries' `state.json`. Such an account reads it and writes to it (as WRITES.md allows); everyone else has only their own gateway record. The standalone account and the server's owners.
     pub shared: bool,
 }
@@ -46,6 +50,8 @@ impl Account {
             sources: None,
             max_age: None,
             allow_unrated: true,
+            blocked_tags: vec![],
+            allowed_tags: vec![],
             shared: true,
         }
     }
@@ -124,12 +130,12 @@ pub fn age(rating: &str) -> Option<u32> {
     })
 }
 
-/// May the current account see this item DTO? Rated items within the parental limit; unrated movies and series only with `allow_unrated`. Other unrated items (episodes, seasons, music, folders) pass: an episode or season without a rating of its own inherits nothing here, its series is what is hidden.
+/// May the current account see this item DTO? Rated items within the parental limit; unrated movies and series only with `allow_unrated`; items without a blocked tag, and with an allowed one when the account has such a list. Other unrated items (episodes, seasons, music, folders) pass the rating test: an episode or season without a rating of its own inherits nothing here, its series is what is hidden.
 pub fn allowed(dto: &Value) -> bool {
     let Some(a) = current() else {
         return true;
     };
-    match dto["OfficialRating"].as_str().and_then(age) {
+    let rated = match dto["OfficialRating"].as_str().and_then(age) {
         Some(age) => a.max_age.is_none_or(|m| age <= m),
         None => {
             a.allow_unrated
@@ -138,7 +144,29 @@ pub fn allowed(dto: &Value) -> bool {
                     Some("Movie" | "Series" | "Video" | "MusicVideo")
                 )
         }
+    };
+    rated && tags_ok(&a, dto)
+}
+
+/// The tags test of [`allowed`]: the item's own `Tags` and, for seasons and episodes, `_SeriesTags` (the local DTO's private copy of the show's, removed again by `items::finish`). Case does not matter.
+fn tags_ok(a: &Account, dto: &Value) -> bool {
+    if a.blocked_tags.is_empty() && a.allowed_tags.is_empty() {
+        return true;
     }
+    let tags: Vec<String> = ["Tags", "_SeriesTags"]
+        .iter()
+        .filter_map(|k| dto[*k].as_array())
+        .flatten()
+        .filter_map(|t| t.as_str().map(|t| t.trim().to_lowercase()))
+        .collect();
+    if tags.iter().any(|t| a.blocked_tags.contains(t)) {
+        return false;
+    }
+    let title = matches!(
+        dto["Type"].as_str(),
+        Some("Movie" | "Series" | "Season" | "Episode" | "Video" | "MusicVideo")
+    );
+    !title || a.allowed_tags.is_empty() || tags.iter().any(|t| a.allowed_tags.contains(t))
 }
 
 /// A media request the current account may not make: a download without permission, or an item above their parental limit. `None` = go ahead.
@@ -151,7 +179,11 @@ pub async fn media_denied(st: &State, uri: &Uri) -> Option<Response> {
             "Downloads are not allowed for this user",
         ));
     }
-    if a.max_age.is_none() && a.allow_unrated {
+    if a.max_age.is_none()
+        && a.allow_unrated
+        && a.blocked_tags.is_empty()
+        && a.allowed_tags.is_empty()
+    {
         return None;
     }
     let item = uri.path().split('/').nth(2)?;

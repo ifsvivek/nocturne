@@ -45,6 +45,9 @@ export async function render(view, id) {
   const age = select("max_age", AGES, u.max_age ?? "");
   const unrated = sw("allow_unrated", u.allow_unrated, "Allow unrated items");
   const unratedInput = unrated.querySelector("input");
+  const tagList = (v) => v.split(",").map((t) => t.trim()).filter(Boolean);
+  const blocked = h("input", { type: "text", name: "blocked_tags", value: (u.blocked_tags || []).join(", "), placeholder: "None", spellcheck: "false" });
+  const onlyTags = h("input", { type: "text", name: "allowed_tags", value: (u.allowed_tags || []).join(", "), placeholder: "Everything", spellcheck: "false" });
   const quota = h("input", { type: "number", min: "0", name: "quota", value: u.request_quota ?? "", placeholder: "No limit" });
   const name = h("input", { type: "text", name: "name", value: u.name, maxlength: 64 });
   const save = h("button.btn.primary", { type: "submit", form: "user-form" }, "Save");
@@ -60,6 +63,7 @@ export async function render(view, id) {
         max_age: age.value === "" ? null : Number(age.value),
         // Sent only when changed: otherwise the default (off for Restricted / Kids and with a parental limit) keeps following roles and limit.
         allow_unrated: unratedInput.checked === u.allow_unrated ? undefined : unratedInput.checked,
+        blocked_tags: tagList(blocked.value), allowed_tags: tagList(onlyTags.value),
         request_quota: quota.value === "" ? null : Number(quota.value),
       });
       view.navigate(`/users/${u.id}`, true);
@@ -78,6 +82,8 @@ export async function render(view, id) {
   h("section.card.stack", h("h3", "Limits"),
     h("div.form-grid", field("Parental limit", age, "Titles rated above it are hidden in Jellyfin apps"),
       field("Requests per week", quota, "Empty: no limit")),
+    h("div.form-grid", field("Blocked tags", blocked, "Titles with one of these tags (the .nfo tags of local items, comma separated) are hidden in Jellyfin apps. A show's tags cover its episodes."),
+      field("Only these tags", onlyTags, "When filled, movies and shows without one of these tags are hidden too.")),
     field("Unrated movies and series", unrated, "Titles without a known age rating. Off by default for Restricted / Kids and anyone with a parental limit.")),
   view.savebar(save));
 

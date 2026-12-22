@@ -112,6 +112,10 @@ impl Module for Library {
             .get("/metadata", LibraryManage, metadata)
             .put("/metadata", ServerSettings, put_metadata)
             .post("/metadata/test", ServerSettings, test_metadata)
+            // The user's own OpenSubtitles key and login, for subtitle search and the download job (kept in the keyring, never returned).
+            .get("/subtitles", LibraryManage, crate::subs::state)
+            .put("/subtitles", ServerSettings, crate::subs::put)
+            .post("/subtitles/test", ServerSettings, crate::subs::test)
             .get("/jobs", TasksRun, jobs)
             .post("/jobs/{job}/run", TasksRun, run_job)
     }
@@ -133,6 +137,7 @@ impl Module for Library {
             let (tx, rx) = tokio::sync::watch::channel(false);
             *self.stop.lock().unwrap() = Some(tx);
             self.engine.meta.set_tmdb_key(sh.secrets.get(TMDB_KEY));
+            sh.ext::<crate::subs::Subs>().bind(sh).await;
             *sh.ext::<LibSlot>().0.write().unwrap() = Some(self.engine.clone());
             *sh.ext::<crate::api::JobSlot>().0.lock().unwrap() = self.engine.jobs(sh);
             self.engine.spawn_loops(sh, rx.clone());

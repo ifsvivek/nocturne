@@ -517,3 +517,509 @@ async fn resume_lists_each_local_item_once() {
     check(3, "ids learned").await;
     g.st.stop();
 }
+
+/// Display preferences and the user configuration are the signed-in account's own: another user id in the path changes nothing of theirs.
+#[tokio::test]
+async fn display_preferences_and_configuration_are_per_account() {
+    let g = start().await;
+    let (_, ta) = g.login("alice", "a1").await;
+    let (_, tb) = g.login("bob", "b1").await;
+    let (code, _) = g
+        .call(
+            "POST",
+            &ta,
+            "/DisplayPreferences/usersettings?client=emby",
+            Some(json!({"SortBy": "DateCreated", "CustomPrefs": {"x": "alice"}})),
+        )
+        .await;
+    assert_eq!(code, 204);
+    let (_, bob_sees) = g
+        .call(
+            "GET",
+            &tb,
+            "/DisplayPreferences/usersettings?client=emby",
+            None,
+        )
+        .await;
+    assert_eq!(
+        bob_sees["SortBy"], "SortName",
+        "bob has his own, still the default"
+    );
+    let (_, alice_sees) = g
+        .call(
+            "GET",
+            &ta,
+            "/DisplayPreferences/usersettings?client=emby&userId=bob",
+            None,
+        )
+        .await;
+    assert_eq!(alice_sees["CustomPrefs"]["x"], "alice");
+    // Bob names alice in the path: it is still his own record that changes.
+    let (code, _) = g
+        .call(
+            "POST",
+            &tb,
+            &format!("/Users/{}/Configuration", alice_id()),
+            Some(json!({"SubtitleMode": "Always", "SubtitleLanguagePreference": "fre"})),
+        )
+        .await;
+    assert_eq!(code, 204);
+    let (_, bob) = g.call("GET", &tb, "/Users/Me", None).await;
+    let (_, alice) = g.call("GET", &ta, "/Users/Me", None).await;
+    assert_eq!(bob["Configuration"]["SubtitleMode"], "Always");
+    assert_eq!(bob["Configuration"]["SubtitleLanguagePreference"], "fre");
+    assert_eq!(alice["Configuration"]["SubtitleMode"], "Default");
+    let (code, _) = g
+        .call(
+            "POST",
+            &ta,
+            "/DisplayPreferences/usersettings?client=emby",
+            Some(json!({"CustomPrefs": {"big": "x".repeat(70_000)}})),
+        )
+        .await;
+    assert_eq!(code, 413, "an entry is capped");
+    g.st.stop();
+}
+
+/// Blocked tags hide a title (and a show's seasons and episodes) from lists, details, search and the file itself; a list of allowed tags hides every title without one. Views and the like are not titles.
+#[tokio::test]
+async fn tags_hide_local_titles_everywhere() {
+    let boss_id = "c".repeat(32);
+    let kid = Account {
+        blocked_tags: vec!["gore".into()],
+        ..account(&alice_id(), "kid", false)
+    };
+    let pick = Account {
+        allowed_tags: vec!["family".into()],
+        ..account(&bob_id(), "pick", false)
+    };
+    let g = start_with(vec![kid, pick, account(&boss_id, "boss", true)]).await;
+    let media = g._d.path().join("media");
+    let put = |dir: std::path::PathBuf, file: &str, nfo: Option<(&str, &str)>| {
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(file), file).unwrap();
+        if let Some((name, xml)) = nfo {
+            std::fs::write(dir.join(name), xml).unwrap();
+        }
+    };
+    put(
+        media.join("Scary (2001)"),
+        "Scary (2001).mkv",
+        Some((
+            "Scary (2001).nfo",
+            "<movie><title>Scary</title><tag>Gore</tag></movie>",
+        )),
+    );
+    put(
+        media.join("Cosy (2002)"),
+        "Cosy (2002).mkv",
+        Some((
+            "Cosy (2002).nfo",
+            "<movie><title>Cosy</title><tag>family</tag></movie>",
+        )),
+    );
+    put(media.join("Plain (2003)"), "Plain (2003).mkv", None);
+    for (show, tag) in [("Grim Show", "gore"), ("Nice Show", "FAMILY")] {
+        let d = media.join(show);
+        put(d.clone(), "tvshow.nfo", None);
+        std::fs::write(
+            d.join("tvshow.nfo"),
+            format!("<tvshow><title>{show}</title><tag>{tag}</tag></tvshow>"),
+        )
+        .unwrap();
+        put(d.join("Season 1"), &format!("{show} - S01E01.mkv"), None);
+    }
+    let index = g._d.path().join("index");
+    nocturne_local::Library::open(&index)
+        .unwrap()
+        .scan(
+            std::slice::from_ref(&media),
+            &std::sync::atomic::AtomicBool::new(false),
+            |_| {},
+        )
+        .unwrap();
+    g.st.set_upstreams(vec![Upstream {
+        id: SourceId(3),
+        label: "Local".into(),
+        kind: UpKind::Local {
+            roots: vec![media],
+            index: Some(index),
+        },
+        state: UpState::Ready,
+    }]);
+    let list = async |who: &str| -> (String, Vec<Value>) {
+        let (_, tok) = g.login(who, who).await;
+        let (code, v) = g
+            .call(
+                "GET",
+                &tok,
+                "/Items?Recursive=true&IncludeItemTypes=Movie,Series,Season,Episode",
+                None,
+            )
+            .await;
+        assert_eq!(code, 200, "{v}");
+        (tok, v["Items"].as_array().unwrap().clone())
+    };
+    let count = |items: &[Value], t: &str| items.iter().filter(|i| i["Type"] == t).count();
+    let (boss, all) = list("boss").await;
+    // movies, shows, seasons, episodes
+    assert_eq!(
+        [("Movie", 3), ("Series", 2), ("Season", 2), ("Episode", 2)]
+            .map(|(t, n)| count(&all, t) == n),
+        [true; 4],
+        "{all:?}"
+    );
+    let (kid, items) = list("kid").await;
+    assert_eq!(
+        [
+            count(&items, "Movie"),
+            count(&items, "Series"),
+            count(&items, "Season"),
+            count(&items, "Episode")
+        ],
+        [2, 1, 1, 1],
+        "the blocked movie and the whole blocked show are gone"
+    );
+    let (pick, items) = list("pick").await;
+    assert_eq!(
+        [
+            count(&items, "Movie"),
+            count(&items, "Series"),
+            count(&items, "Season"),
+            count(&items, "Episode")
+        ],
+        [1, 1, 1, 1],
+        "only family titles, and the family show's children"
+    );
+    // The blocked ones are reachable by id only for the boss.
+    let id_of = |name: &str| {
+        all.iter()
+            .find(|i| i["Name"] == name)
+            .unwrap_or_else(|| panic!("{name}"))["Id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let grim_ep = all
+        .iter()
+        .find(|i| i["Type"] == "Episode" && i["SeriesName"] == "Grim Show")
+        .unwrap()["Id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let (scary, plain) = (id_of("Scary"), id_of("Plain"));
+    for (what, id) in [("movie", &scary), ("episode of a blocked show", &grim_ep)] {
+        for path in [
+            format!("/Items/{id}"),
+            format!("/Users/{}/Items/{id}", alice_id()),
+            format!("/Videos/{id}/stream"),
+            format!("/Items/{id}/Download"),
+        ] {
+            assert_eq!(
+                g.call("GET", &kid, &path, None).await.0,
+                404,
+                "{what} {path}"
+            );
+            assert_eq!(
+                g.call("GET", &boss, &path, None).await.0,
+                200,
+                "boss {what} {path}"
+            );
+        }
+    }
+    assert_eq!(
+        g.call("GET", &pick, &format!("/Items/{plain}"), None)
+            .await
+            .0,
+        404
+    );
+    assert_eq!(
+        g.call("GET", &kid, &format!("/Items/{plain}"), None)
+            .await
+            .0,
+        200
+    );
+    let (_, hints) = g
+        .call("GET", &kid, "/Search/Hints?SearchTerm=Scary", None)
+        .await;
+    assert_eq!(hints["SearchHints"].as_array().unwrap().len(), 0);
+    let (_, hints) = g
+        .call("GET", &boss, "/Search/Hints?SearchTerm=Scary", None)
+        .await;
+    assert_eq!(hints["SearchHints"].as_array().unwrap().len(), 1);
+    // Folders are not titles: the allowed list leaves the views alone; the field of the show's tags never reaches a client.
+    let (_, views) = g.call("GET", &pick, "/UserViews", None).await;
+    assert!(!views["Items"].as_array().unwrap().is_empty(), "{views}");
+    assert!(!all.iter().any(|i| i.get("_SeriesTags").is_some()));
+    let (_, me) = g.call("GET", &kid, "/Users/Me", None).await;
+    assert_eq!(me["Policy"]["BlockedTags"], json!(["gore"]));
+    g.st.stop();
+}
+
+struct FakeSubs {
+    asked: Mutex<Vec<nocturne_core::online::subs::Query>>,
+}
+
+impl nocturne_gateway::remote_subs::Provider for FakeSubs {
+    fn name(&self) -> &'static str {
+        "Fake"
+    }
+    fn can_search(&self) -> bool {
+        true
+    }
+    fn search<'a>(
+        &'a self,
+        q: &'a nocturne_core::online::subs::Query,
+    ) -> BoxFut<'a, Result<Vec<nocturne_core::online::subs::Hit>, String>> {
+        self.asked.lock().unwrap().push(q.clone());
+        Box::pin(async {
+            Ok(vec![nocturne_core::online::subs::Hit {
+                file_id: 42,
+                language: "en".into(),
+                release: "Heat.1995.BluRay".into(),
+                rating: 8.0,
+                downloads: 5,
+                hearing_impaired: false,
+                file_name: "heat.srt".into(),
+            }])
+        })
+    }
+    fn fetch<'a>(
+        &'a self,
+        _: &'a nocturne_core::online::subs::Hit,
+    ) -> BoxFut<'a, Result<Vec<u8>, String>> {
+        Box::pin(async { Ok(b"1\n00:00:01,000 --> 00:00:02,000\nHello\n".to_vec()) })
+    }
+}
+
+/// Jellyfin apps search and download subtitles through the provider the server installed: only an account that may manage the server does it, an item the account may not see is a 404, a download needs an id the gateway listed, the file lands in the library's data directory (never next to the video), and delete removes only such files.
+#[tokio::test]
+async fn subtitles_are_searched_downloaded_and_deleted_without_touching_the_media() {
+    let boss = account(&"c".repeat(32), "boss", true);
+    let kid = account(&alice_id(), "kid", false);
+    let teen = Account {
+        admin: true,
+        max_age: Some(12),
+        ..account(&bob_id(), "teen", false)
+    };
+    let g = start_with(vec![boss, kid, teen]).await;
+    let media = g._d.path().join("media");
+    let dir = media.join("Heat (1995)");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("Heat (1995).mkv"), "heat").unwrap();
+    std::fs::write(
+        dir.join("Heat (1995).en.srt"),
+        "1\n00:00:01,000 --> 00:00:02,000\nSide\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("Heat (1995).nfo"), "<movie><title>Heat</title><year>1995</year><mpaa>Rated R</mpaa><uniqueid type=\"imdb\">tt0113277</uniqueid></movie>").unwrap();
+    let index = g._d.path().join("index");
+    nocturne_local::Library::open(&index)
+        .unwrap()
+        .scan(
+            std::slice::from_ref(&media),
+            &std::sync::atomic::AtomicBool::new(false),
+            |_| {},
+        )
+        .unwrap();
+    g.st.set_upstreams(vec![Upstream {
+        id: SourceId(3),
+        label: "Local".into(),
+        kind: UpKind::Local {
+            roots: vec![media.clone()],
+            index: Some(index.clone()),
+        },
+        state: UpState::Ready,
+    }]);
+    let files = |d: &std::path::Path| {
+        let mut v: Vec<_> = std::fs::read_dir(d)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        v.sort();
+        v
+    };
+    let media_before = files(&dir);
+    let provider = Arc::new(FakeSubs {
+        asked: Mutex::default(),
+    });
+    let slot = g.st.ext::<nocturne_gateway::remote_subs::Slot>();
+    let (_, boss_t) = g.login("boss", "b").await;
+    let (_, kid_t) = g.login("kid", "k").await;
+    let (_, teen_t) = g.login("teen", "t").await;
+    let (_, items) = g
+        .call(
+            "GET",
+            &boss_t,
+            "/Items?Recursive=true&IncludeItemTypes=Movie",
+            None,
+        )
+        .await;
+    let id = items["Items"][0]["Id"].as_str().unwrap().to_string();
+    let search = format!("/Items/{id}/RemoteSearch/Subtitles/eng");
+
+    // No provider installed: an empty list, and no download.
+    assert_eq!(
+        g.call("GET", &boss_t, &search, None).await,
+        (200, json!([]))
+    );
+    assert_eq!(
+        g.call(
+            "POST",
+            &boss_t,
+            &format!("/Items/{id}/RemoteSearch/Subtitles/42"),
+            None
+        )
+        .await
+        .0,
+        503
+    );
+    slot.set(Some(provider.clone()));
+
+    assert_eq!(
+        g.call("GET", &kid_t, &search, None).await.0,
+        403,
+        "not the server's manager"
+    );
+    assert_eq!(
+        g.call("DELETE", &kid_t, &format!("/Videos/{id}/Subtitles/0"), None)
+            .await
+            .0,
+        403
+    );
+    assert_eq!(
+        g.call("GET", &teen_t, &search, None).await.0,
+        404,
+        "an item above the parental limit does not exist for them"
+    );
+    let (code, found) = g.call("GET", &boss_t, &search, None).await;
+    assert_eq!(code, 200, "{found}");
+    assert_eq!(
+        (
+            found[0]["Id"].as_str(),
+            found[0]["ThreeLetterISOLanguageName"].as_str(),
+            found[0]["ProviderName"].as_str()
+        ),
+        (Some("42"), Some("eng"), Some("Fake"))
+    );
+    {
+        let q = provider.asked.lock().unwrap();
+        assert_eq!(
+            (
+                q[0].title.as_str(),
+                q[0].year,
+                q[0].imdb.as_deref(),
+                q[0].langs.clone()
+            ),
+            ("Heat", Some(1995), Some("0113277"), vec!["en".to_string()])
+        );
+    }
+    let dl = format!("/Items/{id}/RemoteSearch/Subtitles/");
+    assert_eq!(
+        g.call("POST", &boss_t, &format!("{dl}7"), None).await.0,
+        404,
+        "an id nobody listed"
+    );
+    assert_eq!(
+        g.call("POST", &boss_t, &format!("{dl}../../x"), None)
+            .await
+            .0,
+        404
+    );
+    let streams = async || -> Vec<Value> {
+        let (_, d) = g.call("GET", &boss_t, &format!("/Items/{id}"), None).await;
+        d["MediaStreams"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|s| s["Type"] == "Subtitle")
+            .cloned()
+            .collect()
+    };
+    let before = streams().await;
+    assert_eq!(before.len(), 1, "the file next to the video");
+    assert_eq!(
+        g.call("POST", &boss_t, &format!("{dl}42"), None).await.0,
+        204
+    );
+    assert_eq!(
+        g.call("POST", &boss_t, &format!("{dl}42"), None).await.0,
+        204
+    );
+    let after = streams().await;
+    assert_eq!(after.len(), 3, "{after:?}");
+    let langs: Vec<_> = after
+        .iter()
+        .filter_map(|s| s["Language"].as_str())
+        .collect();
+    assert_eq!(
+        langs.iter().filter(|l| **l == "eng").count(),
+        2,
+        "{after:?}"
+    );
+    let own = index.join("subtitles");
+    let lid = std::fs::read_dir(&own)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    assert_eq!(files(&lid), ["eng.1.srt", "eng.2.srt"]);
+    assert_eq!(
+        files(&dir),
+        media_before,
+        "nothing was written next to the video"
+    );
+
+    // Delete: the sidecar is refused, a download goes.
+    let idx = |s: &Value| s["Index"].as_u64().unwrap();
+    let side = idx(&before[0]);
+    let mine: Vec<u64> = after.iter().map(idx).filter(|i| *i != side).collect();
+    assert_eq!(
+        g.call(
+            "DELETE",
+            &boss_t,
+            &format!("/Videos/{id}/Subtitles/{side}"),
+            None
+        )
+        .await
+        .0,
+        403
+    );
+    assert_eq!(
+        g.call(
+            "DELETE",
+            &boss_t,
+            "/Videos/{id}/Subtitles/99".replace("{id}", &id).as_str(),
+            None
+        )
+        .await
+        .0,
+        404
+    );
+    assert_eq!(files(&dir), media_before, "the sidecar is still there");
+    assert_eq!(
+        g.call(
+            "DELETE",
+            &boss_t,
+            &format!("/Videos/{id}/Subtitles/{}", mine[0]),
+            None
+        )
+        .await
+        .0,
+        204
+    );
+    assert_eq!(files(&lid).len(), 1);
+    assert_eq!(streams().await.len(), 2, "the list follows at once");
+    let (code, _) = g
+        .call("GET", &boss_t, "/Providers/Subtitles/Subtitles/42", None)
+        .await;
+    assert_eq!(code, 200);
+    assert_eq!(
+        g.call("GET", &kid_t, "/Providers/Subtitles/Subtitles/42", None)
+            .await
+            .0,
+        403
+    );
+    g.st.stop();
+}

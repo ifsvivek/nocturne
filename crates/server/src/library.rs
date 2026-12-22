@@ -983,6 +983,7 @@ impl Engine {
                     me.generate_chapter_images(sh).await.and(r)
                 }
                 Job::GenerateTrickplay => me.generate_trickplay(sh).await,
+                Job::DownloadMissingSubtitles => crate::subs::download_missing(sh).await,
             }
         })
         .await
@@ -1166,7 +1167,10 @@ impl Engine {
                     if j.due(last, sh2.started, t) {
                         if matches!(
                             j,
-                            Job::LibraryScan | Job::GenerateThumbnails | Job::GenerateTrickplay
+                            Job::LibraryScan
+                                | Job::GenerateThumbnails
+                                | Job::GenerateTrickplay
+                                | Job::DownloadMissingSubtitles
                         ) {
                             // A first scan of a big folder takes long (details, ffprobe): the other jobs do not wait for it.
                             let (me, sh) = (me.clone(), sh2.clone());

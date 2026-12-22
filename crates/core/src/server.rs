@@ -59,6 +59,12 @@ pub struct LibraryConfig {
     pub watch: bool,
     /// Seconds between two looks at the folders (clamped to 5..=3600).
     pub watch_poll_secs: u64,
+    /// The `download_missing_subtitles` job: fetch subtitles from OpenSubtitles (the user's own key and login, set in Settings) for movies and episodes that have none in `subtitle_languages`. Off by default; one request a second, at most `subtitles_per_day` downloads a day. Files go to the server's data folder, never next to the media.
+    pub auto_subtitles: bool,
+    /// Wanted subtitle languages (two or three letter codes).
+    pub subtitle_languages: Vec<String>,
+    /// The most subtitles the job downloads in one day (the provider's own quota is small).
+    pub subtitles_per_day: u32,
 }
 
 impl Default for LibraryConfig {
@@ -72,6 +78,9 @@ impl Default for LibraryConfig {
             trickplay_budget_mb: 4096,
             watch: true,
             watch_poll_secs: 30,
+            auto_subtitles: false,
+            subtitle_languages: vec!["en".into()],
+            subtitles_per_day: 20,
         }
     }
 }
@@ -629,6 +638,8 @@ pub enum Job {
     GenerateThumbnails,
     /// Cut trickplay sheets from videos ([`LibraryConfig::trickplay`]).
     GenerateTrickplay,
+    /// Subtitles from OpenSubtitles for titles that have none in the wanted languages ([`LibraryConfig::auto_subtitles`]).
+    DownloadMissingSubtitles,
 }
 
 impl Job {
@@ -640,6 +651,7 @@ impl Job {
         Job::LibraryScan,
         Job::GenerateThumbnails,
         Job::GenerateTrickplay,
+        Job::DownloadMissingSubtitles,
     ];
 
     /// Seconds between runs.
@@ -647,7 +659,7 @@ impl Job {
         match self {
             Job::RssSync => 15 * 60,
             Job::MissingSearch => 24 * 3600,
-            Job::UpgradeSearch => 24 * 3600,
+            Job::UpgradeSearch | Job::DownloadMissingSubtitles => 24 * 3600,
             Job::RefreshMetadata => 12 * 3600,
             Job::LibraryScan | Job::GenerateThumbnails | Job::GenerateTrickplay => 6 * 3600,
         }

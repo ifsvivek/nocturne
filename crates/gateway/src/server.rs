@@ -150,6 +150,8 @@ pub fn build(state: &State) -> (Router, Vec<RouteInfo>) {
     let r = crate::auth::routes(r);
     let r = crate::misc::routes(r);
     let r = crate::misc2::routes(r);
+    let r = crate::prefs::routes(r);
+    let r = crate::remote_subs::routes(r);
     let r = crate::names::routes(r);
     let r = crate::items::routes(r);
     let r = crate::images::routes(r);

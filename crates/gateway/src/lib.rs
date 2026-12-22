@@ -42,6 +42,8 @@ pub mod names;
 pub mod playback;
 pub mod playlists;
 pub mod policy;
+pub mod prefs;
+pub mod remote_subs;
 pub mod rewrite;
 pub mod server;
 pub mod sessions;

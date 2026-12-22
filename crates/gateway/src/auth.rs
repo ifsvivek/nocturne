@@ -789,7 +789,7 @@ pub fn user_dto_of(st: &State, a: &Account) -> Value {
             "RememberSubtitleSelections": true, "EnableNextEpisodeAutoPlay": true
         },
         "Policy": {
-            "IsAdministrator": a.admin, "IsHidden": true, "IsDisabled": false, "BlockedTags": [],
+            "IsAdministrator": a.admin, "IsHidden": true, "IsDisabled": false, "BlockedTags": a.blocked_tags, "AllowedTags": a.allowed_tags,
             "MaxParentalRating": a.max_age, "EnableContentDownloading": a.download,
             "EnableUserPreferenceAccess": true, "AccessSchedules": [],
             "BlockUnratedItems": if a.allow_unrated { json!([]) } else { json!(["Movie", "Series"]) },
@@ -811,7 +811,7 @@ pub fn user_dto_of(st: &State, a: &Account) -> Value {
     });
     // What the client saved on its settings pages goes over the defaults (kept by the gateway, never on a server).
     if let (Some(saved), Some(cfg)) = (
-        crate::misc::user_config(st),
+        crate::prefs::user_config(st, &a.id),
         v["Configuration"].as_object_mut(),
     ) {
         for (k, val) in saved.as_object().into_iter().flatten() {

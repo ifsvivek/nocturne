@@ -190,7 +190,7 @@ impl Engine {
     }
 
     /// Log in; the token is good for the download only (not kept).
-    async fn subs_login(&self, key: &str, user: &str, pass: &str) -> Result<String, Err> {
+    pub async fn subs_login(&self, key: &str, user: &str, pass: &str) -> Result<String, Err> {
         let rb = self
             .subs_req(self.http.post(&format!("{}/login", self.ep.subs)), key)
             .json(&json!({ "username": user, "password": pass }));

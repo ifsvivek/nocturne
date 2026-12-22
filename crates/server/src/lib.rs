@@ -29,6 +29,7 @@ pub mod prowlarr;
 pub mod real;
 pub mod scan;
 pub mod state;
+pub mod subs;
 pub mod thumbs;
 pub mod tls;
 pub mod trickplay;
