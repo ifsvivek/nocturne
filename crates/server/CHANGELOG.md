@@ -4,6 +4,9 @@ Changes to `nocturne-server`, released under tags `server-vX.Y.Z`. The desktop a
 
 ## [Unreleased]
 
+### Added
+- Indexers: take them from Prowlarr instead of copying Torznab addresses. The Indexers page finds Prowlarr on the usual local addresses (`127.0.0.1`, `localhost`, `prowlarr` on port 9696), asks for its API key (kept only in the keyring), lists its indexers and imports the ones you tick, each as a Torznab or Newznab feed with the right media kinds. Sync disables imported indexers Prowlarr dropped. Nothing is imported on its own. API: `/api/v1/library/prowlarr`, `.../detect`, `.../indexers`, `.../import`.
+
 ## [0.8.0] - 2026-11-30
 
 NOCTURNE server becomes a media server of its own: it scans your folders, fetches details and artwork, converts what a device cannot play, serves the Jellyfin apps with no Jellyfin installed, and gives every person in the house their own account and role.

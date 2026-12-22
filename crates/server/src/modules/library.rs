@@ -2,6 +2,7 @@
 use crate::api::{ApiErr, ApiResult, ok, saved};
 use crate::library::Engine;
 use crate::module::{ApiRouter, BoxFut, Module, Perm};
+use crate::prowlarr;
 use crate::state::Shared;
 use axum::Json;
 use axum::extract::{Path, Query, State};
@@ -66,6 +67,12 @@ impl Module for Library {
             .put("/indexers/{id}", IndexersManage, put_indexer)
             .delete("/indexers/{id}", IndexersManage, delete_indexer)
             .post("/indexers/{id}/test", IndexersManage, test_indexer)
+            .get("/prowlarr", IndexersManage, prowlarr_status)
+            .post("/prowlarr", IndexersManage, prowlarr_connect)
+            .delete("/prowlarr", IndexersManage, prowlarr_forget)
+            .get("/prowlarr/detect", IndexersManage, prowlarr_detect)
+            .get("/prowlarr/indexers", IndexersManage, prowlarr_list)
+            .post("/prowlarr/import", IndexersManage, prowlarr_import)
             .get("/titles", LibraryManage, titles)
             .post("/titles", LibraryManage, add_title)
             .get("/titles/{id}", LibraryManage, title)
@@ -295,6 +302,50 @@ async fn delete_indexer(State(sh): State<Shared>, Path(id): Path<u64>) -> ApiRes
 
 async fn test_indexer(State(sh): State<Shared>, Path(id): Path<u64>) -> ApiResult<Caps> {
     Ok(Json(eng(&sh)?.test_indexer(&sh, id).await?))
+}
+
+async fn prowlarr_status(State(sh): State<Shared>) -> ApiResult<prowlarr::Status> {
+    Ok(Json(prowlarr::status(&sh).await))
+}
+
+#[derive(Deserialize)]
+struct ProwlarrConnect {
+    url: String,
+    api_key: String,
+    /// The user confirmed a host that is not local or private.
+    #[serde(default)]
+    allow_public: bool,
+}
+
+async fn prowlarr_connect(
+    State(sh): State<Shared>,
+    Json(c): Json<ProwlarrConnect>,
+) -> ApiResult<prowlarr::Status> {
+    Ok(Json(
+        prowlarr::connect(&sh, &c.url, &c.api_key, c.allow_public).await?,
+    ))
+}
+
+async fn prowlarr_forget(State(sh): State<Shared>) -> ApiResult<Value> {
+    prowlarr::forget(&sh)?;
+    ok()
+}
+
+async fn prowlarr_detect(State(sh): State<Shared>) -> ApiResult<Value> {
+    Ok(Json(
+        serde_json::json!({ "found": prowlarr::detect(&sh).await }),
+    ))
+}
+
+async fn prowlarr_list(State(sh): State<Shared>) -> ApiResult<Vec<prowlarr::Entry>> {
+    Ok(Json(prowlarr::list(&sh).await?))
+}
+
+async fn prowlarr_import(
+    State(sh): State<Shared>,
+    Json(r): Json<prowlarr::ImportReq>,
+) -> ApiResult<prowlarr::Outcome> {
+    Ok(Json(prowlarr::import(&sh, &r).await?))
 }
 
 #[derive(Deserialize)]
