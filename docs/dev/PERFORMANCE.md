@@ -13,46 +13,47 @@ cargo test -p nocturne-local  --release --test scale big_library -- --ignored --
 cargo test -p nocturne-server --release --test scale big_server  -- --ignored --nocapture
 ```
 
-Each step prints one `SCALE <step> <ms>` line, and the last line is the peak resident memory of the test process (`VmHWM`). The same tests run with the `small` fixture in the normal gate (`small_library_stays_fast`, `small_server_library_stays_fast`), with generous bounds that only a quadratic step, or a rewrite of the index per file, would break.
+Each step prints one `SCALE <step> <ms>` line, and the last line is the peak resident memory of the test process (`VmHWM`). The same tests run with the `small` fixture in the normal gate (`small_library_stays_fast`, `small_server_library_stays_fast`), which compare two sizes of the library, so that they fail on a step that grows faster than the library and not on a slow machine: the local one builds 750 and 6,000 files of many one-season shows (the shape in which a lookup through all shows per episode shows soonest), the server one 96 films and 12 shows against 768 and 96, and each step of the larger may cost at most 25 to 30 times the smaller plus a few tens of milliseconds (eight times the files is 8 for a linear step and 64 for a quadratic one). The bounds were set by reasoning about the old code's costs; the guards were not run against the old code.
 
 Numbers below: `server2` (24 threads, the build server), release profile, warm page cache, fixture on disk. A spinning disk with a cold cache is slower for every step that touches the disk (the walk, hashing new files); the steps that do not (everything after the open) are CPU only.
 
 ## Before and after, 152,000 files (8,000 films, 1,500 shows)
 
-Local library (`nocturne-local`):
+Local library (`nocturne-local`), the numbers of one run each on a machine that other people use too (differences below 20 % are noise):
 
 | Step | Before | After |
 |---|---|---|
-| Cold scan | 5.9 s | 4.3 s |
+| Cold scan | 5.9 s | 3.9 s |
 | `index.json` on disk | 159.7 MiB (pretty JSON) | 69.6 MiB (compact, no `null` fields) |
-| Open the index | 1.66 s | 0.61 s |
-| Rescan, nothing changed | 4.5 s (and the whole index written again) | 2.7 s (index not written) |
-| Rescan, 50 files added | 4.7 s | 3.1 s (about 0.35 s of it is the index write) |
-| `tree_signature` (the cheap change check) | 374 ms | 115 ms |
+| Writing the index (serialise, write, fsync; measured alone) | not measured, the file was 2.3 times bigger | 132 ms |
+| Open the index | 1.66 s | 0.60 s |
+| Rescan, nothing changed | 4.5 s (and the whole index written again) | 2.5 s (index not written) |
+| Rescan, 50 files added | 4.7 s | 3.0 s |
+| `tree_signature` (the cheap change check) | 374 ms | 115 to 170 ms |
 | `items(Movie)` (one pass over all views) | 4.1 s | 0.15 s |
-| `series()` | 3.8 s | 0.22 s |
+| `series()` | 3.8 s | 0.21 s |
 | `season_rows()` | 3.9 s | 0.27 s |
 | `search("the")` | 5.4 s | 0.28 s |
 | `recently_added(30)` | 5.8 s | 0.16 s |
 | `libraries()` | 5.6 s | 0.10 s |
-| `episodes(show, season)` | 5.8 s | 0.18 s |
+| `episodes(show, season)` | 5.8 s | 0.14 s the first time after a change (builds the map of shows), 0.06 ms after |
 | `thumb_jobs()` | 80 s | 0.42 s |
-| Peak resident memory of the run | 1347 MiB | 584 MiB |
+| Peak resident memory of the run | 1347 MiB | 500 MiB |
 
-Library manager (`nocturne-server`, a tenth of the fixture, 15,200 files, because the old code could not finish the full one in a day):
+Library manager (`nocturne-server`). The old code was measured at a tenth of the fixture (15,200 files: 800 films, 150 shows of 96 episodes), once as it was and once with `ffprobe` hidden from `PATH`: the first scan of the old code started `ffprobe` on every empty fixture file and `probe_missing` ran inside the scan, which made up most of that run (44.9 s and 818 s). The "before" column is the run without ffprobe, so it is the code's own cost:
 
 | Step | Before (tenth) | After (tenth) | After (full) |
 |---|---|---|---|
-| Cold scan of 800 films (new titles) | 44.9 s | 2.0 s | 83.7 s for 8,000 |
-| Cold scan of 150 / 1,500 shows | 818 s | 1.1 s | 26.9 s |
-| Rescan with 50 new films | 45.3 s | 0.26 s | 1.6 s |
-| Change check (`needs_scan`, the 10-minute and the 30-second checks) | 12 ms | 5 ms | 56 ms |
-| `GET /library/titles` (all titles, as before) | 22 ms | 4 ms | 51 ms (was 156 to 226 ms) |
-| `GET /library/titles?limit=60&sort=name` | not possible | 4.5 ms | 54 ms |
-| A show's page (its units) | 21 ms | 3 ms | 36 ms |
-| Peak resident memory of the run | 523 MiB | 102 MiB | 788 MiB |
+| Cold scan, 800 / 8,000 new films | 9.4 s | 2.0 to 8.2 s (shared machine) | 84 to 110 s |
+| Cold scan, 150 / 1,500 new shows | 89.9 s | 1.1 to 1.7 s | 27 to 33 s |
+| Rescan with 50 new films | 3.1 s | 0.26 to 0.36 s | 1.6 to 1.7 s |
+| Change check (`needs_scan`: the 10-minute and the 30-second checks) | 6.6 ms | 3 to 6 ms | 56 to 190 ms |
+| `GET /library/titles` (all titles, as before) | 22.2 ms | 4.5 ms | 51 to 60 ms (it was 156 to 230 ms) |
+| `GET /library/titles?limit=60&sort=name` | not possible | 4.6 ms | 54 to 64 ms |
+| A show's page (its units) | 20.9 ms | 3.5 ms | 36 to 43 ms |
+| Peak resident memory of the run | 498 MiB | 94 MiB | 729 MiB |
 
-Timings of a cold scan vary with the load of the machine (the same tenth-size scan of 800 films took 2.0 s and 5.9 s on two runs). The full-size "before" of the library manager was never measured to the end: the cost grew with the square of the number of titles (800 titles took 45 s, 150 shows 818 s), so the full fixture would have taken hours.
+The old code was not run at full size. At a tenth, 800 films took 9.4 s and 150 shows 90 s (12 ms per film, 600 ms per show), and what it did per title (read every title, then every unit) grows with the number of titles, so at ten times the titles the same code would be expected to take a hundred times as long (a quarter of an hour for the films and more than two hours for the shows); that is an extrapolation, not a measurement. Timings of a cold scan vary with the load of the machine (the same tenth-size scan of 800 films took 2.0 s, 5.9 s and 8.2 s on three runs).
 
 ## What was slow and what changed
 
@@ -66,14 +67,14 @@ Timings of a cold scan vary with the load of the machine (the same tenth-size sc
 - **Change checks.** `tree_signature` asked the disk about every file to learn whether it is a folder; it now uses the type that `readdir` already returns and stats only folders (and links). The scan's walk stats files relative to the open folder. The 30-second watcher and the 10-minute check cost 115 ms of one core per run at this size (0.4 % of a core at 30 s), they stat 21,500 folders and no file.
 - **Sizes** come from the index instead of a `stat` per file at the end of every scan.
 - **ffprobe** no longer blocks the scan. It starts after the scan, one file at a time, and writes its results into the index in batches (at most once a minute and at the end, under the scan lock, into the index as it is then on disk). Empty files are never probed (they were tried again by every scan), and the probes were found with a linear search per file plus a save every 50 files. When something was probed the change signature is forgotten, so the next check scans again and the files get the quality that their picture height says (`assign` now also updates a found file's quality).
-- **Dashboard.** The Library page asked for every title and drew every poster card at once. It now asks `GET /library/titles?limit=96&offset=...&sort=...&q=...&show=...&kind=...` (the server filters and sorts; `x-total-count` has the total) and draws the next page when the end comes within 900 px of the screen; the filter box waits 250 ms; scan events refresh the list at most every two seconds. A poster far off screen is dropped again (2,500 px margin) and the picture cache is bounded (400 entries; each entry is a `data:` URL). Cards use `content-visibility: auto`. Home asks for the newest 120 titles and the 60 that lack something, plus `compact=true` (id, kind, name, year) for the names the activity lines look up. The history page and the command palette use `compact=true` too.
+- **Dashboard.** The Library page asked for every title and drew every poster card at once. It now asks `GET /library/titles?limit=96&offset=...&sort=...&q=...&show=...&kind=...` (the server filters and sorts; `x-total-count` has the total) and draws the next page when the end comes within 900 px of the screen; the filter box waits 250 ms; scan events refresh the list at most every two seconds. A poster far off screen is dropped again (2,500 px margin) and the picture cache is bounded (400 entries; each entry is a `data:` URL). Cards use `content-visibility: auto`. Only a syntax check (`node --check`) was run on the dashboard scripts; the page itself was not opened in a browser. Home asks for the newest 120 titles and the 60 that lack something, plus `compact=true` (id, kind, name, year) for the names the activity lines look up. The history page and the command palette use `compact=true` too.
 
-Dashboard numbers for 20,000 titles, from the measured payload and the card markup (the browser was not run): the list of every title is 240 bytes of JSON per title (measured: 1,000 titles are 234 KiB), so 4.7 MB, and 20,000 poster cards of about 8 DOM nodes (160,000 nodes) with 20,000 observers were built before the page showed anything. Now the first paint is one request of 96 titles (22 KiB measured), about 800 nodes, and each further screenful is 96 titles and about 800 nodes; the browser holds only what was scrolled to, and only the pictures near the screen. Pictures are fetched one request per poster either way, but only for the cards near the viewport.
+Dashboard numbers for 20,000 titles, from the measured payload and the card markup (the browser was not run): the list of every title is 240 bytes of JSON per title (measured: 1,000 titles are 234 KiB), so 4.8 MB for 20,000 (9,550 titles measured: 2.3 MB), and 20,000 poster cards of about 8 DOM nodes (160,000 nodes) with 20,000 observers were built before the page showed anything. Now the first paint is one request of 96 titles (22 KiB measured), about 800 nodes, and each further screenful is 96 titles and about 800 nodes; the browser holds only what was scrolled to, and only the pictures near the screen. Pictures are fetched one request per poster either way, but only for the cards near the viewport.
 
 ## Still open (measured, not changed)
 
-- **Index write.** About 0.35 s per write at 152,000 files (about 0.25 s at 100,000), over the 200 ms target. It happens only when a scan changed something, so a quiet library never writes, but an import that arrives every few minutes rewrites 70 MiB. The next step is an append-only journal next to `index.json` (changed items and removed ids, folded into the file when the journal passes a few MiB, at open, or by a scan that changes more than a fraction of the items). Not done: the scan, the probe batches and `purge` would each have to say which items they touched.
-- **Cold scan of new titles**: 84 s for 8,000 new films and 27 s for 1,500 shows (about 10 ms and 18 ms each, after the first the same per title); the remaining cost is per-title database transactions and was 2.5 ms per title at a tenth of the size, so something still grows with the number of titles (probably the cost of non-durable redb commits piling up). It happens once, at the first import.
+- **Index write.** Measured alone: 132 ms at 152,000 files (so about 90 ms at 100,000), under the 200 ms at which an append-only journal was to be built, so none was built. The probe batches write the index at most once a minute while ffprobe works through a library (hours), which is also 132 ms per minute. If the file grows (more fields per item), the next step is a journal next to `index.json` (changed items and removed ids, folded into the file when it passes a few MiB); the scan, the probe batches and `purge` would each have to say which items they touched.
+- **Cold scan of new titles**: 84 s for 8,000 new films and 27 s for 1,500 shows (about 10 ms and 18 ms each, after the first the same per title); the remaining cost is per-title database transactions and was 2 ms per title at a tenth of the size, so something still grows with the number of titles (a guess, not tested: the cost of non-durable redb commits piling up; the scan now flushes with an ordinary write every 128 titles, which did not change the picture). It happens once, at the first import.
 - **Hashing new files**: a new file is opened and its first and last 64 KiB hashed (to recognise a moved file). On a spinning disk that is a seek or two per file, an estimated 15 to 30 minutes for 100,000 new files on a first scan (not measured: the fixture files are empty). Skipping the hash when nothing vanished would avoid it but loses the "a copy replaced the original" case; a lazy hash of the files that are about to vanish is the safe form.
 - **The walk is one thread**, on purpose: one folder at a time is the access pattern a spinning disk likes. A bounded pool (at most 4) would help network shares and SSDs; it is not worth the seek storm on an HDD.
 - **Memory of the library**: about 4 KB per file with the index in memory (584 MiB for 152,000 files, 788 MiB for the server test with both libraries and the database). Each item keeps its own copy of the root path and of the show name; sharing them (`Arc<str>`) would roughly halve it and changes the public `Item`.
