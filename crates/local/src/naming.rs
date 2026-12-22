@@ -321,6 +321,15 @@ fn alnum(s: &str) -> String {
         .collect()
 }
 
+/// The episode number of a file name that gives no season (`Show - 03 [1080p]`, `E03`, `Ep 3`, `03`): absolute numbering, for a manual match to read as season 1.
+pub fn absolute_number(stem: &str) -> Option<u32> {
+    let (s, _) = tidy(&extract_ids(&stem.replace('_', " ")).0);
+    let c =
+        re!(r"(?i)(?:^|[\s._-]-[\s._-]*|^)(?:e|ep|episode)?[\s._]*(\d{1,3})(?:v\d)?(?:[\s._-]|$)")
+            .captures(&s)?;
+    c[1].parse().ok()
+}
+
 fn episode(stem: &str, dirs: &[&str]) -> Option<Parsed> {
     let (s, mut ids) = extract_ids(stem);
     let (s, grouped) = tidy(&s.replace('_', " "));
@@ -362,8 +371,10 @@ fn episode(stem: &str, dirs: &[&str]) -> Option<Parsed> {
         end = None;
         prefix = "";
         rest = c.get(2).map_or("", |m| m.as_str());
-    } else if let Some(c) =
-        re!(r"^(.+?)[\s._-]+-[\s._-]*(\d{1,3})(?:v\d)?(?:[\s._-]+(.*))?$").captures(&s)
+    } else if let Some(c) = re!(
+        r"(?i)^(.+?)[\s._-]+-[\s._-]*(?:e|ep|episode)?[\s._]*(\d{1,3})(?:v\d)?(?:[\s._-]+(.*))?$"
+    )
+    .captures(&s)
         && (grouped
             || folder
                 .as_ref()
@@ -380,6 +391,17 @@ fn episode(stem: &str, dirs: &[&str]) -> Option<Parsed> {
         end = None;
         prefix = c.get(1).unwrap().as_str();
         rest = c.get(3).map_or("", |m| m.as_str());
+    } else if let (Some(f), Some(c)) = (
+        folder.as_ref(),
+        re!(r"(?i)^(?:e|ep|episode)[ ._]*(\d{1,3})(?:v\d)?(?:[ ._-]+-?\s*([\p{L}\p{N}].*))?$")
+            .captures(&s),
+    ) {
+        // "Show/E01.mkv", "Show/Ep 01.mkv": absolute numbering, season 1 unless the folder says a season.
+        season = f.3.unwrap_or(1);
+        first = c[1].parse().ok()?;
+        end = None;
+        prefix = "";
+        rest = c.get(2).map_or("", |m| m.as_str());
     } else {
         return None;
     }
@@ -572,6 +594,38 @@ mod tests {
             panic!()
         };
         assert_eq!((show.as_str(), show_year), ("Lost", Some(2004)));
+    }
+
+    #[test]
+    fn episodes_without_a_season_are_season_one() {
+        assert_eq!(v("Show/Show - E01.mkv"), ep("Show", 1, 1, None, None));
+        assert_eq!(
+            v("Show/Show - Ep 02 - Name.mkv"),
+            ep("Show", 1, 2, None, Some("Name"))
+        );
+        assert_eq!(v("Show/E03.mkv"), ep("Show", 1, 3, None, None));
+        assert_eq!(v("Show/Ep 04.mkv"), ep("Show", 1, 4, None, None));
+        assert_eq!(
+            v("Show/Episode 05 - Name.mkv"),
+            ep("Show", 1, 5, None, Some("Name"))
+        );
+        // a lone `E01` outside any show folder is nothing to go by
+        assert!(!matches!(v("E01.mkv"), Parsed::Episode { .. }));
+    }
+
+    #[test]
+    fn absolute_numbers_for_a_manual_match() {
+        for (n, e) in [
+            ("Show - 03 [1080p]", 3),
+            ("Show - E01", 1),
+            ("E12", 12),
+            ("Ep 7", 7),
+            ("04", 4),
+            ("[Grp] Show - 05v2 [x264]", 5),
+        ] {
+            assert_eq!(absolute_number(n), Some(e), "{n}");
+        }
+        assert_eq!(absolute_number("Show 1080p"), None);
     }
 
     #[test]

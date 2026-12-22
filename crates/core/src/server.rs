@@ -374,6 +374,9 @@ pub struct Title {
     pub monitored: bool,
     /// Unix seconds.
     pub added: u64,
+    /// Other provider hits that carried the same name when a scan picked this one (the user can switch to one of them).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub candidates: Vec<LookupHit>,
 }
 
 /// The file of a unit: one NOCTURNE imported itself (only such files are ever replaced by an upgrade), or one a library scan found (`found`).

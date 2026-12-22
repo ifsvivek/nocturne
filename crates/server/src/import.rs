@@ -236,6 +236,7 @@ mod tests {
             library: 1,
             monitored: true,
             added: 0,
+            candidates: vec![],
         }
     }
 
