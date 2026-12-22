@@ -573,8 +573,18 @@ async fn put_user(
         }
     }
     for (new, cur, mine, label) in [
-        (&b.blocked_tags, &cur.blocked_tags, &mut u.blocked_tags, "blocked tags"),
-        (&b.allowed_tags, &cur.allowed_tags, &mut u.allowed_tags, "allowed tags"),
+        (
+            &b.blocked_tags,
+            &cur.blocked_tags,
+            &mut u.blocked_tags,
+            "blocked tags",
+        ),
+        (
+            &b.allowed_tags,
+            &cur.allowed_tags,
+            &mut u.allowed_tags,
+            "allowed tags",
+        ),
     ] {
         if let Some(t) = new {
             *mine = auth::clean_tags(t);

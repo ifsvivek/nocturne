@@ -542,13 +542,17 @@ async fn invites_let_someone_choose_their_own_password_once() {
         )
         .await;
     assert_eq!(c, 200, "{v}");
-    let (_, u) = s.as_(&s.owner, "GET", &format!("/users/{kid_id}"), None).await;
+    let (_, u) = s
+        .as_(&s.owner, "GET", &format!("/users/{kid_id}"), None)
+        .await;
     assert_eq!(
         (u["blocked_tags"].clone(), u["allowed_tags"].clone()),
         (json!(["gore", "horror"]), json!(["family"]))
     );
     assert_eq!(unrated(json!({"max_age": 10})).await, false);
-    let (_, u) = s.as_(&s.owner, "GET", &format!("/users/{kid_id}"), None).await;
+    let (_, u) = s
+        .as_(&s.owner, "GET", &format!("/users/{kid_id}"), None)
+        .await;
     assert_eq!(u["blocked_tags"], json!(["gore", "horror"]));
     let (_, users) = s.as_(&s.owner, "GET", "/users", None).await;
     assert!(

@@ -6,11 +6,11 @@ use crate::local_dto::{self, Target};
 use crate::policy::BoxFut;
 use crate::server::{Access, Routes};
 use crate::state::State;
+use axum::Json;
 use axum::extract::{Path, State as St};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get};
-use axum::Json;
 use nocturne_core::online::subs::{Hit, Query, two_letter};
 use nocturne_core::source::SourceId;
 use nocturne_local::{Kind, LocalId};
@@ -142,7 +142,10 @@ pub fn query_for(v: &nocturne_local::View, lang: &str) -> Option<Query> {
 }
 
 fn query_of(st: &State, t: &Target1, lang: &str) -> Option<Query> {
-    query_for(&local_dto::with_lib(st, t.src, |lib| lib.view(t.lid))??, lang)
+    query_for(
+        &local_dto::with_lib(st, t.src, |lib| lib.view(t.lid))??,
+        lang,
+    )
 }
 
 fn info(p: &dyn Provider, h: &Hit) -> Value {
@@ -245,7 +248,10 @@ async fn download(St(st): St<State>, Path((item, id)): Path<(String, String)>) -
     };
     // A subtitle is text; a binary answer is not one.
     if bytes.is_empty() || bytes[..bytes.len().min(2048)].contains(&0) {
-        return status(StatusCode::BAD_GATEWAY, "The provider did not send a subtitle");
+        return status(
+            StatusCode::BAD_GATEWAY,
+            "The provider did not send a subtitle",
+        );
     }
     let saved = tokio::task::spawn_blocking(move || {
         local_dto::with_lib(&st, t.src, |lib| {
@@ -256,7 +262,10 @@ async fn download(St(st): St<State>, Path((item, id)): Path<(String, String)>) -
     .await;
     match saved {
         Ok(Some(true)) => StatusCode::NO_CONTENT.into_response(),
-        _ => status(StatusCode::INTERNAL_SERVER_ERROR, "The subtitle could not be saved"),
+        _ => status(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "The subtitle could not be saved",
+        ),
     }
 }
 
@@ -296,15 +305,22 @@ async fn remove(St(st): St<State>, Path((item, index)): Path<(String, u32)>) -> 
     };
     let own = local_dto::dir(&st, t.src).join("subtitles");
     let gone = tokio::task::spawn_blocking(move || {
-        let (file, own) = (std::fs::canonicalize(file).ok()?, std::fs::canonicalize(own).ok()?);
-        file.starts_with(&own).then(|| std::fs::remove_file(file).is_ok())
+        let (file, own) = (
+            std::fs::canonicalize(file).ok()?,
+            std::fs::canonicalize(own).ok()?,
+        );
+        file.starts_with(&own)
+            .then(|| std::fs::remove_file(file).is_ok())
     })
     .await
     .ok()
     .flatten();
     match gone {
         Some(true) => StatusCode::NO_CONTENT.into_response(),
-        Some(false) => status(StatusCode::INTERNAL_SERVER_ERROR, "The file could not be deleted"),
+        Some(false) => status(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "The file could not be deleted",
+        ),
         None => status(
             StatusCode::FORBIDDEN,
             "Only subtitles downloaded by the server can be deleted",
@@ -352,7 +368,10 @@ mod tests {
         let taken = vec![std::path::PathBuf::from("/x/eng.1.srt")];
         assert_eq!(file_name(&hit("en", false, "a.srt"), &taken), "eng.2.srt");
         assert_eq!(file_name(&hit("fr", true, "a.ass"), &taken), "fra.1.hi.ass");
-        assert_eq!(file_name(&hit("en", false, "../../x.exe"), &[]), "eng.1.srt");
+        assert_eq!(
+            file_name(&hit("en", false, "../../x.exe"), &[]),
+            "eng.1.srt"
+        );
         assert_eq!(file_name(&hit("../x", false, "a.vtt"), &[]), "x.1.vtt");
         assert_eq!(file_name(&hit("", false, "a.srt"), &[]), "und.1.srt");
         assert_eq!(three_letter("en"), "eng");

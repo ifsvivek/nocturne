@@ -214,14 +214,21 @@ mod tests {
     fn records_are_per_account_capped_and_survive_a_restart() {
         let d = tempfile::tempdir().unwrap();
         let mut f = File::load(d.path(), "legacy");
-        f.put_pref("a", key("usersettings", Some("Emby")), json!({"SortBy": "X"}))
-            .unwrap();
+        f.put_pref(
+            "a",
+            key("usersettings", Some("Emby")),
+            json!({"SortBy": "X"}),
+        )
+        .unwrap();
         f.accounts.entry("b".into()).or_default().config = Some(json!({"SubtitleMode": "Always"}));
         std::fs::write(d.path().join("userprefs.json"), f.bytes()).unwrap();
         let g = File::load(d.path(), "legacy");
         assert_eq!(g.accounts["a"].prefs["usersettings|emby"]["SortBy"], "X");
         assert!(g.accounts["b"].prefs.is_empty() && !g.accounts.contains_key("legacy"));
-        assert_eq!(g.accounts["b"].config.as_ref().unwrap()["SubtitleMode"], "Always");
+        assert_eq!(
+            g.accounts["b"].config.as_ref().unwrap()["SubtitleMode"],
+            "Always"
+        );
         let mut f = g;
         for i in 0..MAX_ENTRIES - 1 {
             f.put_pref("a", format!("id{i}|"), json!({})).unwrap();
@@ -243,10 +250,20 @@ mod tests {
             br#"{"usersettings|emby":{"SortBy":"Old"}}"#,
         )
         .unwrap();
-        std::fs::write(d.path().join("userconfig.json"), br#"{"SubtitleMode":"None"}"#).unwrap();
+        std::fs::write(
+            d.path().join("userconfig.json"),
+            br#"{"SubtitleMode":"None"}"#,
+        )
+        .unwrap();
         let f = File::load(d.path(), "legacy");
-        assert_eq!(f.accounts["legacy"].prefs["usersettings|emby"]["SortBy"], "Old");
-        assert_eq!(f.accounts["legacy"].config.as_ref().unwrap()["SubtitleMode"], "None");
+        assert_eq!(
+            f.accounts["legacy"].prefs["usersettings|emby"]["SortBy"],
+            "Old"
+        );
+        assert_eq!(
+            f.accounts["legacy"].config.as_ref().unwrap()["SubtitleMode"],
+            "None"
+        );
         assert!(!f.accounts.contains_key("other"));
     }
 }

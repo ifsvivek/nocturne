@@ -147,11 +147,7 @@ impl Subs {
         {
             return Ok(hits.clone());
         }
-        let hits = self
-            .engine()
-            .find_subtitles(&key, q)
-            .await
-            .map_err(why)?;
+        let hits = self.engine().find_subtitles(&key, q).await.map_err(why)?;
         let mut c = self.cache.lock().unwrap();
         if c.len() >= CACHE_MAX {
             c.retain(|_, (at, _)| at.elapsed() < CACHE_FOR);
@@ -266,7 +262,12 @@ pub async fn test(State(sh): State<Shared>, b: Option<Json<SubsPut>>) -> ApiResu
     s.bind(&sh).await;
     let b = b.map(|b| b.0).unwrap_or_default();
     let mut c = s.creds();
-    if let Some(k) = b.api_key.as_deref().map(str::trim).filter(|k| !k.is_empty()) {
+    if let Some(k) = b
+        .api_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|k| !k.is_empty())
+    {
         c.key = Some(k.into());
     }
     if let (Some(u), Some(p)) = (b.username.as_deref().map(str::trim), &b.password)
@@ -316,12 +317,10 @@ fn missing(index: &Path, wanted: &[String]) -> Res<Vec<(LocalId, View, Vec<Strin
             .collect();
         let mut unknown = false;
         let own = lib.subtitles(v.id);
-        let names = sidecars(&v.path)
-            .into_iter()
-            .map(|(_, n)| n)
-            .chain(own.iter().filter_map(|p| {
-                parse_name("x", &format!("x.{}", p.file_name()?.to_str()?))
-            }));
+        let names = sidecars(&v.path).into_iter().map(|(_, n)| n).chain(
+            own.iter()
+                .filter_map(|p| parse_name("x", &format!("x.{}", p.file_name()?.to_str()?))),
+        );
         for n in names {
             match n.language {
                 Some(l) => {
@@ -356,7 +355,10 @@ async fn download_with(sh: &Shared, subs: &Subs) -> Res<()> {
     subs.bind(sh).await;
     let c = subs.creds();
     if c.key.is_none() || c.login.is_none() {
-        return Err("OpenSubtitles needs your API key and your username and password (Settings, Subtitles)".into());
+        return Err(
+            "OpenSubtitles needs your API key and your username and password (Settings, Subtitles)"
+                .into(),
+        );
     }
     let mut wanted: Vec<String> = vec![];
     for l in cfg.subtitle_languages.iter().map(|l| canon(l)) {

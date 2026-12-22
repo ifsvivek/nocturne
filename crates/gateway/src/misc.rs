@@ -66,43 +66,43 @@ async fn client_log(_: Bytes) -> Json<Value> {
 
 pub fn routes(r: Routes) -> Routes {
     r.add("/Playback/BitrateTest", Access::Auth, get(bitrate_test))
-    .add("/ClientLog/Document", Access::Auth, post(client_log))
-    .add(
-        "/Localization/Cultures",
-        Access::Auth,
-        get(|St(st): St<State>| localization(st, "Cultures")),
-    )
-    .add(
-        "/Localization/Countries",
-        Access::Auth,
-        get(|St(st): St<State>| localization(st, "Countries")),
-    )
-    .add(
-        "/Localization/ParentalRatings",
-        Access::Auth,
-        get(|St(st): St<State>| localization(st, "ParentalRatings")),
-    )
-    // The web client's network check: never "local", so it measures the link and picks a bitrate.
-    .add(
-        "/System/Endpoint",
-        Access::Auth,
-        get(|| async { Json(json!({"IsLocal": false, "IsInNetwork": false})) }),
-    )
-    // SyncPlay stays in NOCTURNE (plan section 1): no groups.
-    .add(
-        "/SyncPlay/List",
-        Access::Auth,
-        get(|| async { Json(json!([])) }),
-    )
-    // Library grouping on the home settings page: the merged views are never grouped.
-    .add(
-        "/UserViews/GroupingOptions",
-        Access::Auth,
-        get(|| async { Json(json!([])) }),
-    )
-    .add(
-        "/Users/{userId}/GroupingOptions",
-        Access::Auth,
-        get(|| async { Json(json!([])) }),
-    )
+        .add("/ClientLog/Document", Access::Auth, post(client_log))
+        .add(
+            "/Localization/Cultures",
+            Access::Auth,
+            get(|St(st): St<State>| localization(st, "Cultures")),
+        )
+        .add(
+            "/Localization/Countries",
+            Access::Auth,
+            get(|St(st): St<State>| localization(st, "Countries")),
+        )
+        .add(
+            "/Localization/ParentalRatings",
+            Access::Auth,
+            get(|St(st): St<State>| localization(st, "ParentalRatings")),
+        )
+        // The web client's network check: never "local", so it measures the link and picks a bitrate.
+        .add(
+            "/System/Endpoint",
+            Access::Auth,
+            get(|| async { Json(json!({"IsLocal": false, "IsInNetwork": false})) }),
+        )
+        // SyncPlay stays in NOCTURNE (plan section 1): no groups.
+        .add(
+            "/SyncPlay/List",
+            Access::Auth,
+            get(|| async { Json(json!([])) }),
+        )
+        // Library grouping on the home settings page: the merged views are never grouped.
+        .add(
+            "/UserViews/GroupingOptions",
+            Access::Auth,
+            get(|| async { Json(json!([])) }),
+        )
+        .add(
+            "/Users/{userId}/GroupingOptions",
+            Access::Auth,
+            get(|| async { Json(json!([])) }),
+        )
 }

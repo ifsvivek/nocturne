@@ -440,7 +440,13 @@ pub fn local_media(path: &Path, extra: Vec<PathBuf>) -> Option<Arc<Media>> {
         let said = (name.split('.').count() > 2)
             .then(|| parse_name("x", &format!("x.{name}")))
             .flatten();
-        Some((p, said.unwrap_or(Name { ext, ..Default::default() })))
+        Some((
+            p,
+            said.unwrap_or(Name {
+                ext,
+                ..Default::default()
+            }),
+        ))
     }));
     if subs.is_empty() {
         return base;

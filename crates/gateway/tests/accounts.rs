@@ -534,11 +534,24 @@ async fn display_preferences_and_configuration_are_per_account() {
         .await;
     assert_eq!(code, 204);
     let (_, bob_sees) = g
-        .call("GET", &tb, "/DisplayPreferences/usersettings?client=emby", None)
+        .call(
+            "GET",
+            &tb,
+            "/DisplayPreferences/usersettings?client=emby",
+            None,
+        )
         .await;
-    assert_eq!(bob_sees["SortBy"], "SortName", "bob has his own, still the default");
+    assert_eq!(
+        bob_sees["SortBy"], "SortName",
+        "bob has his own, still the default"
+    );
     let (_, alice_sees) = g
-        .call("GET", &ta, "/DisplayPreferences/usersettings?client=emby&userId=bob", None)
+        .call(
+            "GET",
+            &ta,
+            "/DisplayPreferences/usersettings?client=emby&userId=bob",
+            None,
+        )
         .await;
     assert_eq!(alice_sees["CustomPrefs"]["x"], "alice");
     // Bob names alice in the path: it is still his own record that changes.
@@ -592,21 +605,23 @@ async fn tags_hide_local_titles_everywhere() {
     put(
         media.join("Scary (2001)"),
         "Scary (2001).mkv",
-        Some(("Scary (2001).nfo", "<movie><title>Scary</title><tag>Gore</tag></movie>")),
+        Some((
+            "Scary (2001).nfo",
+            "<movie><title>Scary</title><tag>Gore</tag></movie>",
+        )),
     );
     put(
         media.join("Cosy (2002)"),
         "Cosy (2002).mkv",
-        Some(("Cosy (2002).nfo", "<movie><title>Cosy</title><tag>family</tag></movie>")),
+        Some((
+            "Cosy (2002).nfo",
+            "<movie><title>Cosy</title><tag>family</tag></movie>",
+        )),
     );
     put(media.join("Plain (2003)"), "Plain (2003).mkv", None);
     for (show, tag) in [("Grim Show", "gore"), ("Nice Show", "FAMILY")] {
         let d = media.join(show);
-        put(
-            d.clone(),
-            "tvshow.nfo",
-            None,
-        );
+        put(d.clone(), "tvshow.nfo", None);
         std::fs::write(
             d.join("tvshow.nfo"),
             format!("<tvshow><title>{show}</title><tag>{tag}</tag></tvshow>"),
@@ -649,19 +664,30 @@ async fn tags_hide_local_titles_everywhere() {
     let (boss, all) = list("boss").await;
     // movies, shows, seasons, episodes
     assert_eq!(
-        [("Movie", 3), ("Series", 2), ("Season", 2), ("Episode", 2)].map(|(t, n)| count(&all, t) == n),
+        [("Movie", 3), ("Series", 2), ("Season", 2), ("Episode", 2)]
+            .map(|(t, n)| count(&all, t) == n),
         [true; 4],
         "{all:?}"
     );
     let (kid, items) = list("kid").await;
     assert_eq!(
-        [count(&items, "Movie"), count(&items, "Series"), count(&items, "Season"), count(&items, "Episode")],
+        [
+            count(&items, "Movie"),
+            count(&items, "Series"),
+            count(&items, "Season"),
+            count(&items, "Episode")
+        ],
         [2, 1, 1, 1],
         "the blocked movie and the whole blocked show are gone"
     );
     let (pick, items) = list("pick").await;
     assert_eq!(
-        [count(&items, "Movie"), count(&items, "Series"), count(&items, "Season"), count(&items, "Episode")],
+        [
+            count(&items, "Movie"),
+            count(&items, "Series"),
+            count(&items, "Season"),
+            count(&items, "Episode")
+        ],
         [1, 1, 1, 1],
         "only family titles, and the family show's children"
     );
@@ -689,15 +715,37 @@ async fn tags_hide_local_titles_everywhere() {
             format!("/Videos/{id}/stream"),
             format!("/Items/{id}/Download"),
         ] {
-            assert_eq!(g.call("GET", &kid, &path, None).await.0, 404, "{what} {path}");
-            assert_eq!(g.call("GET", &boss, &path, None).await.0, 200, "boss {what} {path}");
+            assert_eq!(
+                g.call("GET", &kid, &path, None).await.0,
+                404,
+                "{what} {path}"
+            );
+            assert_eq!(
+                g.call("GET", &boss, &path, None).await.0,
+                200,
+                "boss {what} {path}"
+            );
         }
     }
-    assert_eq!(g.call("GET", &pick, &format!("/Items/{plain}"), None).await.0, 404);
-    assert_eq!(g.call("GET", &kid, &format!("/Items/{plain}"), None).await.0, 200);
-    let (_, hints) = g.call("GET", &kid, "/Search/Hints?SearchTerm=Scary", None).await;
+    assert_eq!(
+        g.call("GET", &pick, &format!("/Items/{plain}"), None)
+            .await
+            .0,
+        404
+    );
+    assert_eq!(
+        g.call("GET", &kid, &format!("/Items/{plain}"), None)
+            .await
+            .0,
+        200
+    );
+    let (_, hints) = g
+        .call("GET", &kid, "/Search/Hints?SearchTerm=Scary", None)
+        .await;
     assert_eq!(hints["SearchHints"].as_array().unwrap().len(), 0);
-    let (_, hints) = g.call("GET", &boss, "/Search/Hints?SearchTerm=Scary", None).await;
+    let (_, hints) = g
+        .call("GET", &boss, "/Search/Hints?SearchTerm=Scary", None)
+        .await;
     assert_eq!(hints["SearchHints"].as_array().unwrap().len(), 1);
     // Folders are not titles: the allowed list leaves the views alone; the field of the show's tags never reaches a client.
     let (_, views) = g.call("GET", &pick, "/UserViews", None).await;
@@ -759,86 +807,219 @@ async fn subtitles_are_searched_downloaded_and_deleted_without_touching_the_medi
     let dir = media.join("Heat (1995)");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("Heat (1995).mkv"), "heat").unwrap();
-    std::fs::write(dir.join("Heat (1995).en.srt"), "1\n00:00:01,000 --> 00:00:02,000\nSide\n").unwrap();
+    std::fs::write(
+        dir.join("Heat (1995).en.srt"),
+        "1\n00:00:01,000 --> 00:00:02,000\nSide\n",
+    )
+    .unwrap();
     std::fs::write(dir.join("Heat (1995).nfo"), "<movie><title>Heat</title><year>1995</year><mpaa>Rated R</mpaa><uniqueid type=\"imdb\">tt0113277</uniqueid></movie>").unwrap();
     let index = g._d.path().join("index");
     nocturne_local::Library::open(&index)
         .unwrap()
-        .scan(std::slice::from_ref(&media), &std::sync::atomic::AtomicBool::new(false), |_| {})
+        .scan(
+            std::slice::from_ref(&media),
+            &std::sync::atomic::AtomicBool::new(false),
+            |_| {},
+        )
         .unwrap();
     g.st.set_upstreams(vec![Upstream {
         id: SourceId(3),
         label: "Local".into(),
-        kind: UpKind::Local { roots: vec![media.clone()], index: Some(index.clone()) },
+        kind: UpKind::Local {
+            roots: vec![media.clone()],
+            index: Some(index.clone()),
+        },
         state: UpState::Ready,
     }]);
     let files = |d: &std::path::Path| {
-        let mut v: Vec<_> = std::fs::read_dir(d).unwrap().map(|e| e.unwrap().file_name()).collect();
+        let mut v: Vec<_> = std::fs::read_dir(d)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
         v.sort();
         v
     };
     let media_before = files(&dir);
-    let provider = Arc::new(FakeSubs { asked: Mutex::default() });
+    let provider = Arc::new(FakeSubs {
+        asked: Mutex::default(),
+    });
     let slot = g.st.ext::<nocturne_gateway::remote_subs::Slot>();
     let (_, boss_t) = g.login("boss", "b").await;
     let (_, kid_t) = g.login("kid", "k").await;
     let (_, teen_t) = g.login("teen", "t").await;
     let (_, items) = g
-        .call("GET", &boss_t, "/Items?Recursive=true&IncludeItemTypes=Movie", None)
+        .call(
+            "GET",
+            &boss_t,
+            "/Items?Recursive=true&IncludeItemTypes=Movie",
+            None,
+        )
         .await;
     let id = items["Items"][0]["Id"].as_str().unwrap().to_string();
     let search = format!("/Items/{id}/RemoteSearch/Subtitles/eng");
 
     // No provider installed: an empty list, and no download.
-    assert_eq!(g.call("GET", &boss_t, &search, None).await, (200, json!([])));
-    assert_eq!(g.call("POST", &boss_t, &format!("/Items/{id}/RemoteSearch/Subtitles/42"), None).await.0, 503);
+    assert_eq!(
+        g.call("GET", &boss_t, &search, None).await,
+        (200, json!([]))
+    );
+    assert_eq!(
+        g.call(
+            "POST",
+            &boss_t,
+            &format!("/Items/{id}/RemoteSearch/Subtitles/42"),
+            None
+        )
+        .await
+        .0,
+        503
+    );
     slot.set(Some(provider.clone()));
 
-    assert_eq!(g.call("GET", &kid_t, &search, None).await.0, 403, "not the server's manager");
-    assert_eq!(g.call("DELETE", &kid_t, &format!("/Videos/{id}/Subtitles/0"), None).await.0, 403);
-    assert_eq!(g.call("GET", &teen_t, &search, None).await.0, 404, "an item above the parental limit does not exist for them");
+    assert_eq!(
+        g.call("GET", &kid_t, &search, None).await.0,
+        403,
+        "not the server's manager"
+    );
+    assert_eq!(
+        g.call("DELETE", &kid_t, &format!("/Videos/{id}/Subtitles/0"), None)
+            .await
+            .0,
+        403
+    );
+    assert_eq!(
+        g.call("GET", &teen_t, &search, None).await.0,
+        404,
+        "an item above the parental limit does not exist for them"
+    );
     let (code, found) = g.call("GET", &boss_t, &search, None).await;
     assert_eq!(code, 200, "{found}");
     assert_eq!(
-        (found[0]["Id"].as_str(), found[0]["ThreeLetterISOLanguageName"].as_str(), found[0]["ProviderName"].as_str()),
+        (
+            found[0]["Id"].as_str(),
+            found[0]["ThreeLetterISOLanguageName"].as_str(),
+            found[0]["ProviderName"].as_str()
+        ),
         (Some("42"), Some("eng"), Some("Fake"))
     );
     {
         let q = provider.asked.lock().unwrap();
-        assert_eq!((q[0].title.as_str(), q[0].year, q[0].imdb.as_deref(), q[0].langs.clone()), ("Heat", Some(1995), Some("0113277"), vec!["en".to_string()]));
+        assert_eq!(
+            (
+                q[0].title.as_str(),
+                q[0].year,
+                q[0].imdb.as_deref(),
+                q[0].langs.clone()
+            ),
+            ("Heat", Some(1995), Some("0113277"), vec!["en".to_string()])
+        );
     }
     let dl = format!("/Items/{id}/RemoteSearch/Subtitles/");
-    assert_eq!(g.call("POST", &boss_t, &format!("{dl}7"), None).await.0, 404, "an id nobody listed");
-    assert_eq!(g.call("POST", &boss_t, &format!("{dl}../../x"), None).await.0, 404);
+    assert_eq!(
+        g.call("POST", &boss_t, &format!("{dl}7"), None).await.0,
+        404,
+        "an id nobody listed"
+    );
+    assert_eq!(
+        g.call("POST", &boss_t, &format!("{dl}../../x"), None)
+            .await
+            .0,
+        404
+    );
     let streams = async || -> Vec<Value> {
         let (_, d) = g.call("GET", &boss_t, &format!("/Items/{id}"), None).await;
-        d["MediaStreams"].as_array().unwrap().iter().filter(|s| s["Type"] == "Subtitle").cloned().collect()
+        d["MediaStreams"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|s| s["Type"] == "Subtitle")
+            .cloned()
+            .collect()
     };
     let before = streams().await;
     assert_eq!(before.len(), 1, "the file next to the video");
-    assert_eq!(g.call("POST", &boss_t, &format!("{dl}42"), None).await.0, 204);
-    assert_eq!(g.call("POST", &boss_t, &format!("{dl}42"), None).await.0, 204);
+    assert_eq!(
+        g.call("POST", &boss_t, &format!("{dl}42"), None).await.0,
+        204
+    );
+    assert_eq!(
+        g.call("POST", &boss_t, &format!("{dl}42"), None).await.0,
+        204
+    );
     let after = streams().await;
     assert_eq!(after.len(), 3, "{after:?}");
-    let langs: Vec<_> = after.iter().filter_map(|s| s["Language"].as_str()).collect();
-    assert_eq!(langs.iter().filter(|l| **l == "eng").count(), 2, "{after:?}");
+    let langs: Vec<_> = after
+        .iter()
+        .filter_map(|s| s["Language"].as_str())
+        .collect();
+    assert_eq!(
+        langs.iter().filter(|l| **l == "eng").count(),
+        2,
+        "{after:?}"
+    );
     let own = index.join("subtitles");
-    let lid = std::fs::read_dir(&own).unwrap().next().unwrap().unwrap().path();
+    let lid = std::fs::read_dir(&own)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
     assert_eq!(files(&lid), ["eng.1.srt", "eng.2.srt"]);
-    assert_eq!(files(&dir), media_before, "nothing was written next to the video");
+    assert_eq!(
+        files(&dir),
+        media_before,
+        "nothing was written next to the video"
+    );
 
     // Delete: the sidecar is refused, a download goes.
     let idx = |s: &Value| s["Index"].as_u64().unwrap();
     let side = idx(&before[0]);
     let mine: Vec<u64> = after.iter().map(idx).filter(|i| *i != side).collect();
-    assert_eq!(g.call("DELETE", &boss_t, &format!("/Videos/{id}/Subtitles/{side}"), None).await.0, 403);
-    assert_eq!(g.call("DELETE", &boss_t, "/Videos/{id}/Subtitles/99".replace("{id}", &id).as_str(), None).await.0, 404);
+    assert_eq!(
+        g.call(
+            "DELETE",
+            &boss_t,
+            &format!("/Videos/{id}/Subtitles/{side}"),
+            None
+        )
+        .await
+        .0,
+        403
+    );
+    assert_eq!(
+        g.call(
+            "DELETE",
+            &boss_t,
+            "/Videos/{id}/Subtitles/99".replace("{id}", &id).as_str(),
+            None
+        )
+        .await
+        .0,
+        404
+    );
     assert_eq!(files(&dir), media_before, "the sidecar is still there");
-    assert_eq!(g.call("DELETE", &boss_t, &format!("/Videos/{id}/Subtitles/{}", mine[0]), None).await.0, 204);
+    assert_eq!(
+        g.call(
+            "DELETE",
+            &boss_t,
+            &format!("/Videos/{id}/Subtitles/{}", mine[0]),
+            None
+        )
+        .await
+        .0,
+        204
+    );
     assert_eq!(files(&lid).len(), 1);
     assert_eq!(streams().await.len(), 2, "the list follows at once");
-    let (code, _) = g.call("GET", &boss_t, "/Providers/Subtitles/Subtitles/42", None).await;
+    let (code, _) = g
+        .call("GET", &boss_t, "/Providers/Subtitles/Subtitles/42", None)
+        .await;
     assert_eq!(code, 200);
-    assert_eq!(g.call("GET", &kid_t, "/Providers/Subtitles/Subtitles/42", None).await.0, 403);
+    assert_eq!(
+        g.call("GET", &kid_t, "/Providers/Subtitles/Subtitles/42", None)
+            .await
+            .0,
+        403
+    );
     g.st.stop();
 }
