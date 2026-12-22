@@ -1157,15 +1157,13 @@ fn probes_are_asked_for_nonempty_videos_and_kept() {
         r#"{"streams":[{"codec_type":"video","codec_name":"h264","width":1920,"height":1080}],"format":{"duration":"90"}}"#,
     )
     .unwrap();
-    assert_eq!(lib.apply_probes(vec![(todo[0].0, probe)]).unwrap(), 1);
+    // A probe for a file that is gone from the index is dropped.
     assert_eq!(
-        lib.apply_probes(vec![(
-            LocalId(999),
-            nocturne_local::probe::parse("{}").unwrap()
-        )])
-        .unwrap(),
+        lib.apply_probes(vec![(LocalId(999), probe.clone())])
+            .unwrap(),
         0
     );
+    assert_eq!(lib.apply_probes(vec![(todo[0].0, probe)]).unwrap(), 1);
     assert!(lib.probe_todo().is_empty());
     let lib = Library::open(&f.data).unwrap();
     assert_eq!(lib.probe_of(todo[0].0).unwrap().runtime_secs, Some(90.0));
