@@ -4,7 +4,7 @@ use crate::auth::client_info;
 use crate::idmap::{Gid, IdMap, Member, key_local, key_merge, key_single};
 pub use crate::lists::enc;
 use crate::lists::{self, Entry, Group, PageCache, Query, Sort, Window, encode_query};
-use crate::local_dto::{self, Filter};
+use crate::local_dto::{self, Facet, Filter};
 use crate::rewrite::{
     Aliases, JsonCtx, UrlCtx, rewrite_refs, rewrite_source, rewrite_urls_in, scrub,
 };
@@ -606,26 +606,7 @@ pub async fn collect(st: &State, sp: &Spec<'_>) -> Collected {
         c.sum += n;
     }
     if let Some(f) = &sp.local {
-        for l in locals(st) {
-            let (st2, f2, rw2) = (st.clone(), f.clone(), rw.clone());
-            let l2 = l.clone();
-            let got = tokio::task::spawn_blocking(move || {
-                let mut f = f2;
-                if let Some(Some(p)) = &f.parent
-                    && !matches!(local_dto::parse_member(p), Some(t) if local_dto::src_of(&t) == l2.id)
-                {
-                    f.parent = Some(None);
-                }
-                let h = hub(&st2);
-                local_dto::with_lib(&st2, l2.id, |lib| {
-                    let cx = local_dto::Ctx { ids: &st2.ids, alias: &h.alias, server_id: &rw2.server_id, src: l2.id };
-                    local_dto::query(lib, &f, &cx)
-                })
-            })
-            .await
-            .ok()
-            .flatten()
-            .unwrap_or_default();
+        for (l, got) in local_dtos(st, f, &rw).await {
             c.sum += got.len() as u64;
             c.entries
                 .extend(got.into_iter().filter_map(|d| local_entry(&l, d)));
@@ -634,78 +615,171 @@ pub async fn collect(st: &State, sp: &Spec<'_>) -> Collected {
     c
 }
 
-/// The part of a list query the local library can honour. `None` when the query asks for something it cannot (favourites, people, genres by id...), so local items stay out.
-pub fn local_filter(st: &State, q: &Query) -> Option<Filter> {
-    for k in [
-        "GenreIds",
-        "StudioIds",
-        "PersonIds",
-        "ArtistIds",
-        "AlbumIds",
-        "AlbumArtistIds",
-        "Person",
-        "Studios",
-    ] {
-        if q.get(k).is_some_and(|v| !v.is_empty()) {
-            return None;
-        }
+/// What `f` selects in each local library, as DTOs (filtered, unsorted).
+pub async fn local_dtos(st: &State, f: &Filter, rw: &Arc<Rw>) -> Vec<(LocalSrc, Vec<Value>)> {
+    let mut out = vec![];
+    for l in locals(st) {
+        let (st2, f2, rw2, l2) = (st.clone(), f.clone(), rw.clone(), l.clone());
+        let got = tokio::task::spawn_blocking(move || {
+            let mut f = f2;
+            // A merged parent or id list names things in every local source: keep the ones of this library.
+            let mine = |m: &str| matches!(local_dto::parse_member(m), Some(t) if local_dto::src_of(&t) == l2.id);
+            if let Some(Some(p)) = &f.parent
+                && !mine(p)
+            {
+                f.parent = Some(f.parent_alts.iter().find(|a| mine(a)).cloned());
+            }
+            if let Some(ids) = &mut f.ids {
+                ids.retain(|i| mine(i));
+            }
+            let h = hub(&st2);
+            local_dto::with_lib(&st2, l2.id, |lib| {
+                let cx = local_dto::Ctx {
+                    ids: &st2.ids,
+                    alias: &h.alias,
+                    server_id: &rw2.server_id,
+                    src: l2.id,
+                };
+                local_dto::query(lib, &f, &cx)
+            })
+        })
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+        out.push((l, got));
     }
-    if q.flag("IsFavorite") == Some(true)
-        || q.csv("Filters")
-            .iter()
-            .any(|f| f.eq_ignore_ascii_case("IsFavorite"))
-    {
+    out
+}
+
+/// The local names (`genre|studio|cast|artist:<src>:<name>`) behind the gateway ids in `ids` of one `kind` (a `Target::Name` kind); ids of other sources contribute none.
+fn local_names(st: &State, ids: &str, kind: &str) -> Vec<String> {
+    ids.split(',')
+        .filter_map(|g| st.ids.resolve_str(g))
+        .flat_map(|(_, m)| m)
+        .filter(|m| m.source == local_dto::SRC)
+        .filter_map(|m| match local_dto::parse_member(&m.id) {
+            Some(local_dto::Target::Name(_, k, name)) if k == kind => Some(name),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Every local member of the gateway ids in `ids` (a comma list).
+fn local_members(st: &State, ids: &str) -> Vec<String> {
+    ids.split(',')
+        .filter_map(|g| st.ids.resolve_str(g))
+        .flat_map(|(_, m)| m)
+        .filter(|m| m.source == local_dto::SRC)
+        .map(|m| m.id)
+        .collect()
+}
+
+fn non_empty<'a>(q: &'a Query, k: &str) -> Option<&'a str> {
+    q.get(k).filter(|s| !s.is_empty())
+}
+
+/// The part of a list query the local library can honour. `None` when the query asks for something it has nothing of (albums, 3D), so local items stay out. Names are looked up through the id map: a gateway id that is no local name selects nothing here.
+pub fn local_filter(st: &State, q: &Query) -> Option<Filter> {
+    if non_empty(q, "AlbumIds").is_some() || q.flag("Is3D") == Some(true) {
         return None;
     }
-    let local_member = |g: &str| {
-        st.ids.resolve_str(g).and_then(|(_, m)| {
-            m.into_iter()
-                .find(|m| m.source == local_dto::SRC)
-                .map(|m| m.id)
-        })
-    };
-    let parent = q
-        .get("ParentId")
-        .or(q.get("SeriesId"))
-        .filter(|s| !s.is_empty())
-        .map(local_member);
-    let ids = q
-        .get("Ids")
-        .filter(|s| !s.is_empty())
-        .map(|v| v.split(',').filter_map(local_member).collect::<Vec<_>>());
+    let mut facets = vec![];
+    for (param, facet, kind) in [
+        ("GenreIds", Facet::Genre, "Genre"),
+        ("StudioIds", Facet::Studio, "Studio"),
+        ("ArtistIds", Facet::Artist, "MusicArtist"),
+        ("AlbumArtistIds", Facet::Artist, "MusicArtist"),
+    ] {
+        if let Some(v) = non_empty(q, param) {
+            facets.push((facet, local_names(st, v, kind)));
+        }
+    }
+    for (param, facet) in [
+        ("Studios", Facet::Studio),
+        ("Tags", Facet::Tag),
+        ("OfficialRatings", Facet::Rating),
+    ] {
+        if non_empty(q, param).is_some() {
+            facets.push((facet, q.csv(param)));
+        }
+    }
+    let mut persons: Option<Vec<String>> = None;
+    if let Some(v) = non_empty(q, "PersonIds") {
+        persons = Some(local_names(st, v, "Person"));
+    }
+    if non_empty(q, "Person").is_some() {
+        persons.get_or_insert_default().extend(q.csv("Person"));
+    }
+    let local_member = |g: &str| local_members(st, g).into_iter().next();
+    let parent_gid = non_empty(q, "ParentId").or(non_empty(q, "SeriesId"));
+    let parent = parent_gid.map(local_member);
+    let mut ids = non_empty(q, "Ids").map(|v| local_members(st, v));
     let mut played = q.flag("IsPlayed");
+    let (mut resumable, mut favourite) = (None, q.flag("IsFavorite") == Some(true));
     for f in q.csv("Filters") {
         match f.to_ascii_lowercase().as_str() {
             "isplayed" => played = Some(true),
             "isunplayed" => played = Some(false),
+            "isresumable" => resumable = Some(true),
+            "isfavorite" => favourite = true,
             _ => {}
         }
     }
-    Some(Filter {
-        types: q
-            .csv("IncludeItemTypes")
+    if favourite {
+        // Favourites live in the gateway's overlay: those it knows are the candidates, every other filter then applies to them.
+        let favs: Vec<String> = overlay(st)
+            .favourites()
+            .into_iter()
+            .flat_map(|g| local_members(st, &g.to_string()))
+            .collect();
+        ids = Some(match ids {
+            Some(given) => given.into_iter().filter(|i| favs.contains(i)).collect(),
+            None => favs,
+        });
+    }
+    let lower = |k: &str| {
+        q.csv(k)
             .iter()
             .map(|t| t.to_ascii_lowercase())
-            .collect(),
-        search: q
-            .get("SearchTerm")
-            .filter(|s| !s.is_empty())
-            .map(String::from),
+            .collect::<Vec<_>>()
+    };
+    let text = |k: &str| non_empty(q, k).map(String::from);
+    Some(Filter {
+        types: lower("IncludeItemTypes"),
+        search: text("SearchTerm"),
         genres: q.csv("Genres"),
         years: q
             .csv("Years")
             .iter()
             .filter_map(|y| y.parse().ok())
             .collect(),
-        name_starts: q
-            .get("NameStartsWith")
-            .filter(|s| !s.is_empty())
-            .map(String::from),
+        name_starts: text("NameStartsWith"),
         played,
         parent,
+        parent_alts: parent_gid.map(|g| local_members(st, g)).unwrap_or_default(),
         ids,
         recursive: q.flag("Recursive").unwrap_or(false),
         group_series: false,
+        exclude_ids: non_empty(q, "ExcludeItemIds")
+            .map(|v| local_members(st, v))
+            .unwrap_or_default(),
+        exclude_types: lower("ExcludeItemTypes"),
+        facets,
+        person_types: lower("PersonTypes"),
+        persons,
+        has_overview: q.flag("HasOverview"),
+        has_subtitles: q.flag("HasSubtitles"),
+        is_hd: q.flag("IsHD"),
+        is_folder: q.flag("IsFolder"),
+        resumable,
+        video_types: lower("VideoTypes"),
+        media_types: lower("MediaTypes"),
+        min_rating: non_empty(q, "MinCommunityRating").and_then(|v| v.parse().ok()),
+        premiered_min: text("MinPremiereDate"),
+        premiered_max: text("MaxPremiereDate"),
+        name_from: text("NameStartsWithOrGreater"),
+        name_below: text("NameLessThan"),
     })
 }
 
@@ -716,9 +790,15 @@ pub fn page(st: &State, c: Collected, order: &Order, w: Window, token: Option<&s
     let n = groups.len();
     let total = lists::merged_total(c.sum, seen, n);
     let groups: Vec<Group> = groups.into_iter().skip(w.start).take(w.size()).collect();
+    // At least as many as the page reaches.
+    let reached = if groups.is_empty() {
+        0
+    } else {
+        w.start + groups.len()
+    };
     list_json(
         finish(st, groups, token),
-        total.max((w.start + n.min(w.size())) as u64 * u64::from(n > 0)),
+        total.max(reached as u64),
         w.start,
     )
 }
@@ -909,11 +989,7 @@ async fn items_list(St(st): St<State>, headers: HeaderMap, uri: Uri) -> Response
         forced: &[],
         local: local_filter(&st, &q),
     };
-    let mut c = collect(&st, &sp).await;
-    if sort.is_random() {
-        // Random is per request: the sort key is derived from the id, so the order is stable inside one page but not shown twice the same way.
-        c.entries.reverse();
-    }
+    let c = collect(&st, &sp).await;
     let mut v = page(&st, c, &Order::Sort(sort.clone()), w, tok.as_deref());
     crate::playlists::merge_into(&st, &q, tok.as_deref(), &mut v).await;
     let favs = q.flag("IsFavorite") == Some(true)
@@ -923,7 +999,27 @@ async fn items_list(St(st): St<State>, headers: HeaderMap, uri: Uri) -> Response
     if favs {
         overlay_favourites(&st, &q, &sort, w.start, tok.as_deref(), &mut v).await;
     }
+    if q.flag("EnableTotalRecordCount") == Some(false) {
+        let n = v["Items"].as_array().map_or(0, Vec::len);
+        v["TotalRecordCount"] = n.into();
+    }
+    trim_fields(&mut v, &q);
     json_out(&st, &v)
+}
+
+/// What a list leaves out unless `Fields` asks for it (a server does the same): the cast of every item is heavy and rarely read.
+fn trim_fields(v: &mut Value, q: &Query) {
+    if q.csv("Fields")
+        .iter()
+        .any(|f| f.eq_ignore_ascii_case("People"))
+    {
+        return;
+    }
+    for o in v["Items"].as_array_mut().into_iter().flatten() {
+        if let Some(o) = o.as_object_mut() {
+            o.remove("People");
+        }
+    }
 }
 
 /// With server writes off a favourite lives only in the gateway overlay, so a server does not list it: add those (first page only) and drop what the overlay un-favourited.
@@ -942,6 +1038,14 @@ async fn overlay_favourites(
         let types = q.csv("IncludeItemTypes");
         for gid in overlay(st).favourites() {
             if items.iter().any(|i| i["Id"] == gid.to_string()) {
+                continue;
+            }
+            // Local copies are listed (and filtered) by the local library itself.
+            if st
+                .ids
+                .resolve(gid)
+                .is_some_and(|m| m.iter().any(|m| m.source == local_dto::SRC))
+            {
                 continue;
             }
             if let Some(d) = detail(st, gid, tok).await
@@ -1404,7 +1508,9 @@ async fn names_value(st: &State, path: &'static str, q: &Query, tok: Option<&str
     )
     .await;
     let mut buckets: Vec<(String, Vec<Entry>)> = vec![];
-    for e in c.entries {
+    let mut entries = c.entries;
+    entries.extend(local_name_entries(st, path, q).await);
+    for e in entries {
         let k = format!(
             "name:{path}:{}",
             e.dto["Name"].as_str().unwrap_or("").to_lowercase()
@@ -1419,6 +1525,13 @@ async fn names_value(st: &State, path: &'static str, q: &Query, tok: Option<&str
         .into_iter()
         .map(|(k, mut copies)| {
             copies.sort_by_key(|c| c.src);
+            // The list shows the first copy: its counts are the whole title count.
+            for key in COUNTS {
+                let n: Vec<u64> = copies.iter().filter_map(|c| c.dto[key].as_u64()).collect();
+                if !n.is_empty() {
+                    copies[0].dto[key] = n.iter().sum::<u64>().into();
+                }
+            }
             Group {
                 key: Some(k),
                 copies,
@@ -1429,6 +1542,135 @@ async fn names_value(st: &State, path: &'static str, q: &Query, tok: Option<&str
     let total = groups.len() as u64;
     let groups: Vec<Group> = groups.into_iter().skip(w.start).take(w.size()).collect();
     list_json(finish(st, groups, tok), total, w.start)
+}
+
+/// The item counts of a name entry (`Fields=ItemCounts`), by the type of title.
+const COUNTS: [&str; 4] = ["MovieCount", "SeriesCount", "EpisodeCount", "SongCount"];
+
+/// The titles of the local libraries a name list or filter list is about: the query's own filters, without the ones that name the entries of the list itself.
+async fn local_scope(st: &State, q: &Query, default: &[&str]) -> Vec<(LocalSrc, Vec<Value>)> {
+    let mut iq = q.clone();
+    iq.0.retain(|(k, _)| {
+        ![
+            "SearchTerm",
+            "NameStartsWith",
+            "NameStartsWithOrGreater",
+            "NameLessThan",
+        ]
+        .iter()
+        .any(|n| k.eq_ignore_ascii_case(n))
+    });
+    let Some(mut f) = local_filter(st, &iq) else {
+        return vec![];
+    };
+    f.recursive = true;
+    if f.types.is_empty() {
+        f.types = default.iter().map(|t| (*t).to_string()).collect();
+    }
+    local_dtos(st, &f, &Arc::new(rw(st))).await
+}
+
+/// What the local libraries add to a name list (genres, studios, persons, artists, years): one entry per name on their titles, with how many of each kind carry it.
+async fn local_name_entries(st: &State, path: &str, q: &Query) -> Vec<Entry> {
+    let (prefix, kind, default): (&str, &str, &[&str]) = match path {
+        "/Genres" => ("genre", "Genre", &["movie", "series"]),
+        "/MusicGenres" => ("genre", "MusicGenre", &["audio"]),
+        "/Studios" => ("studio", "Studio", &["movie", "series"]),
+        "/Persons" => ("cast", "Person", &["movie", "series"]),
+        "/Artists" | "/Artists/AlbumArtists" => ("artist", "MusicArtist", &["audio"]),
+        "/Years" => ("year", "Year", &["movie", "series"]),
+        _ => return vec![],
+    };
+    let names = |d: &Value| -> Vec<String> {
+        let strs = |v: &Value| -> Vec<String> {
+            v.as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|x| x.as_str().or(x["Name"].as_str()))
+                .map(String::from)
+                .collect()
+        };
+        match path {
+            "/Genres" | "/MusicGenres" => strs(&d["Genres"]),
+            "/Studios" => strs(&d["Studios"]),
+            "/Persons" => strs(&d["People"]),
+            "/Artists" => strs(&d["Artists"]),
+            "/Artists/AlbumArtists" => strs(&json!([d["AlbumArtist"]])),
+            _ => d["ProductionYear"]
+                .as_u64()
+                .map(|y| y.to_string())
+                .into_iter()
+                .collect(),
+        }
+    };
+    let fold = nocturne_local::fold;
+    let wanted = |k: &str| q.get(k).filter(|s| !s.is_empty()).map(fold);
+    let (search, starts, from, below) = (
+        wanted("SearchTerm"),
+        wanted("NameStartsWith"),
+        wanted("NameStartsWithOrGreater"),
+        wanted("NameLessThan"),
+    );
+    let server_id = rw(st).server_id;
+    let mut out = vec![];
+    for (l, dtos) in local_scope(st, q, default).await {
+        let mut rows: HashMap<String, (String, [u64; 4])> = HashMap::new();
+        for d in &dtos {
+            let slot = match d["Type"].as_str() {
+                Some("Movie") => 0,
+                Some("Series") => 1,
+                Some("Episode") => 2,
+                _ => 3,
+            };
+            for n in names(d) {
+                let f = fold(&n);
+                if search.as_ref().is_some_and(|s| !f.contains(s))
+                    || starts.as_ref().is_some_and(|s| !f.starts_with(s))
+                    || from.as_ref().is_some_and(|s| f < *s)
+                    || below.as_ref().is_some_and(|s| f >= *s)
+                {
+                    continue;
+                }
+                rows.entry(f).or_insert_with(|| (n, [0; 4])).1[slot] += 1;
+            }
+        }
+        for (name, n) in rows.into_values() {
+            let mut m = json!({
+                "Name": name, "SortName": fold(&name), "Id": format!("{prefix}:{}:{name}", l.id.0),
+                "ServerId": server_id, "Type": kind, "IsFolder": kind != "Person",
+                "LocationType": "Virtual", "ImageTags": {}, "BackdropImageTags": [],
+            });
+            for (k, c) in COUNTS.into_iter().zip(n) {
+                if c > 0 {
+                    m[k] = c.into();
+                }
+            }
+            out.extend(local_entry(&l, m));
+        }
+    }
+    out
+}
+
+/// What the local libraries add to `Items/Filters`: genres, tags, ratings and years of their titles.
+async fn local_filters(st: &State, q: &Query) -> Value {
+    let mut sets: [std::collections::BTreeMap<String, Value>; 4] = Default::default();
+    for (_, dtos) in local_scope(st, q, &["movie", "series", "audio"]).await {
+        for d in &dtos {
+            for (i, key) in ["Genres", "Tags"].iter().enumerate() {
+                for n in d[key].as_array().into_iter().flatten() {
+                    sets[i].insert(n.to_string().to_lowercase(), n.clone());
+                }
+            }
+            if let Some(r) = d["OfficialRating"].as_str() {
+                sets[2].insert(r.to_lowercase(), r.into());
+            }
+            if let Some(y) = d["ProductionYear"].as_u64() {
+                sets[3].insert(y.to_string(), y.into());
+            }
+        }
+    }
+    let [genres, tags, ratings, years] = sets.map(|s| Value::Array(s.into_values().collect()));
+    json!({"Genres": genres, "Tags": tags, "OfficialRatings": ratings, "Years": years})
 }
 
 /// `GET /Items/Filters`: the union of every server's filter values.
@@ -1466,7 +1708,9 @@ async fn filters_value(st: &State, q: &Query) -> Value {
         }
     }
     let mut out = serde_json::Map::new();
-    for v in fan_out(futs).await.into_iter().flatten() {
+    let mut answers: Vec<Arc<Value>> = fan_out(futs).await.into_iter().flatten().collect();
+    answers.push(Arc::new(local_filters(st, q).await));
+    for v in answers {
         for (k, val) in v.as_object().into_iter().flatten() {
             if let Some(a) = val.as_array() {
                 out.entry(k.clone())
@@ -1761,6 +2005,13 @@ pub fn routes(r: Routes) -> Routes {
             Access::Auth,
             get(|St(st): St<State>, h: HeaderMap, u: Uri| async move {
                 names(st, "/Artists", h, u).await
+            }),
+        )
+        .add(
+            "/Years",
+            Access::Auth,
+            get(|St(st): St<State>, h: HeaderMap, u: Uri| async move {
+                names(st, "/Years", h, u).await
             }),
         )
         .add(

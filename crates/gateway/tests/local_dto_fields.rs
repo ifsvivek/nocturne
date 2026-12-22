@@ -258,7 +258,7 @@ async fn local_items_carry_what_clients_read() {
     }
 
     // Series, season and episodes.
-    let s = &g.list("IncludeItemTypes=Series").await[0];
+    let s = &g.list("IncludeItemTypes=Series&Fields=People").await[0];
     sound(s, g.tmp.path());
     let sid = s["Id"].as_str().unwrap();
     assert_eq!(s["Status"], "Ended");

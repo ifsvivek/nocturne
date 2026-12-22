@@ -128,7 +128,7 @@ async fn item_list(
     json_out(&st, &out)
 }
 
-/// A server-wide list (`/Shows/Upcoming`, `/Trailers`, `/Years`): every server's answer, converted and concatenated (soonest premiere first when items carry one), `dedupe` keeps one entry per name. Local items are not part of these lists.
+/// A server-wide list (`/Shows/Upcoming`, `/Trailers`): every server's answer, converted and concatenated (soonest premiere first when items carry one), `dedupe` keeps one entry per name. Local items are not part of these lists.
 async fn server_list(
     st: State,
     path: &'static str,
@@ -227,5 +227,4 @@ pub fn routes(r: Routes) -> Routes {
             all!("/Shows/Upcoming", false),
         )
         .add("/Trailers", Access::Auth, all!("/Trailers", false))
-        .add("/Years", Access::Auth, all!("/Years", true))
 }

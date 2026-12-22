@@ -409,6 +409,18 @@ pub struct LibraryInfo {
     pub available: bool,
 }
 
+/// One season as the show folders and the episodes describe it ([`Library::season_rows`]).
+#[derive(Clone, Debug, Default)]
+pub struct SeasonRow {
+    pub episodes: usize,
+    /// When the newest episode was added.
+    pub added: u64,
+    /// `seasonNN-poster` sidecar.
+    pub poster: Option<PathBuf>,
+    /// `season.nfo`.
+    pub meta: Option<Meta>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Series {
     /// Display name (`tvshow.nfo` title if any).
@@ -1093,6 +1105,39 @@ impl Library {
                     .get(&season)
                     .cloned()
             })
+    }
+
+    /// Every season of every show in one pass: `seasons`, `episodes`, `season_poster` and `season_nfo` each walk the library, so a list of all seasons asks this once. Keyed by the folded show name and the season number.
+    pub fn season_rows(&self) -> HashMap<(String, u32), SeasonRow> {
+        let mut out: HashMap<(String, u32), SeasonRow> = HashMap::new();
+        let mut done: std::collections::HashSet<(String, &Path)> = Default::default();
+        for (v, it) in self.live() {
+            let (Kind::Episode, Some(show), Some(n)) = (v.kind, &v.show, v.season) else {
+                continue;
+            };
+            let key = fold(show);
+            let r = out.entry((key.clone(), n)).or_default();
+            r.episodes += 1;
+            r.added = r.added.max(v.added);
+            let Some(d) = naming::show_dir(&it.path) else {
+                continue;
+            };
+            if !done.insert((key.clone(), d)) {
+                continue;
+            }
+            let Some(info) = self.index.shows.iter().find(|s| s.dir == d) else {
+                continue;
+            };
+            for (n, p) in &info.season_posters {
+                let r = out.entry((key.clone(), *n)).or_default();
+                r.poster = r.poster.take().or_else(|| Some(p.clone()));
+            }
+            for (n, m) in &info.season_meta {
+                let r = out.entry((key.clone(), *n)).or_default();
+                r.meta = r.meta.take().or_else(|| Some(m.clone()));
+            }
+        }
+        out
     }
 
     /// Case- and diacritic-insensitive substring match on title, show, artist and album.
