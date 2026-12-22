@@ -1,3 +1,4 @@
+import { artBanner } from "../metabanner.js";
 import { h, clear, KINDS, kindLabel, tabs, table, initial, dialog, field, select, sw, dateOnly, act, toast } from "../ui.js";
 import { get, post, onEvent } from "../api.js";
 
@@ -140,6 +141,7 @@ export async function render(view) {
   unmatchedBtn.addEventListener("click", async () => { await unmatchedDialog(); load(); });
   const box = h("div");
   view.body.append(box);
+  artBanner().then((b) => b && view.body.prepend(b));
   let titles = [];
 
   add.addEventListener("click", async () => {

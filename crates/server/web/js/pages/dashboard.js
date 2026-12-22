@@ -1,6 +1,7 @@
 import { h, clear, duration, rate, when, table, act, bytes } from "../ui.js";
 import { get, getOr, post, onEvent } from "../api.js";
 import { historyRow } from "./history.js";
+import { artBanner } from "../metabanner.js";
 
 const JOBS = { rss_sync: "RSS sync", missing_search: "Search missing", upgrade_search: "Search upgrades", refresh_metadata: "Refresh metadata", library_scan: "Scan library folders" };
 const MODULES = { library: "Library manager", downloads: "Downloads", requests: "Requests", gateway: "Gateway", tunnel: "Remote access", discovery: "Discovery", sources: "Sources", storage: "Storage" };
@@ -11,7 +12,8 @@ export async function render(view) {
   view.actions.append(refresh);
 
   async function load() {
-    const [status, queue, hist, titles] = await Promise.all([
+    const [banner, status, queue, hist, titles] = await Promise.all([
+      artBanner(),
       get("/status"),
       getOr("/library/queue", []),
       getOr("/library/history?limit=8", []),
@@ -51,6 +53,7 @@ export async function render(view) {
       : null;
 
     clear(view.body,
+      banner,
       h("div.stats",
         stat(status.titles, "Titles"),
         stat(status.missing, "Missing"),
