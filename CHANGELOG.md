@@ -4,6 +4,8 @@ All notable changes to the desktop app (`nocturne`, tags `app-vX.Y.Z`) are docum
 
 ## [Unreleased]
 
+## [0.7.8] - 2026-12-22
+
 ### Fixed
 - Requests made in the app now reach your NOCTURNE server. With a server in use (Settings > NOCTURNE Servers) whose requests module is on, Request sends the title (a show with the seasons you ticked) to the server, which approves it into its library manager; before this the request was only written to the list on this computer and the server never saw it. The Requests page lists the server's requests with their status (Requested, Approved, Downloading, Available, Declined), follows changes live, and cancels your own open ones. If the module is off or your account may not request, the page says so and keeps the list on this computer. Your existing entries can be sent with one confirmed "Send to the server". Without a NOCTURNE server (Jellyfin only, Seerr) nothing changes.
 
