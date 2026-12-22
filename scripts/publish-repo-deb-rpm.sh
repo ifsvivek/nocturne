@@ -36,7 +36,9 @@ d="$OUT/deb"; pool="$d/pool/main/n/nocturne"
 mkdir -p "$pool" "$d/dists/stable/main/binary-amd64"
 cp "$deb" "$pool/"
 ls -1 "$pool"/"$name"_*_amd64.deb | sort -V | head -n -2 | xargs -r rm -f   # keep the newest two versions of this package
-docker run --rm --user "$(id -u):$(id -g)" -v "$d":/r -w /r nocturne-build:debian-repo bash -euc '
+# podman (rootless) maps the caller to a sub-uid unless told to keep it
+ns=(); own="$(id -u):$(id -g)"; docker --version 2>/dev/null | grep -qi podman && { ns=(--userns=keep-id); own=0:0; }
+docker run --rm "${ns[@]}" --user "$(id -u):$(id -g)" -v "$d":/r -w /r nocturne-build:debian-repo bash -euc '
   apt-ftparchive packages pool > dists/stable/main/binary-amd64/Packages
   gzip -9nf -k dists/stable/main/binary-amd64/Packages
   apt-ftparchive -o APT::FTPArchive::Release::Origin=NOCTURNE -o APT::FTPArchive::Release::Label=NOCTURNE \
@@ -52,7 +54,7 @@ r="$OUT/rpm"; mkdir -p "$r"
 cp "$rpm" "$r/"
 ls -1 "$r"/"$name"-[0-9]*.rpm | sort -V | head -n -2 | xargs -r rm -f
 sock=$(gpgconf --list-dirs agent-extra-socket)
-docker run --rm -v "$r":/r -v "$sock":/root/.gnupg/S.gpg-agent -v "$PWD/packaging/repo/ARCH-GPG-KEY":/key:ro -e FPR="$FPR" -e NEW="$(basename "$rpm")" -e UID_="$(id -u):$(id -g)" nocturne-build:fedora-repo bash -euc '
+docker run --rm -v "$r":/r -v "$sock":/root/.gnupg/S.gpg-agent -v "$PWD/packaging/repo/ARCH-GPG-KEY":/key:ro -e FPR="$FPR" -e NEW="$(basename "$rpm")" -e UID_="$own" nocturne-build:fedora-repo bash -euc '
   gpg --batch --import /key 2>/dev/null
   # Only the new file: re-signing a published one would change bytes that clients and caches already hold.
   rpmsign --define "_gpg_name $FPR" --addsign "/r/$NEW"
