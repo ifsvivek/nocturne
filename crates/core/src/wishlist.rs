@@ -1,5 +1,5 @@
 //! Native requests: the list of movies and shows the user asked for without a Seerr server. It lives
-//! in one file under `$XDG_DATA_HOME/nocturne/` (written atomically) and never leaves this computer;
+//! in one file under `$XDG_DATA_HOME/nocturne/` (written atomically) and stays on this computer unless a NOCTURNE server's requests module is in use (then requests go there, `server_requests.rs`, and the entries here can be sent once);
 //! only when Radarr or Sonarr is connected and allowed is the title also added there (the glue in
 //! the UI crate, after the dialog's confirmation). Pure logic, no I/O besides the file. A request
 //! turns Available by itself when the title (or the requested seasons) shows up in any source.

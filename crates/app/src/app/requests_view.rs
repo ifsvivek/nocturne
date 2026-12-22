@@ -466,6 +466,8 @@ impl App {
             "Requests",
             if self.rq.signed_in() {
                 "What you asked your Seerr server for. Nothing here changes your media servers."
+            } else if self.srv_on() {
+                "What you asked your NOCTURNE server for. Nothing here changes your media servers."
             } else {
                 "What you asked for, kept on this computer. A request turns Available when the title shows up on one of your sources."
             },
