@@ -621,7 +621,9 @@ impl Onboarding {
                 inner,
                 w.into(),
                 // Narrow cards wrap the copy onto more lines: a fixed height clipped it at 900 px.
-                ((if self.compact() { 216.0 } else { 250.0 }) + ((300.0 - w) / 45.0).max(0.0).ceil() * 22.0).into(),
+                ((if self.compact() { 216.0 } else { 250.0 })
+                    + ((300.0 - w) / 45.0).max(0.0).ceil() * 22.0)
+                    .into(),
                 false,
             ));
         }

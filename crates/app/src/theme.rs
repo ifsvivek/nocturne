@@ -598,14 +598,19 @@ mod tests {
                     continue;
                 }
                 let name = p.file_name().unwrap().to_string_lossy().to_string();
-                if !name.ends_with(".rs") || ["theme.rs", "palette.rs", "snap.rs"].contains(&name.as_str()) {
+                if !name.ends_with(".rs")
+                    || ["theme.rs", "palette.rs", "snap.rs"].contains(&name.as_str())
+                {
                     continue;
                 }
                 let src = std::fs::read_to_string(&p).unwrap();
                 for (i, l) in src.lines().enumerate() {
                     let hex = l.contains("Color")
                         && l.match_indices("0x").any(|(at, _)| {
-                            let n = l[at + 2..].chars().take_while(char::is_ascii_hexdigit).count();
+                            let n = l[at + 2..]
+                                .chars()
+                                .take_while(char::is_ascii_hexdigit)
+                                .count();
                             n == 6 || n == 8
                         });
                     if hex || l.contains("Color::from_rgb") {
@@ -615,7 +620,10 @@ mod tests {
             }
         }
         let mut hits = vec![];
-        walk(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut hits);
+        walk(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+            &mut hits,
+        );
         assert!(hits.is_empty(), "raw colours: {hits:?}");
     }
 }
