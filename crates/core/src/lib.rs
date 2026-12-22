@@ -41,6 +41,7 @@ pub mod search;
 pub mod secret;
 pub mod server;
 pub mod server_client;
+pub mod server_requests;
 pub mod server_ui;
 pub mod settings;
 pub mod smart;
