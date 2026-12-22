@@ -28,8 +28,11 @@ struct Map {
     by_id: HashMap<String, Art>,
 }
 
+/// By library id: the index files' newest mtime the map was built at, and the map.
+type Maps = HashMap<u64, (Option<SystemTime>, Arc<Map>)>;
+
 #[derive(Default)]
-pub struct ArtCache(Mutex<HashMap<u64, (Option<SystemTime>, Arc<Map>)>>);
+pub struct ArtCache(Mutex<Maps>);
 
 fn id_keys(i: &Ids) -> Vec<String> {
     let mut k = vec![];
