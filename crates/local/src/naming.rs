@@ -103,7 +103,7 @@ fn clean(s: &str) -> String {
 }
 
 /// Bumped when the naming rules change what a path parses to: an older index is parsed again on the next scan.
-pub const RULES_REV: u32 = 3;
+pub const RULES_REV: u32 = 4;
 
 /// Release-tag words (quality, source, codec, audio, hash): a bracket group holding one is not part of a title.
 fn is_junk_group(inner: &str) -> bool {

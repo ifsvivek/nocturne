@@ -114,6 +114,93 @@ pub struct Meta {
     /// Age rating (`<mpaa>` / `<certification>`), e.g. "PG-13".
     #[serde(default)]
     pub official_rating: Option<String>,
+    #[serde(default)]
+    pub original_title: Option<String>,
+    #[serde(default)]
+    pub sort_title: Option<String>,
+    #[serde(default)]
+    pub tagline: Option<String>,
+    /// `<outline>` on its own (`plot` falls back to it).
+    #[serde(default)]
+    pub outline: Option<String>,
+    /// ISO `YYYY`, `YYYY-MM` or `YYYY-MM-DD`: `<premiered>` / `<releasedate>`, `<aired>` (episodes), `<enddate>` (series).
+    #[serde(default)]
+    pub premiered: Option<String>,
+    #[serde(default)]
+    pub aired: Option<String>,
+    #[serde(default)]
+    pub end_date: Option<String>,
+    /// Series status as written ("Ended", "Continuing").
+    #[serde(default)]
+    pub status: Option<String>,
+    #[serde(default)]
+    pub directors: Vec<String>,
+    /// `<credits>` / `<writer>`.
+    #[serde(default)]
+    pub writers: Vec<String>,
+    #[serde(default)]
+    pub studios: Vec<String>,
+    #[serde(default)]
+    pub networks: Vec<String>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    /// Billing order.
+    #[serde(default)]
+    pub cast: Vec<CastMember>,
+    #[serde(default)]
+    pub collection: Option<Collection>,
+    /// Ids beyond [`ProviderIds`] (`tvmaze`, `anidb`, ...), keyed by lower-case `<uniqueid type>`.
+    #[serde(default)]
+    pub extra_ids: BTreeMap<String, String>,
+    /// Every `<rating>` as written; `rating` is the default (or first) non-critic one on a 0-10 scale.
+    #[serde(default)]
+    pub ratings: Vec<NfoRating>,
+    /// Critic score on a 0-100 scale (`<criticrating>` or a Rotten Tomatoes / Metacritic `<rating>`).
+    #[serde(default)]
+    pub critic_rating: Option<f32>,
+    /// Vote count of `rating`.
+    #[serde(default)]
+    pub votes: Option<u32>,
+    /// Episode (and `season.nfo`) numbering as the nfo states it; the file name decides placement.
+    #[serde(default)]
+    pub season: Option<u32>,
+    #[serde(default)]
+    pub episode: Option<u32>,
+    #[serde(default)]
+    pub display_season: Option<u32>,
+    #[serde(default)]
+    pub display_episode: Option<u32>,
+}
+
+/// One `<actor>` of an `.nfo`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CastMember {
+    pub name: String,
+    pub role: Option<String>,
+    pub order: u32,
+    /// `<thumb>` as written: a URL or a path relative to the nfo.
+    #[serde(default)]
+    pub thumb: Option<String>,
+    /// Sidecar photo (`.actors/<Name>.jpg` next to the nfo), read only.
+    #[serde(default)]
+    pub image: Option<PathBuf>,
+}
+
+/// `<set>`: the collection a movie belongs to.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Collection {
+    pub name: String,
+    pub overview: Option<String>,
+    pub number: Option<u32>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct NfoRating {
+    /// `<rating name>`, lower case ("imdb", "themoviedb"); "default" if unnamed.
+    pub source: String,
+    pub value: f32,
+    pub max: f32,
+    pub votes: Option<u32>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -190,6 +277,9 @@ pub struct ShowInfo {
     pub meta: Option<Meta>,
     pub art: Art,
     pub season_posters: BTreeMap<u32, PathBuf>,
+    /// `season.nfo` of each season folder, by season number.
+    #[serde(default)]
+    pub season_meta: BTreeMap<u32, Meta>,
 }
 
 /// `index.json`. Rebuilt by scans; never holds user edits.
@@ -931,6 +1021,31 @@ impl Library {
     /// Provider ids (name tags and nfo merged) for duplicate matching against server items.
     pub fn provider_ids(&self, id: LocalId) -> Option<ProviderIds> {
         self.view(id).map(|v| v.ids)
+    }
+
+    /// What the item's own `.nfo` said, before any layering (people, studios, dates, ratings, ...).
+    pub fn nfo(&self, id: LocalId) -> Option<&Meta> {
+        self.index.items.iter().find(|i| i.id == id)?.nfo.as_ref()
+    }
+
+    fn show_info(&self, show: &str) -> Option<&ShowInfo> {
+        let key = fold(show);
+        self.live().into_iter().find_map(|(v, it)| {
+            (v.kind == Kind::Episode && v.show.as_deref().is_some_and(|s| fold(s) == key))
+                .then(|| naming::show_dir(&it.path))
+                .flatten()
+                .and_then(|d| self.index.shows.iter().find(|s| s.dir == d))
+        })
+    }
+
+    /// `tvshow.nfo` of a series (`Series::show`).
+    pub fn series_nfo(&self, show: &str) -> Option<&Meta> {
+        self.show_info(show)?.meta.as_ref()
+    }
+
+    /// `season.nfo` of one season of a series.
+    pub fn season_nfo(&self, show: &str, season: u32) -> Option<&Meta> {
+        self.show_info(show)?.season_meta.get(&season)
     }
 
     pub fn art(&self, id: LocalId) -> Option<Art> {

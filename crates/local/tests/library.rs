@@ -930,3 +930,118 @@ fn a_sequel_named_show_joins_its_first_season_but_unrelated_titles_stay() {
         [] as [u32; 0]
     );
 }
+
+/// Every file below `p` with its bytes, hidden folders included.
+fn tree_bytes(p: &Path, out: &mut Vec<(PathBuf, Vec<u8>)>) {
+    for e in fs::read_dir(p).unwrap().flatten() {
+        let path = e.path();
+        if path.is_dir() {
+            tree_bytes(&path, out);
+        } else {
+            out.push((path.clone(), fs::read(&path).unwrap()));
+        }
+    }
+    out.sort();
+}
+
+#[test]
+fn rich_nfo_people_dates_ids_and_sidecar_photos_without_touching_media() {
+    let f = fx();
+    let m = put(&f.media, "Movies/Heat (1995)/Heat (1995).mkv");
+    fs::write(
+        m.with_extension("nfo"),
+        "\u{feff}<movie><title>Heat</title><premiered>1995-12-15</premiered><tagline>Crime.</tagline>\
+         <mpaa>US:R</mpaa><director>Michael Mann</director><studio>Warner</studio><tag>heist</tag>\
+         <set><name>Heat Collection</name></set>\
+         <actor><name>Al Pacino</name><role>Hanna</role><order>0</order></actor>\
+         <actor><name>Val Kilmer</name><order>1</order></actor>\
+         <uniqueid type=\"tmdb\">949</uniqueid><uniqueid type=\"tvmaze\">5</uniqueid></movie>",
+    )
+    .unwrap();
+    put(&f.media, "Movies/Heat (1995)/.actors/Al_Pacino.jpg");
+    // Bad neighbours never fail the scan: not xml, invalid UTF-8, over the size cap.
+    let bad = put(&f.media, "Movies/Bad (2000)/Bad (2000).mkv");
+    fs::write(
+        bad.with_extension("nfo"),
+        b"<movie><title>Bad\xff\xfe</title><actor>",
+    )
+    .unwrap();
+    let big = put(&f.media, "Movies/Big (2001)/Big (2001).mkv");
+    fs::write(big.with_extension("nfo"), vec![b' '; 3 << 20]).unwrap();
+
+    let ep = put(&f.media, "Show/Season 01/Show - S01E01.mkv");
+    fs::write(
+        ep.with_extension("nfo"),
+        "<episodedetails><title>Pilot</title><season>1</season><episode>1</episode>\
+         <aired>2008-01-20</aired><displayseason>0</displayseason></episodedetails>",
+    )
+    .unwrap();
+    fs::write(
+        f.media.join("Show/tvshow.nfo"),
+        "<tvshow><title>The Show</title><status>Ended</status><studio>AMC</studio>\
+         <actor><name>Some One</name></actor></tvshow>",
+    )
+    .unwrap();
+    fs::write(
+        f.media.join("Show/Season 01/season.nfo"),
+        "<season><seasonnumber>1</seasonnumber><plot>Season one.</plot></season>",
+    )
+    .unwrap();
+    put(&f.media, "Show/.actors/Some_One.png");
+
+    let (mut before, mut after) = (vec![], vec![]);
+    tree_bytes(&f.media, &mut before);
+    let mut lib = Library::open(&f.data).unwrap();
+    let rep = scan(&mut lib, &[&f.media]);
+    scan(&mut lib, &[&f.media]);
+    tree_bytes(&f.media, &mut after);
+    assert!(before == after, "media tree changed");
+    assert!(
+        rep.warnings.iter().any(|w| w.contains("2 MB")),
+        "{:?}",
+        rep.warnings
+    );
+
+    let id = id_of(&lib, "Heat");
+    let n = lib.nfo(id).unwrap();
+    assert_eq!(n.premiered.as_deref(), Some("1995-12-15"));
+    assert_eq!(n.tagline.as_deref(), Some("Crime."));
+    assert_eq!(n.directors, ["Michael Mann"]);
+    assert_eq!(
+        (n.studios.as_slice(), n.tags.as_slice()),
+        (&["Warner".to_string()][..], &["heist".to_string()][..])
+    );
+    assert_eq!(n.collection.as_ref().unwrap().name, "Heat Collection");
+    assert_eq!(n.extra_ids.get("tvmaze").map(String::as_str), Some("5"));
+    assert_eq!(lib.provider_ids(id).unwrap().tmdb.as_deref(), Some("949"));
+    assert_eq!(lib.view(id).unwrap().official_rating.as_deref(), Some("R"));
+    let cast: Vec<_> = n
+        .cast
+        .iter()
+        .map(|c| (c.name.as_str(), c.image.is_some()))
+        .collect();
+    assert_eq!(cast, [("Al Pacino", true), ("Val Kilmer", false)]);
+    assert!(
+        n.cast[0]
+            .image
+            .as_ref()
+            .unwrap()
+            .ends_with(".actors/Al_Pacino.jpg")
+    );
+
+    let ep = &lib.episodes("Show", 1)[0];
+    let e = lib.nfo(ep.id).unwrap();
+    assert_eq!(
+        (e.season, e.episode, e.display_season),
+        (Some(1), Some(1), Some(0))
+    );
+    assert_eq!(e.aired.as_deref(), Some("2008-01-20"));
+    let s = lib.series_nfo("Show").unwrap();
+    assert_eq!(s.status.as_deref(), Some("Ended"));
+    assert!(s.cast[0].image.as_ref().unwrap().ends_with("Some_One.png"));
+    assert_eq!(
+        lib.season_nfo("Show", 1).unwrap().plot.as_deref(),
+        Some("Season one.")
+    );
+    assert!(lib.season_nfo("Show", 2).is_none());
+}
