@@ -35,6 +35,8 @@ pub mod lists;
 pub mod local_dto;
 pub mod log;
 pub mod misc;
+pub mod misc2;
+pub mod names;
 pub mod playback;
 pub mod playlists;
 pub mod policy;

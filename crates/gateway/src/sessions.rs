@@ -875,6 +875,9 @@ fn rewrite_upstream(
     o.insert("RemoteEndPoint".into(), json!(""));
     o.insert("AdditionalUsers".into(), json!([]));
     o.insert("SupportsRemoteControl".into(), json!(controllable));
+    // Direct play only: a server's transcode details are never shown.
+    o.insert("TranscodingInfo".into(), Value::Null);
+    o.entry("DeviceType").or_insert(Value::Null);
     for k in ["NowPlayingItem", "NowViewingItem"] {
         if let Some(it) = o.get_mut(k) {
             rewrite_item(c.ids, source_key, it);
@@ -917,6 +920,8 @@ pub fn native_json(c: &MergeCtx, n: &Native) -> Value {
         "HasCustomDeviceName": false,
         "ServerId": c.server_id,
         "SupportedCommands": n.caps.commands,
+        "TranscodingInfo": null,
+        "DeviceType": null,
     });
     if let Some(p) = &n.play_state {
         v["PlayState"] = p.clone();
