@@ -1,0 +1,169 @@
+//! Scale checks of the library manager on a generated tree of empty files (see `crates/local/tests/support/scale.rs`). `small_server_library_stays_fast` runs in the normal gate with generous bounds; `big_server_library_timings` is the benchmark:
+//! `NOCTURNE_TEST_TMP=~/nocturne-ci/scale NOCTURNE_SCALE=full cargo test -p nocturne-server --release --test scale -- --ignored --nocapture` (`tenth` for a tenth of it).
+#[path = "../../local/tests/support/scale.rs"]
+mod scale;
+
+use nocturne_arr_types::{Ids, MediaKind};
+use nocturne_core::server::{
+    Library, LibraryMode, LookupHit, Profile, ServerConfig, Title, Unit,
+};
+use nocturne_server::fake::{FakeDownloader, FakeIndexer, FakeMeta, unit};
+use nocturne_server::library::Engine;
+use nocturne_server::module::Registry;
+use nocturne_server::modules::{downloads::Backend, with};
+use nocturne_server::state::{Paths, Secrets, Shared};
+use scale::{Shape, extra_movie, make, peak_rss_mib, timed};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+struct Fx {
+    _d: tempfile::TempDir,
+    sh: Shared,
+    e: Arc<Engine>,
+    meta: Arc<FakeMeta>,
+    media: PathBuf,
+}
+
+fn fx() -> Fx {
+    let d = tempfile::tempdir_in(
+        std::env::var_os("NOCTURNE_TEST_TMP").map_or_else(std::env::temp_dir, PathBuf::from),
+    )
+    .unwrap();
+    let meta = Arc::new(FakeMeta::default());
+    let e = Engine::new(Arc::new(FakeIndexer::default()), meta.clone());
+    let sh = Shared::new(
+        Paths::under(&d.path().join("state")),
+        ServerConfig::default(),
+        Secrets::memory(),
+        Registry::new(with(Backend::Fake(Arc::new(FakeDownloader::default())), e.clone())),
+    )
+    .unwrap();
+    let mut ps: Vec<Profile> = [MediaKind::Movie, MediaKind::Series]
+        .into_iter()
+        .map(Profile::standard)
+        .collect();
+    sh.db.put_all(&mut ps).unwrap();
+    let media = d.path().join("media");
+    std::fs::create_dir_all(&media).unwrap();
+    Fx { _d: d, sh, e, meta, media }
+}
+
+fn library(f: &Fx, name: &str, kind: MediaKind, root: PathBuf) -> u64 {
+    Engine::save_library(
+        &f.sh,
+        Library {
+            id: 0,
+            name: name.into(),
+            kind,
+            mode: LibraryMode::Existing,
+            root,
+            folder_template: String::new(),
+            file_template: String::new(),
+            monitor_found: true,
+        },
+    )
+    .unwrap()
+}
+
+/// What the provider answers: every film by name and year, every show with all its episodes.
+fn provider(f: &Fx, s: &Shape) {
+    let mut hits = f.meta.hits.lock().unwrap();
+    for i in 0..s.movies {
+        let n = scale::movie_name(i);
+        hits.insert(n.clone(), vec![hit(&n, scale::movie_year(i))]);
+    }
+    let mut units = f.meta.units.lock().unwrap();
+    for i in 0..s.shows {
+        let mut v: Vec<Unit> = vec![];
+        for sn in 1..=s.seasons as u32 {
+            for ep in 1..=s.episodes as u32 {
+                v.push(unit(&format!("Chapter {ep}"), Some(sn), Some(ep), "2015-01-01"));
+            }
+        }
+        units.insert(scale::show_name(i), v);
+    }
+}
+
+fn hit(name: &str, year: u16) -> LookupHit {
+    LookupHit {
+        kind: MediaKind::Movie,
+        name: name.into(),
+        year: Some(year),
+        overview: String::new(),
+        ids: Ids::default(),
+    }
+}
+
+/// `GET /library/titles` as it was before paging: every title with its unit counts.
+fn list_all(f: &Fx) -> usize {
+    let mut count: std::collections::HashMap<u64, (usize, usize)> = Default::default();
+    for u in f.sh.db.all::<Unit>().unwrap() {
+        let c = count.entry(u.title).or_default();
+        c.0 += 1;
+        c.1 += usize::from(u.file.is_some());
+    }
+    f.sh.db.all::<Title>().unwrap().len()
+}
+
+async fn run(s: Shape, bound: Option<f64>) {
+    let f = fx();
+    provider(&f, &s);
+    let (_, _) = timed(&format!("generate {} files", s.files()), || make(&f.media, &s));
+    let movies = library(&f, "Movies", MediaKind::Movie, f.media.join("Movies"));
+    let shows = library(&f, "Shows", MediaKind::Series, f.media.join("Shows"));
+    let t = std::time::Instant::now();
+    let sum = f.e.scan_library(&f.sh, movies).await.unwrap();
+    println!("SCALE {:<34} {:>9.1} ms ({} titles added)", "cold scan, movies", t.elapsed().as_secs_f64() * 1e3, sum.titles_added);
+    assert_eq!(sum.unmatched, 0);
+    let t = std::time::Instant::now();
+    let sum = f.e.scan_library(&f.sh, shows).await.unwrap();
+    let cold = t.elapsed();
+    println!("SCALE {:<34} {:>9.1} ms ({} titles added)", "cold scan, shows", cold.as_secs_f64() * 1e3, sum.titles_added);
+    assert_eq!(sum.titles_added, s.shows);
+    let t = std::time::Instant::now();
+    let same = !f.e.needs_scan(&f.sh, movies, false).await.unwrap();
+    let check = t.elapsed();
+    println!("SCALE {:<34} {:>9.1} ms", "change check (needs_scan)", check.as_secs_f64() * 1e3);
+    assert!(same, "nothing changed");
+    for i in 0..50 {
+        extra_movie(&f.media, i, "x");
+    }
+    // The new films live in the same folder tree the generator used.
+    {
+        let mut h = f.meta.hits.lock().unwrap();
+        for i in 0..50 {
+            let n = format!("Added x {i}");
+            h.insert(n.clone(), vec![hit(&n, 2000 + (i % 24) as u16)]);
+        }
+    }
+    assert!(f.e.needs_scan(&f.sh, movies, false).await.unwrap());
+    let t = std::time::Instant::now();
+    let sum = f.e.scan_library(&f.sh, movies).await.unwrap();
+    let plus = t.elapsed();
+    println!("SCALE {:<34} {:>9.1} ms", "rescan, 50 films added", plus.as_secs_f64() * 1e3);
+    assert_eq!(sum.titles_added, 50);
+    let (n, list) = timed("titles list (all, as before)", || list_all(&f));
+    assert_eq!(n, s.movies + 50 + s.shows);
+    let first = f.sh.db.all::<Title>().unwrap().into_iter().find(|t| t.kind == MediaKind::Series).unwrap();
+    let (_, page) = timed("one show's page (detail)", || Engine::detail(&f.sh, first.id).unwrap().unwrap());
+    println!("SCALE peak RSS {} MiB", peak_rss_mib());
+    if let Some(k) = bound {
+        let ms = |d: std::time::Duration| d.as_secs_f64() * 1000.0;
+        assert!(ms(cold) < 120_000.0 * k, "cold scan {cold:?}");
+        assert!(ms(check) < 5_000.0 * k, "change check {check:?}");
+        assert!(ms(plus) < 60_000.0 * k, "rescan with new files {plus:?}");
+        assert!(ms(list) < 10_000.0 * k, "list {list:?}");
+        assert!(ms(page) < 10_000.0 * k, "title page {page:?}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn small_server_library_stays_fast() {
+    run(Shape::SMALL, Some(1.0)).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "benchmark: NOCTURNE_SCALE=full cargo test -p nocturne-server --release --test scale -- --ignored --nocapture"]
+async fn big_server_library_timings() {
+    run(Shape::from_env(), None).await;
+}
