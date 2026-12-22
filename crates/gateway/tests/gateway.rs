@@ -774,12 +774,23 @@ fn a_second_instance_is_refused() {
     let e = nocturne_gateway::control::acquire_lock(&p).unwrap_err();
     assert_eq!(e.kind(), std::io::ErrorKind::AddrInUse);
     drop(first);
-    assert!(
-        nocturne_gateway::control::acquire_lock(&p)
-            .unwrap()
-            .is_some(),
-        "free again once the first exits"
-    );
+    // A test running in parallel may have forked a child at this very moment; until that child execs it still holds a copy of
+    // the descriptor (and so the flock), so give the lock a moment to come free.
+    let mut freed = false;
+    for _ in 0..50 {
+        match nocturne_gateway::control::acquire_lock(&p) {
+            Ok(Some(_)) => {
+                freed = true;
+                break;
+            }
+            Ok(None) => break,
+            Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
+                std::thread::sleep(std::time::Duration::from_millis(100))
+            }
+            Err(e) => panic!("{e}"),
+        }
+    }
+    assert!(freed, "free again once the first exits");
 }
 
 #[tokio::test]
