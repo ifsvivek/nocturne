@@ -1,7 +1,9 @@
 //! Walk the roots, reconcile with the index. Read-only on media paths: only `read_dir`, `metadata` and reads.
 
 use crate::{
-    Art, Index, Item, LocalId, Media, Meta, Root, ShowInfo,
+    Art, Collection, Index, Item, LocalId, Media, Meta, Root, ShowInfo, extras,
+    extras::ExtraKind,
+    fold,
     naming::{self, Parsed},
     nfo,
 };
@@ -64,7 +66,8 @@ struct Dir {
     /// lower-case name -> real name, for case-insensitive sidecar lookup
     names: HashMap<String, String>,
     path: PathBuf,
-    videos: usize,
+    /// Its videos (extras aside) are all one title: one file, or the versions and parts of one film. Sidecars named after the folder are that title's.
+    sole: bool,
 }
 
 struct Found {
@@ -76,6 +79,8 @@ struct Found {
     mtime_ns: i64,
     dev: u64,
     ino: u64,
+    /// What it is an extra of, when it is one ([`Parsed::Extra`]).
+    extra: Option<Parsed>,
 }
 
 /// Identity of a file or directory as `(device, inode)`; mtime as unix nanoseconds. Unix reads the
@@ -202,53 +207,98 @@ fn sidecars(file: &Path, dir: &Dir, parsed: &Parsed) -> (Option<PathBuf>, Art) {
         .and_then(|s| s.to_str())
         .unwrap_or("")
         .to_lowercase();
-    let sole = dir.videos == 1;
-    let dir_level =
-        |names: &[&str]| -> Vec<String> { names.iter().map(|s| s.to_string()).collect() };
-    let (mut nfos, mut poster, mut back) = (vec![stem.clone()], vec![], vec![]);
-    let mut logo = vec![format!("{stem}-logo"), format!("{stem}-clearlogo")];
-    match parsed {
+    let sole = dir.sole;
+    let movie = matches!(parsed, Parsed::Movie { .. } | Parsed::Unmatched { .. });
+    let folder = dir
+        .path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(str::to_lowercase);
+    // `<file>-<kind>`, and in a film's own folder `<folder>-<kind>` (versions share it) and the bare `<kind>`.
+    let own = sole && matches!(parsed, Parsed::Movie { .. });
+    let named = |kinds: &[&str]| -> Vec<String> {
+        let mut v: Vec<String> = kinds.iter().map(|k| format!("{stem}-{k}")).collect();
+        if own {
+            v.extend(
+                folder
+                    .iter()
+                    .flat_map(|f| kinds.iter().map(move |k| format!("{f}-{k}"))),
+            );
+            v.extend(kinds.iter().map(|k| k.to_string()));
+        }
+        v
+    };
+    let (mut nfos, poster) = match parsed {
+        Parsed::Track { .. } => (
+            vec![],
+            ["cover", "folder", "poster", "front"]
+                .map(String::from)
+                .to_vec(),
+        ),
+        Parsed::Episode { .. } | Parsed::Extra { .. } => {
+            (vec![stem.clone()], named(&["thumb", "poster"]))
+        }
         Parsed::Movie { .. } | Parsed::Unmatched { .. } => {
-            poster.push(format!("{stem}-poster"));
-            back.extend([format!("{stem}-fanart"), format!("{stem}-backdrop")]);
-            if sole && matches!(parsed, Parsed::Movie { .. }) {
-                poster.extend(dir_level(&["poster", "folder", "cover"]));
-                back.extend(dir_level(&["fanart", "backdrop"]));
-                logo.extend(dir_level(&["logo", "clearlogo"]));
+            let mut v = named(&["poster"]);
+            if own {
+                v.extend(["folder", "cover"].map(String::from));
             }
+            (vec![stem.clone()], v)
         }
-        Parsed::Episode { .. } => {
-            poster.extend([format!("{stem}-thumb"), format!("{stem}-poster")])
-        }
-        Parsed::Track { .. } => {
-            nfos.clear();
-            poster.extend(dir_level(&["cover", "folder", "poster", "front"]));
-        }
-    }
-    // Any single video in a folder (also `Folder/feature.mkv` without a year, which parses as unmatched) takes the folder's nfo.
-    if sole && matches!(parsed, Parsed::Movie { .. } | Parsed::Unmatched { .. }) {
+    };
+    // The only title in a folder (also `Folder/feature.mkv` without a year, which parses as unmatched) takes the folder's nfo.
+    if sole && movie {
         nfos.push("movie".into());
-        nfos.extend(
-            dir.path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .map(str::to_lowercase),
-        );
+        nfos.extend(folder.clone());
     }
+    let art = if matches!(parsed, Parsed::Track { .. }) {
+        Art::default()
+    } else {
+        dir_art(dir, named)
+    };
     (
         pick(dir, &nfos, &["nfo"]),
         Art {
             poster: pick(dir, &poster, &IMAGE),
-            backdrop: pick(dir, &back, &IMAGE),
-            logo: pick(dir, &logo, &IMAGE),
+            backdrop: art.backdrop.filter(|_| movie),
+            ..art
         },
     )
 }
 
+/// Every picture kind but the poster, by the names `named` gives for a kind.
+fn dir_art(dir: &Dir, named: impl Fn(&[&str]) -> Vec<String>) -> Art {
+    let get = |kinds: &[&str]| pick(dir, &named(kinds), &IMAGE);
+    Art {
+        poster: None,
+        backdrop: get(&["fanart", "backdrop"]),
+        logo: get(&["logo", "clearlogo"]),
+        thumb: get(&["thumb"]),
+        landscape: get(&["landscape"]),
+        banner: get(&["banner"]),
+        clearart: get(&["clearart"]),
+        disc: get(&["disc", "discart", "cdart"]),
+    }
+}
+
 /// Signature of the sidecar files in use: changes when one is added, removed or edited.
-fn side_sig(nfo: &Option<PathBuf>, art: &Art) -> u64 {
+fn side_sig(nfo: &Option<PathBuf>, art: &Art, set: Option<&Collection>) -> u64 {
     let mut h = 0xcbf29ce484222325u64;
-    for p in [nfo, &art.poster, &art.backdrop, &art.logo] {
+    if let Some(c) = set {
+        fnv(&mut h, c.name.as_bytes());
+        fnv(&mut h, c.overview.as_deref().unwrap_or("").as_bytes());
+    }
+    for p in [
+        nfo,
+        &art.poster,
+        &art.backdrop,
+        &art.logo,
+        &art.thumb,
+        &art.landscape,
+        &art.banner,
+        &art.clearart,
+        &art.disc,
+    ] {
         match p {
             Some(p) => {
                 fnv(&mut h, p.as_os_str().as_encoded_bytes());
@@ -263,6 +313,144 @@ fn side_sig(nfo: &Option<PathBuf>, art: &Art) -> u64 {
         }
     }
     h
+}
+
+fn stem_of(p: &Path) -> String {
+    p.file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+/// Files of an ordinary folder that are extras by their name: `<title>-trailer.mkv`, `trailer.mp4`, a lone `theme.mp3`.
+fn mark_extras(dir: &Path, files: &mut [Found]) {
+    let kinds: Vec<_> = files
+        .iter()
+        .map(|f| {
+            let stem = stem_of(&f.path);
+            match f.media {
+                Media::Video => {
+                    extras::suffix_kind(&stem).map(|(k, b, sure)| (k, b.to_string(), sure))
+                }
+                Media::Audio => stem
+                    .eq_ignore_ascii_case("theme")
+                    .then(|| (ExtraKind::ThemeSong, String::new(), true)),
+            }
+        })
+        .collect();
+    let has_title = files
+        .iter()
+        .zip(&kinds)
+        .any(|(f, k)| f.media == Media::Video && k.is_none());
+    let audio = files.iter().filter(|f| f.media == Media::Audio).count();
+    for (f, k) in files.iter_mut().zip(kinds) {
+        let Some((kind, of, sure)) = k else { continue };
+        // `theme.mp3` among other songs is a track of an album.
+        if (sure || has_title) && (f.media == Media::Video || audio == 1) {
+            f.extra = Some(extras::parsed(kind, &stem_of(&f.path), dir, Some(&of)));
+        }
+    }
+}
+
+/// Are the folder's own videos all files of one title? Stops at the first that differs, so a flat folder of a thousand films costs two names.
+fn one_title(root: &Path, files: &[Found]) -> bool {
+    let mut own = files
+        .iter()
+        .filter(|f| f.media == Media::Video && f.extra.is_none())
+        .peekable();
+    let Some(first) = own.next() else {
+        return false;
+    };
+    if own.peek().is_none() {
+        return true;
+    }
+    let key =
+        |f: &Found| match naming::parse(f.path.strip_prefix(root).unwrap_or(&f.path), Media::Video)
+        {
+            Parsed::Movie { title, year, .. } => Some((fold(&title), year)),
+            Parsed::Unmatched { title } => Some((fold(&title), None)),
+            _ => None,
+        };
+    let k = key(first);
+    k.is_some() && own.all(|f| key(f) == k)
+}
+
+/// Does the folder hold one title (a film's folder, a show, a season), so that an extras folder in it belongs to that title?
+fn is_title_dir(dir: &Path, l: &Dir, subdirs: &[(String, PathBuf)]) -> bool {
+    let name = dir.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    l.sole
+        || naming::season_dir(name).is_some()
+        || naming::show_from_dir(name).1.is_some()
+        || ["tvshow.nfo", "movie.nfo", "season.nfo"]
+            .iter()
+            .any(|n| l.names.contains_key(*n))
+        || subdirs.iter().any(|(n, _)| naming::season_dir(n).is_some())
+}
+
+/// The collection each folder of films stands for: a folder with a `collection.nfo` (or `set.nfo`), or one called `<Name> Collection` that holds two films or more. A folder that is only called `Movie Collection` is a shelf, not a collection.
+fn folder_sets(
+    roots: &[PathBuf],
+    w: &Walk,
+    warnings: &mut Vec<String>,
+) -> HashMap<PathBuf, Collection> {
+    static NAMED: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)^(.*\S)\s+collection$").unwrap());
+    const SHELF: [&str; 16] = [
+        "my", "the", "our", "movie", "movies", "film", "films", "video", "videos", "dvd", "bluray",
+        "blu-ray", "4k", "uhd", "hd", "anime",
+    ];
+    let mut films: HashMap<&Path, HashSet<&Path>> = HashMap::new();
+    for f in &w.found {
+        if f.media == Media::Video && f.extra.is_none() {
+            let parent = f.path.parent();
+            if let Some(p) = parent {
+                films.entry(p).or_default().insert(&f.path);
+            }
+            if let Some((p, d)) = parent.and_then(|p| Some((p.parent()?, p))) {
+                films.entry(p).or_default().insert(d);
+            }
+        }
+    }
+    let mut out = HashMap::new();
+    for d in w.dirs.iter().filter(|d| !roots.contains(&d.path)) {
+        let name = d.path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        let nfo = pick(d, &["collection".into(), "set".into()], &["nfo"]);
+        let by_name = NAMED.captures(name).is_some_and(|c| {
+            !c[1]
+                .to_lowercase()
+                .split_whitespace()
+                .all(|w| SHELF.contains(&w))
+        }) && films.get(d.path.as_path()).is_some_and(|f| f.len() > 1);
+        let meta = nfo.and_then(|p| match read_text(&p) {
+            Ok(t) => Some(nfo::parse(&t)),
+            Err(e) => {
+                warnings.push(format!("{}: {e}", p.display()));
+                None
+            }
+        });
+        let set = match meta {
+            Some(m) => m.collection.unwrap_or_else(|| Collection {
+                name: m.title.unwrap_or_else(|| name.to_string()),
+                overview: m.plot,
+                number: None,
+            }),
+            None if by_name => Collection {
+                name: name.to_string(),
+                ..Default::default()
+            },
+            None => continue,
+        };
+        out.insert(d.path.clone(), set);
+    }
+    out
+}
+
+/// The folder collection of a film: of its own folder's parent, or of the folder it lies in.
+fn set_of<'a>(sets: &'a HashMap<PathBuf, Collection>, it: &Item) -> Option<&'a Collection> {
+    if sets.is_empty() || !matches!(it.parsed, Parsed::Movie { .. }) {
+        return None;
+    }
+    let dir = it.path.parent()?;
+    sets.get(dir).or_else(|| sets.get(dir.parent()?))
 }
 
 struct Walk {
@@ -300,8 +488,9 @@ fn walk(
         w.root_ok[ri] = true;
         w.root_dev[ri] = Some(ident::file(&rm).0);
         visited.insert(ident::dir(root, &rm));
-        let mut stack = vec![root.clone()];
-        while let Some(dir) = stack.pop() {
+        // With the extras folder a folder lies in: its kind and the title folder it belongs to.
+        let mut stack: Vec<(PathBuf, Option<(ExtraKind, PathBuf)>)> = vec![(root.clone(), None)];
+        while let Some((dir, inside)) = stack.pop() {
             if cancel.load(Ordering::Relaxed) {
                 return w;
             }
@@ -327,7 +516,7 @@ fn walk(
             if dir != *root
                 && entries
                     .iter()
-                    .any(|e| matches!(name_of(e).as_str(), ".nomedia" | ".ignore"))
+                    .any(|e| extras::is_ignore_marker(&name_of(e)))
             {
                 continue;
             }
@@ -335,9 +524,9 @@ fn walk(
             let mut listing = Dir {
                 names: HashMap::new(),
                 path: dir.clone(),
-                videos: 0,
+                sole: false,
             };
-            let mut files = Vec::new();
+            let (mut files, mut subdirs) = (Vec::new(), Vec::new());
             for e in &entries {
                 let name = name_of(e);
                 if name.starts_with('.') {
@@ -353,15 +542,15 @@ fn walk(
                     }
                 };
                 if m.is_dir() {
-                    if !naming::is_extras_dir(&name) && visited.insert(ident::dir(&path, &m)) {
-                        stack.push(path);
+                    if !extras::ignored_dir(&name) && visited.insert(ident::dir(&path, &m)) {
+                        subdirs.push((name, path));
                     }
                     continue;
                 }
                 listing.names.insert(name.to_lowercase(), name);
                 if let Some(media) = classify(&path) {
-                    if media == Media::Video {
-                        listing.videos += 1;
+                    if media == Media::Video && extras::is_sample(&stem_of(&path)) {
+                        continue;
                     }
                     let (dev, ino) = ident::file(&m);
                     files.push(Found {
@@ -373,8 +562,44 @@ fn walk(
                         mtime_ns: mtime_ns(&m),
                         dev,
                         ino,
+                        extra: None,
                     });
                 }
+            }
+            match &inside {
+                Some((kind, owner)) => {
+                    // Theme songs are audio, every other extra is a video.
+                    let media = if *kind == ExtraKind::ThemeSong {
+                        Media::Audio
+                    } else {
+                        Media::Video
+                    };
+                    files.retain(|f| f.media == media);
+                    for f in &mut files {
+                        f.extra = Some(extras::parsed(*kind, &stem_of(&f.path), owner, None));
+                    }
+                }
+                None => mark_extras(&dir, &mut files),
+            }
+            listing.sole = one_title(root, &files);
+            let title_dir = dir != *root && is_title_dir(&dir, &listing, &subdirs);
+            let has_video = files.iter().any(|f| f.media == Media::Video);
+            for (name, path) in subdirs {
+                let ctx = match (&inside, extras::dir_kind(&name)) {
+                    (Some(_), _) => inside.clone(),
+                    (None, Some((kind, sure))) => {
+                        if title_dir || (sure && dir != *root && has_video) {
+                            Some((kind, dir.clone()))
+                        } else if sure {
+                            // Extras of nothing we know: never films or episodes.
+                            continue;
+                        } else {
+                            None
+                        }
+                    }
+                    (None, None) => None,
+                };
+                stack.push((path, ctx));
             }
             w.dirs.push(listing);
             w.found.extend(files);
@@ -389,9 +614,15 @@ fn walk(
     w
 }
 
-fn apply_sidecars(item: &mut Item, dir: &Dir, warnings: &mut Vec<String>) {
+fn apply_sidecars(
+    item: &mut Item,
+    dir: &Dir,
+    sets: &HashMap<PathBuf, Collection>,
+    warnings: &mut Vec<String>,
+) {
     let (nfo_path, art) = sidecars(&item.path, dir, &item.parsed);
-    item.side_sig = side_sig(&nfo_path, &art);
+    let set = set_of(sets, item);
+    item.side_sig = side_sig(&nfo_path, &art, set);
     item.art = art;
     item.nfo = nfo_path.and_then(|p| match read_text(&p) {
         Ok(t) => {
@@ -406,9 +637,18 @@ fn apply_sidecars(item: &mut Item, dir: &Dir, warnings: &mut Vec<String>) {
             None
         }
     });
+    // The film's own `<set>` wins over the folder it lies in.
+    if let Some(c) = set {
+        let m = item.nfo.get_or_insert_default();
+        m.collection.get_or_insert_with(|| c.clone());
+    }
 }
 
-fn parse_item(item: &mut Item, root: &Path) {
+fn parse_item(item: &mut Item, root: &Path, extra: &Option<Parsed>) {
+    if let Some(p) = extra {
+        item.parsed = p.clone();
+        return;
+    }
     let rel = item.path.strip_prefix(root).unwrap_or(&item.path);
     item.parsed = naming::parse(rel, item.media);
 }
@@ -448,7 +688,7 @@ fn show_infos(items: &[Item], scanned: &[PathBuf], warnings: &mut Vec<String>) -
         let mut d = Dir {
             names: HashMap::new(),
             path: dir.to_path_buf(),
-            videos: 0,
+            sole: false,
         };
         let mut season_posters = BTreeMap::new();
         for e in rd.flatten() {
@@ -490,8 +730,7 @@ fn show_infos(items: &[Item], scanned: &[PathBuf], warnings: &mut Vec<String>) -
                     &["poster".into(), "folder".into(), "cover".into()],
                     &IMAGE,
                 ),
-                backdrop: pick(&d, &["fanart".into(), "backdrop".into()], &IMAGE),
-                logo: pick(&d, &["logo".into(), "clearlogo".into()], &IMAGE),
+                ..dir_art(&d, |kinds| kinds.iter().map(|k| k.to_string()).collect())
             },
             season_posters,
         });
@@ -580,6 +819,7 @@ pub(crate) fn scan(
         .map(|r| r.path.clone())
         .collect();
 
+    let sets = folder_sets(roots, &w, &mut rep.warnings);
     let total = w.found.len();
     let mut seen: HashSet<usize> = HashSet::new();
     let mut new: Vec<&Found> = Vec::new();
@@ -599,9 +839,12 @@ pub(crate) fn scan(
         it.unavailable = false;
         let same =
             it.size == f.size && it.mtime_ns == f.mtime_ns && it.ino == f.ino && it.dev == f.dev;
+        // Whether a file is an extra can change with its neighbours (a film arrives next to its trailer).
+        let was = Some(&it.parsed).filter(|p| matches!(p, Parsed::Extra { .. }));
+        let reparse = reparse || was != f.extra.as_ref();
         if same && reparse {
-            parse_item(it, &roots[f.root]);
-            apply_sidecars(it, &w.dirs[f.dir], &mut rep.warnings);
+            parse_item(it, &roots[f.root], &f.extra);
+            apply_sidecars(it, &w.dirs[f.dir], &sets, &mut rep.warnings);
             rep.updated += 1;
         } else if same {
             rep.unchanged += 1;
@@ -612,12 +855,14 @@ pub(crate) fn scan(
                 0
             });
             it.probe = None;
-            parse_item(it, &roots[f.root]);
+            parse_item(it, &roots[f.root], &f.extra);
             rep.updated += 1;
         }
         let (nfo_path, art) = sidecars(&it.path, &w.dirs[f.dir], &it.parsed);
-        if (!same || side_sig(&nfo_path, &art) != it.side_sig) && !(same && reparse) {
-            apply_sidecars(it, &w.dirs[f.dir], &mut rep.warnings);
+        if (!same || side_sig(&nfo_path, &art, set_of(&sets, it)) != it.side_sig)
+            && !(same && reparse)
+        {
+            apply_sidecars(it, &w.dirs[f.dir], &sets, &mut rep.warnings);
         }
     }
 
@@ -659,8 +904,8 @@ pub(crate) fn scan(
         item.missing_since = None;
         item.unavailable = false;
         item.probe = None;
-        parse_item(item, &roots[f.root]);
-        apply_sidecars(item, &w.dirs[f.dir], &mut rep.warnings);
+        parse_item(item, &roots[f.root], &f.extra);
+        apply_sidecars(item, &w.dirs[f.dir], &sets, &mut rep.warnings);
     }
     // Files below a folder that could not be listed were not seen: they are not missing.
     let hidden = |i: usize| {
@@ -717,7 +962,7 @@ pub fn tree_signature(root: &Path) -> Option<u64> {
         for e in rd.flatten() {
             let name = e.file_name().to_string_lossy().into_owned();
             let p = e.path();
-            if name.starts_with('.') || naming::is_extras_dir(&name) {
+            if extras::ignored_dir(&name) {
                 continue;
             }
             if let Ok(m) = fs::metadata(&p)

@@ -1,9 +1,12 @@
 //! File and folder naming rules. Pure: path in, `Parsed` out; nothing touches the disk.
 
-use crate::{Media, ProviderIds, fold};
+use crate::{ExtraKind, Media, ProviderIds, fold};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
-use std::{path::Path, sync::LazyLock};
+use std::{
+    path::{Path, PathBuf},
+    sync::LazyLock,
+};
 
 macro_rules! re {
     ($s:expr) => {{
@@ -36,42 +39,150 @@ pub enum Parsed {
         track: Option<u32>,
         title: String,
     },
+    /// A trailer, featurette, theme song, ... that belongs to a title (decided by the scan, which sees the folder around it).
+    Extra {
+        extra: ExtraKind,
+        title: String,
+        /// The folder of the title it belongs to.
+        owner: PathBuf,
+        /// The file name it hangs on (`Heat (1995)` of `Heat (1995)-trailer`).
+        of: Option<String>,
+    },
     /// Could not be classified; `title` is a cleaned-up guess for display.
     Unmatched { title: String },
 }
 
-const EXTRAS: [&str; 8] = [
-    "extras",
-    "featurettes",
-    "behind the scenes",
-    "trailers",
-    "samples",
-    "sample",
-    "deleted scenes",
-    "interviews",
-];
-
-pub fn is_extras_dir(name: &str) -> bool {
-    EXTRAS.contains(&name.to_lowercase().as_str())
-}
-
-/// `Season 01`, `S2`, `Specials` -> season number (specials are 0).
+/// A season folder: `Season 01`, `S2`, `Staffel 3`, `2. Staffel`, `Season 1 (2019)`, `Season 2024`, `Specials` -> season number (specials are 0).
 pub fn season_dir(name: &str) -> Option<u32> {
-    if name.eq_ignore_ascii_case("specials") || name.eq_ignore_ascii_case("special") {
+    if re!(r"(?i)^(?:specials?|season[ ._-]*specials|especiales)$").is_match(name) {
         return Some(0);
     }
-    re!(r"(?i)^(?:season|series|staffel|saison|s)[ ._-]*(\d{1,2})$")
-        .captures(name)
-        .and_then(|c| c[1].parse().ok())
+    let c = re!(
+        r"(?i)^(?:season|series|staffel|saison|temporada|stagione|seizoen|sezon|sæson|säsong|sesong)[ ._-]*(\d{1,2}|(?:19|20)\d{2})(?:[ ._-]*[(\[].*|\s+-\s+.*)?$"
+    )
+    .captures(name)
+    .or_else(|| re!(r"(?i)^s[ ._-]*(\d{1,2}|(?:19|20)\d{2})$").captures(name))
+    .or_else(|| {
+        re!(r"(?i)^(\d{1,2})(?:\.|st|nd|rd|th|ª|e|re|ère)?[ ._-]*(?:season|staffel|saison|temporada|stagione|sezon)$")
+            .captures(name)
+    })?;
+    c[1].parse().ok()
 }
 
-/// The series folder of an episode file: its parent, or the parent's parent inside a season folder.
+/// A bare year as a folder name (`2024`): the season folder of a daily show.
+fn year_dir(name: &str) -> bool {
+    re!(r"^(?:19|20)\d{2}$").is_match(name)
+}
+
+/// The series folder of an episode file: its parent, or the parent's parent inside a season folder (for a file named by its air date also inside a `2024` folder).
 pub fn show_dir(file: &Path) -> Option<&Path> {
     let parent = file.parent()?;
     match parent.file_name().and_then(|n| n.to_str()) {
         Some(n) if season_dir(n).is_some() => parent.parent(),
+        Some(n)
+            if year_dir(n)
+                && file
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .is_some_and(|s| air_date(s).is_some()) =>
+        {
+            parent.parent()
+        }
         _ => Some(parent),
     }
+}
+
+struct Date {
+    start: usize,
+    end: usize,
+    year: u32,
+    month: u32,
+    day: u32,
+}
+
+/// The first `2024-03-18` / `2024.03.18` / `2024 03 18` in `s` (year first, one kind of separator, a possible month and day).
+fn find_date(s: &str) -> Option<Date> {
+    re!(r"(?:^|\D)((?:19|20)\d{2})([-._ ])(\d{2})([-._ ])(\d{2})(?:\D|$)")
+        .captures_iter(s)
+        .filter(|c| c[2] == c[4])
+        .find_map(|c| {
+            let d = Date {
+                start: c.get(1)?.start(),
+                end: c.get(5)?.end(),
+                year: c[1].parse().ok()?,
+                month: c[3].parse().ok()?,
+                day: c[5].parse().ok()?,
+            };
+            ((1..=12).contains(&d.month) && (1..=31).contains(&d.day)).then_some(d)
+        })
+}
+
+/// The air date in a file name, as `YYYY-MM-DD`.
+pub fn air_date(stem: &str) -> Option<String> {
+    find_date(&stem.replace('_', " ")).map(|d| format!("{:04}-{:02}-{:02}", d.year, d.month, d.day))
+}
+
+const PART: &str = r"(?i)(?:^|[\s._(\[-])(?:(?:cd|disc|disk|part|pt)[\s._-]?(\d{1,2})|dvd[\s._-]?([1-4]))(?:[)\]\s._-]|$)";
+
+/// The part a file is of a film or episode split over several files (`cd1`, `disc 2`, `part3`, `pt4`). A title can hold one too (`Kill Bill Part 1`): it means something only next to other parts of the same title.
+pub fn part_number(stem: &str) -> Option<u32> {
+    let c = re!(PART).captures_iter(stem).last()?;
+    c.get(1).or(c.get(2))?.as_str().parse().ok()
+}
+
+/// The name without its last part marker: equal for the parts of one stack.
+pub fn without_part(stem: &str) -> String {
+    match re!(PART).find_iter(stem).last() {
+        Some(m) => format!("{} {}", &stem[..m.start()], &stem[m.end()..]),
+        None => stem.to_string(),
+    }
+}
+
+/// Picture height a file name claims (`1080p`, `4K`).
+pub fn height_hint(stem: &str) -> Option<u32> {
+    let c = re!(r"(?i)\b(?:(2160|1440|1080|720|576|480)[pi]|(4k|uhd))\b").captures(stem)?;
+    match c.get(1) {
+        Some(h) => h.as_str().parse().ok(),
+        None => Some(2160),
+    }
+}
+
+const EDITION: &str = r"(?i)\{edition-([^}]*)\}";
+
+/// What follows `title` in `s`, comparing letters and digits only; `None` when `s` does not start with it.
+fn after_title<'a>(s: &'a str, title: &str) -> Option<&'a str> {
+    let want = alnum(title);
+    let mut want = want.chars().peekable();
+    want.peek()?;
+    for (i, c) in s.char_indices().filter(|(_, c)| c.is_alphanumeric()) {
+        for l in c.to_lowercase() {
+            if want.next() != Some(l) {
+                return None;
+            }
+        }
+        if want.peek().is_none() {
+            let rest = &s[i + c.len_utf8()..];
+            return (!rest.starts_with(char::is_alphanumeric)).then_some(rest);
+        }
+    }
+    None
+}
+
+/// What tells a version of a title from the others: the edition and whatever follows title and year (`4K`, `Director's Cut`, `1080p BluRay`). Without `title` (episodes) the release tags are all there is to go by.
+pub fn version_tag(stem: &str, title: Option<&str>) -> Option<String> {
+    let edition = re!(EDITION).captures(stem).map(|c| c[1].trim().to_string());
+    let s = without_part(&extract_ids(stem).0);
+    let ungrouped = re!(r"^\s*[\[(][^\])]*[\])]\s*").replace(&s, "");
+    let rest = title
+        .and_then(|t| after_title(&s, t).or_else(|| after_title(&ungrouped, t)))
+        .map(|r| re!(r"^[\s._-]*[(\[]?(?:19|20)\d{2}\b[)\]]?").replace(r, ""))
+        .unwrap_or_else(|| s[cut_junk(&s).len()..].into());
+    let rest = clean(&rest.replace(['[', ']', '(', ')', '{', '}'], " "));
+    let tag = [edition.unwrap_or_default(), rest].join(" ");
+    let tag = tag.trim();
+    tag.chars()
+        .any(char::is_alphanumeric)
+        .then(|| tag.to_string())
 }
 
 fn extract_ids(s: &str) -> (String, ProviderIds) {
@@ -85,7 +196,8 @@ fn extract_ids(s: &str) -> (String, ProviderIds) {
             _ => ids.tvdb = v,
         }
     }
-    (re.replace_all(s, "").into_owned(), ids)
+    let s = re.replace_all(s, "");
+    (re!(EDITION).replace_all(&s, "").into_owned(), ids)
 }
 
 /// Dots/underscores are separators only when the name has no spaces ("Mr. Robot" keeps its dot).
@@ -103,7 +215,7 @@ fn clean(s: &str) -> String {
 }
 
 /// Bumped when the naming rules change what a path parses to: an older index is parsed again on the next scan.
-pub const RULES_REV: u32 = 4;
+pub const RULES_REV: u32 = 5;
 
 /// Release-tag words (quality, source, codec, audio, hash): a bracket group holding one is not part of a title.
 fn is_junk_group(inner: &str) -> bool {
@@ -117,7 +229,7 @@ fn is_junk_group(inner: &str) -> bool {
 /// Does `s` hold a title (letters), apart from episode numbering and years?
 fn has_title_text(s: &str) -> bool {
     let s = re!(
-        r"(?i)\bs\d{1,2}[ ._-]?e\d{1,3}\b|\b\d{1,2}x\d{2,3}\b|\b(?:19|20)\d{2}\b|[\s-]+\d{1,3}(?:v\d)?\s*$"
+        r"(?i)\bs\d{1,4}[ ._-]?e\d{1,4}\b|\b\d{1,2}x\d{2,3}\b|\b(?:19|20)\d{2}\b|[\s-]+\d{1,3}(?:v\d)?\s*$"
     )
     .replace_all(s, " ");
     // ponytail: a title of digits and symbols (`0 + 2 = 1`) counts from two characters on, so `[REC] 2` keeps its bracket word.
@@ -178,6 +290,11 @@ fn balance(s: &str) -> String {
         .collect()
 }
 
+/// A display title for a file that is no title of its own (an extra).
+pub(crate) fn display(stem: &str) -> String {
+    finish(&tidy(stem).0).unwrap_or_else(|| stem.trim().to_string())
+}
+
 /// A display title from raw name text; `None` when nothing readable is left (just `[`, or only a tag).
 fn finish(s: &str) -> Option<String> {
     let t = clean(&balance(&clean(s)));
@@ -187,7 +304,7 @@ fn finish(s: &str) -> Option<String> {
 /// `Show Season 2`, `Show S02`, `Show 2nd Season` -> (`Show`, 2). Only a suffix, and only when a name is left.
 fn season_suffix(s: &str) -> (String, Option<u32>) {
     let re = re!(
-        r"(?i)^(.+?)[\s._-]+(?:(?:season|series|s)[\s._-]*(\d{1,2})|(\d{1,2})(?:st|nd|rd|th)[\s._-]+season)$"
+        r"(?i)^(.+?)[\s._-]+(?:(?:season|series|staffel|saison|temporada|s)[\s._-]*(\d{1,2})|(\d{1,2})(?:st|nd|rd|th)[\s._-]+season)$"
     );
     match re.captures(s) {
         Some(c) => (
@@ -295,16 +412,28 @@ fn cut_junk(s: &str) -> &str {
     re.find(s).map_or(s, |m| &s[..m.start()])
 }
 
-/// Last plausible year in `s` with a non-empty title before it: (title end, year).
+/// The year in `s` with a non-empty title before it, (title end, year): the first one in brackets, else the last plausible one.
 fn find_year(s: &str) -> Option<(usize, u16)> {
-    re!(r"(?:^|[(\[._\s-])((?:19|20)\d{2})(?:$|[)\].\s_-])")
+    let bracketed = re!(r"[(\[]((?:19|20)\d{2})[)\]]")
         .captures_iter(s)
-        .filter_map(|c| {
-            let y = c.get(1)?;
-            (y.start() > 1 && !clean(&s[..c.get(0)?.start()]).is_empty())
-                .then(|| (c.get(0).unwrap().start(), y.as_str().parse().unwrap()))
-        })
-        .last()
+        .find_map(|c| {
+            let at = c.get(0)?.start();
+            (!clean(&s[..at]).is_empty()).then(|| (at, c[1].parse().unwrap()))
+        });
+    if bracketed.is_some() {
+        return bracketed;
+    }
+    // Searched again from the end of each hit: in `Wonder.Woman.1984.2020` both years share the dot between them.
+    let re = re!(r"(?:^|[(\[._\s-])((?:19|20)\d{2})(?:$|[)\].\s_-])");
+    let (mut at, mut last) = (0, None);
+    while let Some(c) = re.captures_at(s, at) {
+        let (all, y) = (c.get(0)?, c.get(1)?);
+        if y.start() > 1 && !clean(&s[..all.start()]).is_empty() {
+            last = Some((all.start(), y.as_str().parse().ok()?));
+        }
+        at = y.end();
+    }
+    last
 }
 
 fn merge(a: &mut ProviderIds, b: ProviderIds) {
@@ -352,11 +481,16 @@ fn track(stem: &str, dirs: &[&str]) -> Parsed {
     }
 }
 
-fn show_from_dir(name: &str) -> (String, Option<u16>, ProviderIds, Option<u32>) {
+pub(crate) fn show_from_dir(name: &str) -> (String, Option<u16>, ProviderIds, Option<u32>) {
     let (n, ids) = extract_ids(name);
     let (n, _) = tidy(&n);
     let (n, year) = strip_year(&n);
     let (n, season) = season_suffix(&n);
+    // `Show (2021) Season 2`: the year is behind the suffix.
+    let (n, year) = match (season, year) {
+        (Some(_), None) => strip_year(&n),
+        _ => (n, year),
+    };
     (finish(&n).unwrap_or(n), year, ids, season)
 }
 
@@ -387,12 +521,18 @@ pub fn absolute_number(stem: &str) -> Option<u32> {
     c[1].parse().ok()
 }
 
+fn last_number(s: &str) -> Option<u32> {
+    re!(r"\d+").find_iter(s).last()?.as_str().parse().ok()
+}
+
 fn episode(stem: &str, dirs: &[&str]) -> Option<Parsed> {
     let (s, mut ids) = extract_ids(stem);
     let (s, grouped) = tidy(&s.replace('_', " "));
     let season_from_dir = dirs.last().and_then(|d| season_dir(d));
     // Folder the show name can come from: above the season folder, else the parent.
+    let date = find_date(&s);
     let show_folder = match (season_from_dir, dirs) {
+        (None, [.., show, year]) if date.is_some() && year_dir(year) => Some(*show),
         (Some(_), [.., show, _]) => Some(*show),
         (Some(_), _) => None,
         (None, [.., show]) => Some(*show),
@@ -402,22 +542,39 @@ fn episode(stem: &str, dirs: &[&str]) -> Option<Parsed> {
 
     let (season, first, end, prefix, rest);
     if let Some(c) =
-        re!(r"(?i)\bs(\d{1,2})[ ._-]?e(\d{1,3})((?:[ ._-]?e\d{1,3}|-\d{1,3}\b)*)").captures(&s)
+        re!(r"(?i)\bs(\d{4}|\d{1,2})(?:[ ._-]|\s-\s)?ep?(\d{1,4})((?:[ ._-]?(?:[+&] ?)?e\d{1,4}|-(?:s\d{1,4}e)?\d{1,3}\b)*)").captures(&s)
     {
         let m = c.get(0).unwrap();
         season = c[1].parse().ok()?;
         first = c[2].parse().ok()?;
-        end = re!(r"\d+")
-            .find_iter(&c[3])
-            .last()
-            .and_then(|n| n.as_str().parse::<u32>().ok());
+        end = last_number(&c[3]);
         (prefix, rest) = (&s[..m.start()], &s[m.end()..]);
-    } else if let Some(c) = re!(r"(?i)\b(\d{1,2})x(\d{2,3})\b").captures(&s) {
+    } else if let Some(c) =
+        re!(r"(?i)\b(\d{1,2})x(\d{2,3})((?:[-+](?:\d{1,2}x)?\d{2,3}\b|x\d{2,3}\b)*)\b").captures(&s)
+    {
+        let m = c.get(0).unwrap();
+        season = c[1].parse().ok()?;
+        first = c[2].parse().ok()?;
+        end = last_number(&c[3]);
+        (prefix, rest) = (&s[..m.start()], &s[m.end()..]);
+    } else if let Some(c) =
+        re!(r"(?i)\bseason[ ._-]*(\d{1,2})[ ._,-]*episode[ ._-]*(\d{1,4})\b").captures(&s)
+    {
         let m = c.get(0).unwrap();
         season = c[1].parse().ok()?;
         first = c[2].parse().ok()?;
         end = None;
         (prefix, rest) = (&s[..m.start()], &s[m.end()..]);
+    } else if let Some(d) = date.filter(|d| {
+        s[..d.start].contains(char::is_alphabetic)
+            || season_from_dir.is_some()
+            || dirs.last().is_some_and(|n| year_dir(n))
+    }) {
+        // Daily shows: the year is the season and month and day the episode number (`318` for 18 March), so the order is the air order and a new file never renumbers the others.
+        season = if season_from_dir == Some(0) { 0 } else { d.year };
+        first = d.month * 100 + d.day;
+        end = None;
+        (prefix, rest) = (&s[..d.start], &s[d.end..]);
     } else if let (Some(sn), Some(c)) = (
         season_from_dir,
         re!(r"(?i)^e?(\d{1,3})(?:[ ._-]+-?\s*([\p{L}\p{N}].*))?$").captures(&s),
@@ -470,8 +627,10 @@ fn episode(stem: &str, dirs: &[&str]) -> Option<Parsed> {
         // The folder spells the name the user chose; the file may only differ in brackets or case.
         if show.is_empty() || alnum(&show) == alnum(&fname) {
             show = fname;
+            show_year = fyear.or(show_year);
+        } else {
+            show_year = show_year.or(fyear);
         }
-        show_year = show_year.or(fyear);
     }
     let show = finish(&show)?;
     // `-GRP`: the scene group after the last tag.
@@ -481,7 +640,8 @@ fn episode(stem: &str, dirs: &[&str]) -> Option<Parsed> {
         show_year,
         season,
         episode: first,
-        episode_end: end.filter(|e| *e > first),
+        // A far-off second number is something else (`S01E02-720`).
+        episode_end: end.filter(|e| *e > first && *e - first < 100),
         title,
         ids,
     })
@@ -502,12 +662,22 @@ fn movie(stem: &str, dirs: &[&str]) -> Parsed {
         let f = tidy(&f).0;
         let f = cut_junk(&f);
         let found = find_year(f);
+        let named = found.and_then(|(end, _)| finish(&f[..end]));
+        // The folder names the film and the file adds a version or part to that name: `Title (Year)/Title - Director's Cut.mkv`, `Title-cd1.mkv`.
+        if let (None, Some(t), Some(name)) = (year, &title, &named)
+            && let Some(rest) = after_title(t, name)
+            && (rest.starts_with(" - ")
+                || rest.starts_with([' ', '-']) && re!(PART).is_match(rest)
+                || rest.trim_start().starts_with(['[', '(']))
+        {
+            title = named;
+        }
         if year.is_none() {
             year = found.map(|(_, y)| y);
         }
         if title
             .as_ref()
-            .is_none_or(|t| re!(r"(?i)^(movie|film|video|main)$").is_match(t))
+            .is_none_or(|t| re!(r"(?i)^(?:(?:movie|film|video|main)(?:[\s-]+(?:cd|disc|part|pt)\s*\d+)?|(?:cd|disc|part|pt)\s*\d+)$").is_match(t))
         {
             title = match found {
                 Some((end, _)) => finish(&f[..end]),
@@ -751,20 +921,6 @@ mod tests {
         assert!(matches!(v("Concerts/clip.mp4"), Parsed::Unmatched { .. }));
     }
 
-    #[test]
-    fn extras_folders() {
-        for n in [
-            "Extras",
-            "featurettes",
-            "Behind The Scenes",
-            "Trailers",
-            "samples",
-        ] {
-            assert!(is_extras_dir(n), "{n}");
-        }
-        assert!(!is_extras_dir("Extra Ordinary"));
-    }
-
     /// `M Title (Year)`, `E Show (Year) S01E02[-E03] | Title`, `U Title`.
     fn show(p: &Parsed) -> String {
         match p {
@@ -793,6 +949,7 @@ mod tests {
             ),
             Parsed::Unmatched { title } => format!("U {title}"),
             Parsed::Track { .. } => "T".into(),
+            Parsed::Extra { .. } => "X".into(),
         }
     }
 
@@ -1158,7 +1315,7 @@ mod tests {
                             "{p}"
                         )
                     }
-                    Parsed::Track { .. } => {}
+                    Parsed::Track { .. } | Parsed::Extra { .. } => {}
                 }
             }
         }

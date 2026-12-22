@@ -285,6 +285,10 @@ impl Library {
                     let (Some(show), Some(s), Some(e)) = (&v.show, v.season, v.episode) else {
                         continue;
                     };
+                    // ponytail: a dated episode's number is not the provider's, so asking for it would fetch another episode; a lookup by date can come when daily shows need stills and plots.
+                    if v.aired.is_some() {
+                        continue;
+                    }
                     let mut t = base(item_key(v.id), TargetKind::Episode, v.title.clone());
                     (t.show_key, t.season, t.episode) = (Some(show_key(show)), Some(s), Some(e));
                     t

@@ -498,6 +498,9 @@ fn file_dto(e: &Env, v: &View, full: bool) -> Value {
         m["ProviderIds"]["TvMaze"] = i.clone().into();
     }
     meta_fields(&mut m, nfo, c);
+    if let Some(d) = v.aired.as_deref().and_then(extra::date) {
+        m.entry("PremiereDate").or_insert(d.into());
+    }
     m.insert("DateCreated".into(), iso(v.added).into());
     art(&mut m, &v.art);
     if v.kind == Kind::Movie {
@@ -625,6 +628,7 @@ fn file_dto(e: &Env, v: &View, full: bool) -> Value {
         m.insert("MediaStreams".into(), json!(tracks));
         m.insert("MediaSources".into(), json!([s]));
         m.insert("Container".into(), ext.into());
+        version_sources(&mut m, lib, v);
         // An episode's ids may be the show's (from the folder name), so its links come from its own nfo only.
         let ids = if v.kind == Kind::Episode {
             &nfo.ids
@@ -639,6 +643,63 @@ fn file_dto(e: &Env, v: &View, full: bool) -> Value {
         track_fields(&mut m, &tracks, full);
     }
     Value::Object(m)
+}
+
+/// The other versions of a title as media sources next to its own (which stays first), each named by what tells it apart, and the parts of a title in several files. `RunTimeTicks` stays the length of the first part, because that is the file the item's stream is (seeking and "watched" go by it); the length of all parts is `CumulativeRunTimeTicks`.
+fn version_sources(m: &mut Map<String, Value>, lib: &Library, v: &View) {
+    let versions = lib.versions(v.id);
+    let Some(own) = versions.first() else { return };
+    if own.parts.len() > 1 {
+        m.insert("PartCount".into(), own.parts.len().into());
+        let secs: Option<Vec<f64>> = own
+            .parts
+            .iter()
+            .map(|p| lib.probe_of(*p)?.runtime_secs)
+            .collect();
+        if let Some(s) = secs {
+            let all = ticks(s.iter().sum());
+            m.insert("CumulativeRunTimeTicks".into(), all.into());
+        }
+    }
+    if versions.len() < 2 {
+        return;
+    }
+    let src = m["Id"].as_str().and_then(parse_item).map(|(s, _)| s);
+    let (Some(src), Some(list)) = (src, m["MediaSources"].as_array().cloned()) else {
+        return;
+    };
+    let mut list = list;
+    for (i, ver) in versions.iter().enumerate() {
+        if i > 0 {
+            let Some(f) = lib.view(ver.id) else { continue };
+            let ext = f.path.extension().and_then(|e| e.to_str()).unwrap_or("");
+            let size = std::fs::metadata(&f.path).map_or(0, |m| m.len());
+            let probe = lib.probe_of(ver.id);
+            let mut s = json!({
+                "Id": item_id(src, ver.id), "Protocol": "File", "Container": ext.to_ascii_lowercase(), "Size": size, "Name": v.title,
+                "IsRemote": false, "Type": "Default", "ReadAtNativeFramerate": false,
+                "SupportsDirectPlay": true, "SupportsDirectStream": true, "SupportsTranscoding": false,
+                "MediaAttachments": [], "Formats": [], "RequiredHttpHeaders": {}, "MediaStreams": streams(probe),
+            });
+            if let Some(t) = probe.and_then(|p| p.runtime_secs).filter(|t| *t > 0.0) {
+                s["RunTimeTicks"] = ticks(t).into();
+            }
+            if let Some(md) = crate::transcode::local_media(&f.path, lib.subtitles(ver.id)) {
+                s["MediaStreams"] = json!(crate::transcode::streams_json(&md));
+                if md.duration > 0.0 {
+                    s["RunTimeTicks"] = ticks(md.duration).into();
+                }
+                if md.bitrate > 0 {
+                    s["Bitrate"] = md.bitrate.into();
+                }
+            }
+            list.push(s);
+        }
+        if let (Some(n), Some(s)) = (&ver.name, list.last_mut()) {
+            s["Name"] = n.clone().into();
+        }
+    }
+    m.insert("MediaSources".into(), list.into());
 }
 
 fn ticks(secs: f64) -> i64 {
@@ -850,7 +911,7 @@ fn set_art(lib: &Library, b: &BoxSet) -> nocturne_local::Art {
     nocturne_local::Art {
         poster: arts.iter().find_map(|a| a.poster.clone()),
         backdrop: arts.iter().find_map(|a| a.backdrop.clone()),
-        logo: None,
+        ..Default::default()
     }
 }
 
