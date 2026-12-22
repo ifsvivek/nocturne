@@ -23,7 +23,9 @@ excl=(--exclude=/target --exclude=/dist --exclude=/keys --exclude=node_modules -
 # The git history is never copied (it is large and a worktree's `.git` points into this machine): the server clones its own mirror of the
 # public repository and commits the working tree on top, so the history part of the secret scan still sees every pushed commit.
 excl+=(--exclude=/.git)
-rsync -az --delete -e "ssh ${ssh_opts[*]}" "${excl[@]}" "$here/" "$REMOTE:$dest/"
+# No -t: a file that changed gets the time of the transfer, so cargo never trusts a build older than the change (the shared target
+# directory otherwise served stale crates); --checksum sends only files whose content differs.
+rsync -rlpz --checksum --delete -e "ssh ${ssh_opts[*]}" "${excl[@]}" "$here/" "$REMOTE:$dest/"
 
 cmd=${*:-scripts/ci-checks.sh}
 ssh "${ssh_opts[@]}" "$REMOTE" 'bash -s' <<EOF
