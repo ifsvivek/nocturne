@@ -85,6 +85,19 @@ Embedded libmpv and the external mpv child process both work, since everything g
 - Auto-skip intro is off in a group. The server-side group persists only while someone is in it.
 - Transcoded members drift more (web issue jellyfin-web#6210); drift correction compensates but a transcode is not seeked precisely.
 
+## Groups hosted by the gateway
+
+A NOCTURNE server's gateway hosts groups itself (`crates/gateway/src/syncplay.rs`), for its own accounts and whatever source an item comes from. The routes and messages are the ones above; the behaviour is NOCTURNE's own design. Groups live in memory and end with a restart of the server.
+
+- **Who**: every account that keeps a history. A guest gets 403 and `LibraryAccessDenied`, and `SyncPlayAccess` is `None` in its policy. An item can be queued only when every member's account may see it, and a group can be listed and joined only by accounts that may see what it plays. A group update (`NotInGroup`, `GroupDoesNotExist`, `LibraryAccessDenied`) goes to the caller alone, with HTTP 204.
+- **Waiting**: a new item or a seek waits for every member's `Ready`, for at most 10 s, then starts for everyone with one `Unpause`, 0.5 to 3 s ahead (twice the slowest member's `Ping`). A member that was too late, or joined while the group plays, gets that same `Unpause` again when it reports `Ready` and catches up. Members with `IgnoreWait` and members without a socket are not waited for.
+- **Stalls**: `Buffering` pauses the others at the stalled member's position (at most 10 s back) until it is `Ready`.
+- **End of the queue**: `NextItem` on the last entry stops the group unless a repeat mode is on. A repeated entry gets a new `PlaylistItemId`, so clients load it again.
+- **Sockets**: a member without a socket for 30 s leaves the group; a group without members is gone.
+- **Limits**: 50 groups, 20 members, 500 queue entries, 20 requests per second and device.
+
+Tests: the state machine in `syncplay.rs`; `crates/gateway/tests/syncplay.rs` runs raw WebSocket clients and NOCTURNE's own client and engine against a gateway.
+
 ## What was verified live
 
 See [QA_REPORT.md](QA_REPORT.md).
