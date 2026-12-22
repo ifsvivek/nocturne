@@ -38,6 +38,7 @@ Changes to `nocturne-server`, released under tags `server-vX.Y.Z`. The desktop a
 - Gateway: Next Up (`/Shows/NextUp`, the Home row of Jellyfin apps) was always empty for local folders and libraries; it now lists the first unwatched episode after the last watched one of each series.
 - Gateway: a film's typed extras (a `Featurettes` folder, `-trailer` files) now reach the apps: `SpecialFeatureCount` and `LocalTrailerCount` on the item and the `SpecialFeatures` and `LocalTrailers` routes were always empty for local items.
 - Gateway: the page of a playlist or collection in jellyfin-web no longer fails: `Ancestors`, `Similar`, `Collections` and `ThemeMedia` of a gateway list answer empty instead of 404, and `GET /Playlists/{id}/Users` and `/Users/{userId}` exist (no sharing: the owner only).
+- Gateway: `GET /LiveTv/Programs` answers an empty list (jellyfin-web's Home asked for it and threw on the 404).
 
 ## [0.8.2] - 2026-12-22
 
