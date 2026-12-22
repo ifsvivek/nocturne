@@ -1170,6 +1170,9 @@ impl App {
                 | Message::Noop
                 | Message::NavScrolled(..)
                 | Message::Image(..)
+                // The header's scan percentage marks the scene itself when it changes.
+                | Message::Live(..)
+                | Message::LiveExpire
         )
     }
 }

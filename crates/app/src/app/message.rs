@@ -253,6 +253,12 @@ pub enum Message {
     ServerName(SourceId, Option<String>),
     ToggleLibMenu,
     RefreshResume,
+    /// What one server's live socket reported.
+    Live(SourceId, super::live::LiveIn),
+    /// The debounce of `LiveState` ran out (its epoch).
+    LiveDue(u64),
+    /// Look for scans that went quiet.
+    LiveExpire,
     Toast(String),
     /// A local played-state write finished: (source, item, new value, ok).
     LocalWrite(SourceId, String, bool, bool),

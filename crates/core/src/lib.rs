@@ -26,6 +26,7 @@ pub mod hero;
 pub mod imgcache;
 pub mod lang_memory;
 pub mod libview;
+pub mod live;
 pub mod local;
 pub mod merge;
 pub mod nav;

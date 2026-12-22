@@ -285,6 +285,13 @@ impl App {
             d.inline(n, &format!("width: {}; height: 32px", px(w.min(220.0))));
             slots.push((n, Slot::Filter));
         }
+        if let Some(p) = self.scan {
+            let s = d.add(right, "div.header-scan");
+            d.attr(s, "title", "The server is scanning its libraries");
+            let l = d.add(s, "span.header-scan-label");
+            d.text(l, &format!("Scanning {p} %"));
+            d.inline(l, "font-size: 12px; color: var(--nocturne-text-secondary)");
+        }
         if self.requests_available() {
             let s = d.add(right, "a.header-requests");
             d.focusable(s);

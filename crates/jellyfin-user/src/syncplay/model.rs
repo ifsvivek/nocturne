@@ -200,7 +200,20 @@ pub enum Incoming {
     /// Remote control (`Play`, `Playstate`, `GeneralCommand`): message type and its `Data`,
     /// interpreted by the app (nocturne_core::remote).
     Remote(String, Value),
+    /// A library or watched-state change the server announces (read-only information).
+    Live(Live),
     Other,
+}
+
+/// What a server pushes about its library: the app refreshes what it shows, nothing else.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Live {
+    /// `LibraryChanged`: items were added, updated or removed.
+    Library,
+    /// `RefreshProgress`: a library scan of `item` is at `pct` percent (0-100).
+    Scan { item: String, pct: f32 },
+    /// `UserDataChanged`: watched, favourite or resume state moved.
+    UserData,
 }
 
 #[derive(Deserialize, Default)]
@@ -239,6 +252,16 @@ pub fn decode(text: &str) -> Incoming {
         Some(t @ ("Play" | "Playstate" | "GeneralCommand")) => {
             Incoming::Remote(t.to_string(), data.clone())
         }
+        Some("LibraryChanged") => Incoming::Live(Live::Library),
+        Some("UserDataChanged") => Incoming::Live(Live::UserData),
+        Some("RefreshProgress") => Incoming::Live(Live::Scan {
+            item: data["ItemId"].as_str().unwrap_or_default().to_string(),
+            // A string on Jellyfin and on the gateway ("42.5"), a number elsewhere.
+            pct: match &data["Progress"] {
+                Value::String(s) => s.trim().parse().unwrap_or(0.0),
+                v => v.as_f64().unwrap_or(0.0) as f32,
+            },
+        }),
         _ => Incoming::Other,
     }
 }
@@ -312,6 +335,32 @@ impl SyncAccess {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn library_frames_decode_leniently() {
+        assert_eq!(
+            decode(r#"{"MessageType":"LibraryChanged","Data":{"ItemsAdded":["a"]}}"#),
+            Incoming::Live(Live::Library)
+        );
+        assert_eq!(
+            decode(r#"{"MessageType":"UserDataChanged","Data":{"UserDataList":[]}}"#),
+            Incoming::Live(Live::UserData)
+        );
+        let scan = |d: &str| {
+            decode(&format!(
+                r#"{{"MessageType":"RefreshProgress","Data":{d}}}"#
+            ))
+        };
+        let want = |pct| {
+            Incoming::Live(Live::Scan {
+                item: "i".into(),
+                pct,
+            })
+        };
+        assert_eq!(scan(r#"{"ItemId":"i","Progress":"42.5"}"#), want(42.5));
+        assert_eq!(scan(r#"{"ItemId":"i","Progress":7}"#), want(7.0));
+        assert_eq!(scan(r#"{"ItemId":"i","Progress":"junk"}"#), want(0.0));
+    }
 
     #[test]
     fn dates_round_trip_and_match_known_values() {

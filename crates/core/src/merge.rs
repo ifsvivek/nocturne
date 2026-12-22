@@ -22,6 +22,20 @@ impl Entry {
     }
 }
 
+/// Next up without what Continue watching already offers: the same item, or another episode of a show that has one there. A show keeps one place on Home.
+pub fn drop_resumed(next_up: &mut Vec<Entry>, resume: &[Entry]) {
+    let held = |origin: SourceId, id: &str, series: Option<&str>| {
+        resume.iter().flat_map(Entry::all).any(|r| {
+            r.origin == origin
+                && (r.id == id || series.is_some() && r.series_id.as_deref() == series)
+        })
+    };
+    next_up.retain(|e| {
+        !e.all()
+            .any(|m| held(m.origin, &m.id, m.series_id.as_deref()))
+    });
+}
+
 /// `(origin, series id)` to the series' provider ids; episodes carry only their series' id.
 #[derive(Clone, Debug, Default)]
 pub struct SeriesIds {
@@ -274,6 +288,38 @@ mod tests {
                 ..Default::default()
             },
         )
+    }
+
+    fn ep(o: SourceId, id: &str, series: &str) -> Entry {
+        let m = Media::from_item_in(
+            o,
+            &jf::Item {
+                id: id.into(),
+                name: id.into(),
+                kind: "Episode".into(),
+                series_id: Some(series.into()),
+                ..Default::default()
+            },
+        );
+        Entry {
+            primary: m,
+            alternates: vec![],
+        }
+    }
+
+    #[test]
+    fn next_up_leaves_out_what_continue_watching_has() {
+        let resume = vec![ep(A, "e3", "show1")];
+        let mut next = vec![
+            ep(A, "e3", "show1"),
+            ep(A, "e4", "show1"),
+            ep(A, "x1", "show2"),
+            ep(B, "e9", "show1"),
+        ];
+        drop_resumed(&mut next, &resume);
+        let left: Vec<&str> = next.iter().map(|e| e.primary.id.as_str()).collect();
+        // Same show on another source is another show here: ids are per source.
+        assert_eq!(left, ["x1", "e9"]);
     }
 
     fn movie(o: SourceId, id: &str, title: &str, p: ProviderIds) -> Media {

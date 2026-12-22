@@ -31,6 +31,7 @@ mod home;
 #[cfg(feature = "theme-engine")]
 mod home_tree;
 mod images;
+mod live;
 pub mod message;
 mod onboard;
 mod online;
@@ -227,6 +228,8 @@ fn keeps_awake(m: &Message) -> bool {
             | Message::Noop
             | Message::NavScrolled(..)
             | Message::Image(..)
+            | Message::Live(..)
+            | Message::LiveExpire
     )
 }
 
@@ -330,6 +333,9 @@ pub struct App {
     sp_writes: bool,
     /// Remote-control sockets, one per signed-in server (empty unless the setting is on).
     remote: HashMap<SourceId, remote::RemoteLink>,
+    /// Live refresh (`live.rs`): what the servers' sockets announced, and the scan percentage the header shows.
+    live: nocturne_core::live::LiveState,
+    scan: Option<u8>,
     queue: crate::queue::AudioQueue,
     queue_open: bool,
     /// The next player opened restores the kept music queue.
@@ -474,6 +480,8 @@ impl App {
             sp_ids: vec![],
             sp_writes: false,
             remote: HashMap::new(),
+            live: Default::default(),
+            scan: None,
             queue: Default::default(),
             queue_open: false,
             restore_q: false,
@@ -605,6 +613,7 @@ impl App {
         }
         subs.push(self.sp.subscription().map(Message::SyncPlay));
         subs.push(self.ns_subscription());
+        subs.push(self.live_subscription());
         if self.settings.couch != nocturne_core::settings::CouchMode::Off {
             subs.push(Subscription::run(crate::pad::events).map(Message::Pad));
         }
@@ -987,7 +996,10 @@ impl App {
             Message::Detail(pid, m) => self.detail_msg(pid, m),
             Message::DetailWrote(pid, w, r) => self.detail_wrote(pid, w, r),
             Message::Player(m) => self.player_msg(m),
-            Message::RefreshResume => self.refresh_resume(),
+            Message::RefreshResume => Task::batch([self.refresh_resume(), self.live_flush()]),
+            Message::Live(id, m) => self.live_msg(id, m),
+            Message::LiveDue(e) => self.live_due(e),
+            Message::LiveExpire => self.live_expire(),
             Message::Toast(s) => {
                 self.toast(s);
                 Task::none()
