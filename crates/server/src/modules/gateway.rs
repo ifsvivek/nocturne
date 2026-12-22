@@ -43,7 +43,9 @@ pub struct GatewayCfg {
     pub sync_progress: bool,
     pub sync_watched: bool,
     pub local: Vec<LocalSource>,
-    /// `[gateway.transcode]`: transcoding of local files with the system ffmpeg.
+    /// Experimental, unsupported and in no UI: NOCTURNE plays directly only.
+    pub transcoding: bool,
+    /// `[gateway.transcode]`: how the dormant transcoder works; used only with `transcoding` on.
     pub transcode: nocturne_gateway::transcode::Settings,
     /// A jellyfin-web directory for `/web`; unset: the distribution's package, then the downloaded copy, then pass-through from a Jellyfin source.
     pub web_dir: Option<PathBuf>,
@@ -56,6 +58,7 @@ impl GatewayCfg {
             allow_server_writes: self.allow_server_writes,
             sync_progress: self.sync_progress,
             sync_watched: self.sync_watched,
+            transcoding: self.transcoding,
             transcode: self.transcode.clone(),
             web: nocturne_gateway::web::find(self.web_dir.as_deref(), Some(&web_dir(sh))),
         }

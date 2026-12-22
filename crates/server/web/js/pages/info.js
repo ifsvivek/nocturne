@@ -6,7 +6,7 @@ import { moduleBadge } from "../modules.js";
 export async function render(view) {
   view.title("Server info");
   const i = await get("/info");
-  const tool = (t) => (t.available ? h("span", h("span.badge.accent", "Found"), " ", h("span.muted.small", t.version)) : h("span", h("span.badge.warn", "Not found"), " ", h("span.muted.small", "Install it for media information and transcoding.")));
+  const tool = (t) => (t.available ? h("span", h("span.badge.accent", "Found"), " ", h("span.muted.small", t.version)) : h("span", h("span.badge.warn", "Not found"), " ", h("span.muted.small", "Install it for media information and embedded subtitles.")));
   const kv = (pairs) => h("dl.kv", pairs.map(([k, v]) => [h("dt", k), h("dd", v)]));
   clear(view.body,
     h("div.stats",

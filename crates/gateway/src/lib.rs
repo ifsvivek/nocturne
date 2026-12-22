@@ -45,6 +45,7 @@ pub mod server;
 pub mod sessions;
 pub mod state;
 pub mod stream;
+pub mod subtitles;
 pub mod tls;
 pub mod transcode;
 pub mod userdata;

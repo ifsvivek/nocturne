@@ -137,8 +137,12 @@ fn chrome_direct_plays_what_it_can_and_transcodes_hevc_hdr() {
     assert!(p.video_bitrate <= 20_000_000 - 192_000);
     assert_eq!(p.max_height, None, "8+ Mbit/s keeps 1080p");
 
-    // Without ffmpeg: no transcode is offered.
-    assert!(decide(&hevc, &w, false).plan.is_none());
+    // Transcoding off (the default): the file as it is, whatever the profile, the bit rate or the client's flags say.
+    let mut w = w;
+    (w.direct_play, w.direct_stream) = (false, false);
+    w.max_bitrate = Some(1);
+    let d = decide(&hevc, &w, false);
+    assert!(d.direct_play && d.direct_stream && d.plan.is_none() && d.reasons.is_empty());
 }
 
 #[test]
@@ -285,19 +289,6 @@ fn no_profile_means_the_file_as_it_is() {
 }
 
 #[test]
-fn webvtt_as_track_events() {
-    let e = vtt_events(
-        "WEBVTT\r\n\r\n00:01.000 --> 00:05.500\r\nline one\r\n\r\n2\r\n01:00:06.000 --> 01:00:12.000 align:start\r\nline two\r\nand three\r\n",
-    );
-    assert_eq!(e.len(), 2);
-    assert_eq!(e[0]["Text"], "line one");
-    assert_eq!(e[0]["StartPositionTicks"], 10_000_000);
-    assert_eq!(e[0]["EndPositionTicks"], 55_000_000);
-    assert_eq!(e[1]["Text"], "line two\nand three");
-    assert_eq!(e[1]["StartPositionTicks"], 36_060_000_000i64);
-}
-
-#[test]
 fn subtitle_delivery() {
     let web = profile("web-chrome");
     let swift = profile("swiftfin");
@@ -305,13 +296,13 @@ fn subtitle_delivery() {
         sub_method(&web, &sub(1, "subrip"), true),
         SubMethod::External
     );
-    assert_eq!(sub_format(&web, &sub(1, "subrip")), "vtt");
+    assert_eq!(crate::subtitles::format_for(&web, "subrip"), "vtt");
     assert_eq!(
-        sub_format(&web, &sub(1, "ass")),
+        crate::subtitles::format_for(&web, "ass"),
         "ass",
         "styling kept where the client renders ASS"
     );
-    assert_eq!(sub_format(&swift, &sub(1, "ass")), "vtt");
+    assert_eq!(crate::subtitles::format_for(&swift, "ass"), "vtt");
     assert_eq!(
         sub_method(&web, &sub(1, "hdmv_pgs_subtitle"), true),
         SubMethod::Encode
@@ -508,40 +499,6 @@ fn fit_keeps_aspect_and_even_sizes() {
         fit(640, 360, Some(1920), Some(1080)),
         (640, 360),
         "never upscaled"
-    );
-}
-
-#[test]
-fn sidecars_only_from_the_files_own_folder() {
-    let d = tempfile::tempdir().unwrap();
-    let movie = d.path().join("Film.mkv");
-    std::fs::write(&movie, b"x").unwrap();
-    for n in [
-        "Film.srt",
-        "Film.en.srt",
-        "Film.eng.forced.ass",
-        "Film.de.txt",
-        "Filmx.srt",
-        "Other.srt",
-    ] {
-        std::fs::write(d.path().join(n), b"1").unwrap();
-    }
-    let out = tempfile::tempdir().unwrap();
-    std::fs::write(out.path().join("secret.srt"), b"1").unwrap();
-    #[cfg(unix)]
-    std::os::unix::fs::symlink(out.path().join("secret.srt"), d.path().join("Film.fr.srt"))
-        .unwrap();
-    let got: Vec<(String, Option<String>, bool)> = sidecars(&movie)
-        .into_iter()
-        .map(|(p, l, f)| (p.file_name().unwrap().to_string_lossy().into_owned(), l, f))
-        .collect();
-    assert_eq!(
-        got,
-        [
-            ("Film.en.srt".to_string(), Some("en".to_string()), false),
-            ("Film.eng.forced.ass".into(), Some("eng".into()), true),
-            ("Film.srt".into(), None, false),
-        ]
     );
 }
 

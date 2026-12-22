@@ -505,7 +505,7 @@ async fn two_servers_and_a_local_folder_behind_one_address() {
         401
     );
 
-    // ---- HLS transcode: playlist rewritten, segment fetched
+    // ---- a client that asks for a transcode gets the file
     let alpha_sid = sources
         .iter()
         .find(|s| s["Name"].as_str().unwrap().starts_with("Alpha"))
@@ -526,44 +526,14 @@ async fn two_servers_and_a_local_folder_behind_one_address() {
         .await;
     assert_eq!(s, 200);
     let pi: Value = serde_json::from_slice(&body).unwrap();
-    let tu = pi["MediaSources"][0]["TranscodingUrl"]
-        .as_str()
-        .expect("a transcoding url")
-        .to_string();
-    assert!(
-        tu.contains(&format!("ApiKey={}", g.token)),
-        "the client's own token replaces the server's"
-    );
-    assert!(
-        tu.starts_with(&format!("/videos/{}", dashed(&merged_id))),
-        "gateway item id in the path: {}",
-        &tu[..tu.len().min(60)]
-    );
-    let (s, master) = g.get(&tu).await;
-    assert_eq!(s, 200);
-    let master = String::from_utf8(master).unwrap();
-    assert!(master.starts_with("#EXTM3U"));
-    let dir = |p: &str| {
-        p.rsplit_once('/')
-            .map_or(String::new(), |(d, _)| d.to_string())
-    };
-    let variant = master
-        .lines()
-        .find(|l| !l.starts_with('#') && !l.is_empty())
-        .expect("a variant");
-    let variant_path = resolve(&dir(tu.split('?').next().unwrap()), variant);
-    let (s, vl) = g.get(&variant_path).await;
-    assert_eq!(s, 200, "variant playlist");
-    let vl = String::from_utf8(vl).unwrap();
-    let seg = vl
-        .lines()
-        .find(|l| !l.starts_with('#') && !l.is_empty())
-        .expect("a segment");
-    let seg_path = resolve(&dir(variant_path.split('?').next().unwrap()), seg);
-    let (s, bytes) = g.get(&seg_path).await;
-    assert_eq!(s, 200, "segment");
-    println!("hls segment bytes: {}", bytes.len());
-    assert!(bytes.len() > 100);
+    let ps = &pi["MediaSources"][0];
+    assert!(ps.get("TranscodingUrl").is_none());
+    assert_eq!(ps["SupportsTranscoding"], false);
+    assert_eq!(ps["SupportsDirectPlay"], true);
+    let (s, file) = g.get(ps["DirectStreamUrl"].as_str().unwrap()).await;
+    assert_eq!((s.as_u16(), json!(file.len())), (200, ps["Size"].clone()));
+    let hls = format!("/Videos/{merged_id}/master.m3u8?MediaSourceId={alpha_sid}");
+    assert_eq!(g.get(&hls).await.0, 404);
 
     // ---- a local item, direct play from the index
     let local = find(&list, "Local Only Film");
@@ -765,17 +735,6 @@ async fn two_servers_and_a_local_folder_behind_one_address() {
         "an absolute file path leaked"
     );
     g.st.stop();
-}
-
-fn dashed(id: &str) -> String {
-    format!(
-        "{}-{}-{}-{}-{}",
-        &id[..8],
-        &id[8..12],
-        &id[12..16],
-        &id[16..20],
-        &id[20..]
-    )
 }
 
 /// The throwaway server's own value for a key of its env file (`NOCTURNE_JF_TEST_ALICE_PW`).
@@ -999,13 +958,4 @@ async fn writes_reach_only_the_items_own_server_as_the_switches_allow() {
         "but the gateway client sees it"
     );
     g.st.stop();
-}
-
-/// A playlist line relative to the directory of the playlist it is in (or root-relative).
-fn resolve(dir: &str, line: &str) -> String {
-    if line.starts_with('/') {
-        line.to_string()
-    } else {
-        format!("{dir}/{line}")
-    }
 }

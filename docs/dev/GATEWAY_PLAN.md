@@ -252,7 +252,7 @@ Estimate, honest: A 3 to 4 days, B 7 to 10 days (merged lists, HLS and local DTO
 
 1. Advertise 10.11.x as one constant; the 12.4.0 spec stays the shape reference.
 2. One gateway user in v1 (password or Quick Connect), devices revocable one by one.
-3. No transcoding of local files in v1 (direct play only, documented). Superseded in 0.7.6 (maintainer: NOCTURNE must work fully standalone): local files are transcoded with the system ffmpeg, see section 12.
+3. No transcoding of local files in v1 (direct play only, documented). Superseded in 0.7.6 (maintainer: NOCTURNE must work fully standalone): local files are transcoded with the system ffmpeg, see section 12. Decided again on 2026-12-23: direct play only, see section 14.
 4. Per-server library views: a row, off by default.
 5. "Keep running when NOCTURNE is closed": opt-in, Linux only (systemd user unit); otherwise the gateway stops with the app.
 6. Remote exposure: bring-your-own certificate only; no ACME, no UPnP; docs point to Tailscale or a reverse proxy.
@@ -304,7 +304,7 @@ What was added for it: images are `Access::Public` (plain `<img>` links without 
 
 API keys (same day): `Request::CreateApiKey(name)` answers `Response::Key` once; `TokenInfo.api_key` marks them in `Tokens`; `Revoke` works as for devices. Stored hashed with the device tokens, never evicted for room (at most 50), kept on password regeneration.
 
-## 12. Transcoding of local files, 0.7.6
+## 12. Transcoding of local files, 0.7.6 (dormant since 2026-12-23, see section 14)
 
 `crates/gateway/src/transcode.rs`. Requirement: a NOCTURNE server with no Jellyfin installed plays every local file on every Jellyfin client.
 
@@ -325,3 +325,14 @@ The official Android and iOS apps load `/web/` from the address they are given, 
 - **Serving**: read-only, the URL path is percent-decoded (browsers send `node_modules.%40mui...`) and canonicalised, and must stay under the canonical copy (no `..`, no symlink out); content types for the web client's files, `ETag` with `If-None-Match` 304, `no-cache` for `index.html` and `config.json`, a day for the rest. `/web` and `/web/` are `index.html`; `config.json` comes from the copy.
 - **Download** (`crates/server/src/jfweb.rs`, `POST /api/v1/gateway/web/install`, admin, never automatic): the jellyfin-web GitHub releases carry no built files, so the pin is Jellyfin's own Debian package on repo.jellyfin.org (12.4, 32 MB, size cap 64 MB, sha256), redirects followed only over https to `*.jellyfin.org` mirrors. The `.deb` is read as `ar`; its `data.tar.xz` is listed with the system `tar` (refused if it holds anything but files and directories) and the web directory extracted into `jellyfin-web.new`, then renamed over the old copy. Status: `web` in `/api/v1/gateway/status` (`local`, `downloaded`, `passthrough`, `none`).
 - **Verified**: the real pinned download installed through the API of an isolated server; jellyfin-web from that copy in headless Chromium against a gateway with only a library folder (no Jellyfin anywhere): sign-in, home, the title's detail page, no request answered 4xx or 5xx. Tests: `web::tests` (order), `tests/security.rs` `a_local_web_copy_is_served_and_nothing_outside_it` (index, assets, encoded names, validators, escapes by `..`, encoded `..`, symlinks, back to pass-through without the copy), `jfweb::tests` (install from a loopback server with fake packages: checksum, size cap, links refused, old copy kept).
+
+## 14. Direct play only (maintainer decision, 2026-12-23)
+
+NOCTURNE plays files directly: no transcoding and no subtitle burn-in in the 1.0 / 2.0 line. What a device cannot decode it does not play, and it is told so. This replaces the decision part of section 12; `transcode.rs` stays in the tree, dormant and not extended.
+
+- **One switch**: `Config::can_transcode` (`crates/gateway/src/config.rs`) = `[gateway] transcoding` (default false, experimental, unsupported, in no UI) and `[gateway.transcode] enabled` and ffmpeg found. The new key is separate because saved `server.toml` files carry `enabled = true`. `tests/transcode.rs` switches it on to keep the dormant code working. It covers local files; a server's PlaybackInfo is direct play in either case.
+- **PlaybackInfo**: every media source, local or from a server and on the item page too, says `SupportsDirectPlay` and `SupportsDirectStream` true, `SupportsTranscoding` false, and has no `TranscodingUrl` or `TranscodingContainer` (`rewrite::rewrite_source`), whatever the server decided, the `DeviceProfile` says or the client's `Enable...` flags ask. `DirectStreamUrl` (not in the OpenAPI schema) is the file itself.
+- **Required fields stay**: `TranscodingSubProtocol` is `http` (Jellyfin's neutral value) and `HasSegments`, `UseMostCompatibleTranscodingProfile`, the `VideoRange` pair and the other non-nullable properties are always present: the Kotlin SDK (Android, Android TV) refuses a source without them. The guard is the strict-shape part of `tests/parity.rs`: in PlaybackInfo no non-nullable property may be missing and no `TranscodingUrl` may appear.
+- **Routes**: `master.m3u8`, `main.m3u8`, `live.m3u8`, `hls` and `hls1` answer 404. A stream request that goes on to a server always carries `static=true`, and `/Audio/{id}/universal` becomes `/Audio/{id}/stream`, because a Jellyfin server would otherwise remux or transcode it.
+- **Subtitles** (`subtitles.rs`): text tracks are `External` with a `DeliveryUrl`: SRT and WebVTT files are converted in Rust, everything else by `ffmpeg -c:s` once into the cache. Extraction and conversion of text is not transcoding. Bitmap tracks are `Embed`; `DisplayTitle` ends in "(Embedded only)" when the client's profile decodes them from the video and "(Not supported on this device)" when not, or when the bitmaps are a file next to the video.
+- **App**: no quality menu and no fallback to a transcode. A chosen audio or subtitle track the player drops (mpv deselects a track without a decoder) is reported (`crates/core/src/subtitle_support.rs`).

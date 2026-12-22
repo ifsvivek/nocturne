@@ -347,7 +347,6 @@ pub fn file_dto(lib: &Library, v: &View, c: &Ctx, full: bool) -> Value {
         // The tracks, for the audio and subtitle pickers of the detail page (PlaybackInfo decides how it plays).
         if let Some(md) = crate::transcode::local_media(&v.path, lib.subtitles(v.id)) {
             s["MediaStreams"] = crate::transcode::streams_json(&md).into();
-            s["SupportsTranscoding"] = crate::transcode::tools().is_some().into();
             if md.bitrate > 0 {
                 s["Bitrate"] = md.bitrate.into();
             }
