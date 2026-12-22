@@ -47,7 +47,7 @@ pub fn dir(st: &State, id: SourceId) -> PathBuf {
 pub fn with_lib<T>(st: &State, id: SourceId, f: impl FnOnce(&mut Library) -> T) -> Option<T> {
     let d = dir(st, id);
     // Details and artwork land in online.json after the scan saved the index: either file changing reopens it.
-    let stamp = ["index.json", "online.json", "overrides.json"]
+    let stamp = ["index.json", "online.json", "overrides.json", "thumbs.json"]
         .iter()
         .filter_map(|f| std::fs::metadata(d.join(f)).and_then(|m| m.modified()).ok())
         .max();
@@ -195,17 +195,25 @@ fn people(m: &mut Map<String, Value>, c: &Ctx, ps: &[nocturne_local::Person]) {
     m.insert("People".into(), Value::Array(out));
 }
 
+/// The `ImageTags` value of a picture: the file's name for one the server cut from the video (it changes when the file is cut again), else a constant.
+fn tag(p: &std::path::Path) -> String {
+    match (p.parent().and_then(|d| d.file_name()), p.file_stem()) {
+        (Some(d), Some(f)) if d == nocturne_local::thumbs::DIR => f.to_string_lossy().into_owned(),
+        _ => "local".into(),
+    }
+}
+
 fn art(m: &mut Map<String, Value>, a: &nocturne_local::Art) {
     let mut tags = Map::new();
-    if a.poster.is_some() {
-        tags.insert("Primary".into(), "local".into());
+    if let Some(p) = &a.poster {
+        tags.insert("Primary".into(), tag(p).into());
     }
     if a.logo.is_some() {
         tags.insert("Logo".into(), "local".into());
     }
     m.insert("ImageTags".into(), Value::Object(tags));
-    if a.backdrop.is_some() {
-        m.insert("BackdropImageTags".into(), json!(["local"]));
+    if let Some(p) = &a.backdrop {
+        m.insert("BackdropImageTags".into(), json!([tag(p)]));
     }
 }
 
@@ -880,5 +888,21 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(query(&lib, &f, &c).len(), 2);
+    }
+}
+
+#[cfg(test)]
+mod thumb_tag_tests {
+    use super::tag;
+    use std::path::Path;
+
+    #[test]
+    fn cut_pictures_are_tagged_by_file_name_the_rest_stay_local() {
+        assert_eq!(
+            tag(Path::new("/d/1/thumbs/00ff00ff00ff00ff.jpg")),
+            "00ff00ff00ff00ff"
+        );
+        assert_eq!(tag(Path::new("/d/1/online-art/x.jpg")), "local");
+        assert_eq!(tag(Path::new("/m/Show/poster.jpg")), "local");
     }
 }

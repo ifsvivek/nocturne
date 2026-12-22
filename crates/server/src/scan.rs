@@ -7,7 +7,7 @@ use crate::state::{Shared, now};
 use nocturne_arr_types::{Ids, MediaKind, Quality};
 use nocturne_core::local::LocalBackend;
 use nocturne_core::server::{
-    Event, FileRecord, Grab, GrabState, Library, LookupHit, Monitor, NewTitle, Profile,
+    Event, FileRecord, Grab, GrabState, Job, Library, LookupHit, Monitor, NewTitle, Profile,
     ScannedFile, Title, Unit, Unmatched,
 };
 use nocturne_core::source::SourceId;
@@ -441,10 +441,21 @@ impl Engine {
                 errs.push(format!("{}: {e}", l.name));
             }
         }
+        self.thumbnails_after_scan(sh);
         if errs.is_empty() {
             Ok(())
         } else {
             Err(errs.join("; "))
+        }
+    }
+
+    /// New files may lack a picture: start the thumbnail job (a no-op while it runs or when it is off).
+    pub fn thumbnails_after_scan(self: &Arc<Self>, sh: &Shared) {
+        if sh.cfg().library.generate_thumbnails {
+            let (me, sh) = (self.clone(), sh.clone());
+            tokio::spawn(async move {
+                let _ = me.run_job(&sh, Job::GenerateThumbnails).await;
+            });
         }
     }
 

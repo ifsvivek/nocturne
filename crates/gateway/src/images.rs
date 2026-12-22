@@ -162,15 +162,19 @@ pub fn placeholder_svg(title: &str) -> String {
     )
 }
 
-/// `p`, canonical, if it is a picture the index downloaded itself (`online-art/` of the source's index directory).
+/// `p`, canonical, if it is a picture the index downloaded or cut itself (`online-art/` or `thumbs/` of the source's index directory).
 fn online_art(
     st: &State,
     src: nocturne_core::source::SourceId,
     p: &std::path::Path,
 ) -> Option<std::path::PathBuf> {
     let canon = std::fs::canonicalize(p).ok()?;
-    let dir = std::fs::canonicalize(local_dto::dir(st, src).join("online-art")).ok()?;
-    canon.starts_with(dir).then_some(canon)
+    let d = local_dto::dir(st, src);
+    ["online-art", nocturne_local::thumbs::DIR]
+        .iter()
+        .filter_map(|n| std::fs::canonicalize(d.join(n)).ok())
+        .any(|dir| canon.starts_with(dir))
+        .then_some(canon)
 }
 
 /// `/Items/{id}/Images/{type}[/...]` and the by-name forms: the first source that has the image answers.

@@ -99,7 +99,7 @@ export async function render(view, id) {
       return h("tr",
         h("td", mon),
         h("td.nowrap.mono", unitLabel(u, t.kind)),
-        h("td", h("div", u.name), f ? h("div.release-title.faint.hide-narrow", { title: f.paths.join("\n") }, f.paths[0] || f.release) : null),
+        h("td", t.kind === "series" && f ? h("div.row.nowrap", art(id, u.name, "frame", `units/${u.id}/thumb`), h("div", h("div", u.name))) : h("div", u.name), f ? h("div.release-title.faint.hide-narrow", { title: f.paths.join("\n") }, f.paths[0] || f.release) : null),
         h("td.nowrap.hide-narrow.muted", u.air_date || ""),
         h("td", f ? h("span.badge.accent", { title: f.found ? "Found in the library folder (never replaced or deleted)" : "Imported by NOCTURNE" }, `${f.found ? "On disk" : "Imported"} · ${qualityName(f.quality)}`) : h("span.badge", { class: u.monitored ? "warn" : "" }, u.monitored ? "Missing" : "Not wanted")),
         h("td.num.hide-narrow", f ? bytes(f.size) : ""),

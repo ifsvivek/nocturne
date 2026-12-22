@@ -952,6 +952,11 @@ impl Engine {
                         None => sh.started + Job::RssSync.interval(),
                     },
                     running: running.contains(&j),
+                    progress: if j == Job::GenerateThumbnails {
+                        *sh.ext::<crate::thumbs::Progress>().0.lock().unwrap()
+                    } else {
+                        None
+                    },
                 }
             })
             .collect()
@@ -969,6 +974,7 @@ impl Engine {
                 Job::UpgradeSearch => me.sweep(sh, true).await,
                 Job::RefreshMetadata => me.refresh_all(sh).await,
                 Job::LibraryScan => me.scan_all(sh).await,
+                Job::GenerateThumbnails => me.generate_thumbnails(sh).await,
             }
         })
         .await
@@ -987,6 +993,7 @@ impl Engine {
             Ok(())
         })
         .await?;
+        self.thumbnails_after_scan(sh);
         out.ok_or_else(|| "the scan did not run".into())
     }
 
@@ -1149,7 +1156,7 @@ impl Engine {
                 for j in Job::ALL {
                     let last = sh2.db.meta(&job_key(j)).ok().flatten();
                     if j.due(last, sh2.started, t) {
-                        if j == Job::LibraryScan {
+                        if matches!(j, Job::LibraryScan | Job::GenerateThumbnails) {
                             // A first scan of a big folder takes long (details, ffprobe): the other jobs do not wait for it.
                             let (me, sh) = (me.clone(), sh2.clone());
                             tokio::spawn(async move {

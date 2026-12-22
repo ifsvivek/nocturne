@@ -117,6 +117,10 @@ export async function render(view) {
   const lsd = sw("lsd", !!dl.lsd, "Local peer discovery: announce torrents on this network");
   const upnp = sw("upnp", !!dl.upnp, "UPnP: open the port on the router");
   const on = (s) => s.querySelector("input").checked;
+  const lib = config.library || {};
+  const thumbs = sw("generate_thumbnails", lib.generate_thumbnails !== false, "Generate thumbnails (uses CPU)");
+  const thumbJobs = h("input", { type: "number", min: "1", max: "8", name: "thumbnail_jobs", value: lib.thumbnail_jobs ?? 1 });
+  const thumbMb = h("input", { type: "number", min: "0", name: "thumbnail_budget_mb", value: lib.thumbnail_budget_mb ?? 2048 });
   const auto = sw("auto_approve", config.requests?.auto_approve !== false, "Approve requests automatically");
 
   const form = h("form#settings-form.stack", { on: { submit: (ev) => {
@@ -133,6 +137,7 @@ export async function render(view) {
       dht: on(dht), lsd: on(lsd), upnp: on(upnp),
       max_active_downloads: Number(maxDl.value) || 0, max_active_seeds: Number(maxSeed.value) || 0,
     };
+    next.library = { ...next.library, generate_thumbnails: on(thumbs), thumbnail_jobs: Math.max(1, Number(thumbJobs.value) || 1), thumbnail_budget_mb: Math.max(0, Number(thumbMb.value) || 0) };
     next.requests = { ...next.requests, auto_approve: auto.querySelector("input").checked };
     act(save, async () => {
       await put("/config", next);
@@ -154,6 +159,10 @@ export async function render(view) {
       field("Network interface", iface, "A VPN's interface (wg0, tun0): torrents use only it and pause while it is down")),
     h("ul.plain.stack", h("li", dht), h("li", lsd), h("li", upnp)),
     h("p.note", "Port, interface and these switches restart the torrent engine when saved; limits apply at once.")),
+  h("section.card.stack", h("h3", "Library pictures"),
+    h("ul.plain.stack", h("li", thumbs)),
+    h("div.form-grid", field("At once", thumbJobs, "ffmpeg runs one file at a time by default, at the lowest priority"), field("Disk budget (MB)", thumbMb, "0 = no limit")),
+    h("p.note", "Videos with no picture of their own get a frame cut from them: episode thumbnails and, for movies and shows, a backdrop. Nothing is written next to your media. Run it now under Scheduled tasks.")),
   h("section.card.stack", h("h3", "Requests"), auto));
 
   clear(view.body, form, h("p"), await metadataSection(view), accountSection(),

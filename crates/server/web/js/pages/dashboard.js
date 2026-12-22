@@ -3,7 +3,7 @@ import { get, getOr, post, onEvent } from "../api.js";
 import { historyRow } from "./history.js";
 import { artBanner } from "../metabanner.js";
 
-const JOBS = { rss_sync: "RSS sync", missing_search: "Search missing", upgrade_search: "Search upgrades", refresh_metadata: "Refresh metadata", library_scan: "Scan library folders" };
+const JOBS = { rss_sync: "RSS sync", missing_search: "Search missing", upgrade_search: "Search upgrades", refresh_metadata: "Refresh metadata", library_scan: "Scan library folders", generate_thumbnails: "Generate thumbnails" };
 const MODULES = { library: "Library manager", downloads: "Downloads", requests: "Requests", gateway: "Gateway", tunnel: "Remote access", discovery: "Discovery", sources: "Sources", storage: "Storage" };
 
 export async function render(view) {
@@ -35,7 +35,7 @@ export async function render(view) {
       return h("tr",
         h("td", JOBS[j.job] || j.job),
         h("td.muted.hide-narrow", when(j.last_run)),
-        h("td.muted", j.running ? "now" : when(j.next_run)),
+        h("td.muted", j.running ? (j.progress ? `${j.progress[0]} of ${j.progress[1]}` : "now") : when(j.next_run)),
         h("td.actions", run));
     });
     const downloading = queue.filter((q) => q.grab.state === "downloading").slice(0, 5).map((q) => {
