@@ -354,8 +354,56 @@ pub fn file_dto(lib: &Library, v: &View, c: &Ctx, full: bool) -> Value {
         }
         m.insert("MediaSources".into(), json!([s]));
         m.insert("Container".into(), ext.into());
+        chapters_and_trickplay(&mut m, lib, v, &member);
     }
     Value::Object(m)
+}
+
+/// `Chapters` (names, starts and, where the server cut one, a picture) and the `Trickplay` manifest of the finished sheet sets.
+fn chapters_and_trickplay(m: &mut Map<String, Value>, lib: &Library, v: &View, member: &str) {
+    let chapters = lib.probe_of(v.id).and_then(|p| p.chapters.as_ref());
+    if let Some(cs) = chapters.filter(|c| !c.is_empty()) {
+        let list: Vec<Value> = cs
+            .iter()
+            .enumerate()
+            .map(|(i, c)| {
+                let mut o = json!({
+                    "Name": c.title,
+                    "StartPositionTicks": (c.start_secs * TICKS as f64) as i64,
+                    "ImageDateModified": iso(v.added),
+                });
+                let stamp = lib.chapter_image(v.id, i).and_then(|p| {
+                    let t = std::fs::metadata(p).and_then(|m| m.modified()).ok()?;
+                    t.duration_since(std::time::UNIX_EPOCH)
+                        .ok()
+                        .map(|d| d.as_secs())
+                });
+                if let Some(t) = stamp {
+                    o["ImageTag"] = format!("{t:x}").into();
+                    o["ImageDateModified"] = iso(t).into();
+                }
+                o
+            })
+            .collect();
+        m.insert("Chapters".into(), list.into());
+    }
+    let sets = lib.trickplay_sets(v.id);
+    if !sets.is_empty() {
+        let by_width: Map<String, Value> = sets
+            .iter()
+            .map(|(w, i)| {
+                (
+                    w.to_string(),
+                    json!({
+                        "Width": i.width, "Height": i.height, "TileWidth": i.tile_width,
+                        "TileHeight": i.tile_height, "ThumbnailCount": i.thumbnail_count,
+                        "Interval": i.interval, "Bandwidth": i.bandwidth,
+                    }),
+                )
+            })
+            .collect();
+        m.insert("Trickplay".into(), json!({ member: by_width }));
+    }
 }
 
 /// Jellyfin `MediaStreams` from the index's ffprobe result (empty when the file was never probed).
@@ -713,6 +761,9 @@ pub fn image_path(lib: &Library, member: &str, kind: &str, index: usize) -> Opti
         _ => None,
     };
     match parse_member(member)? {
+        Target::File(_, lid) if kind.eq_ignore_ascii_case("chapter") => {
+            lib.chapter_image(lid, index)
+        }
         Target::File(_, lid) => lib.art(lid).and_then(|a| pick(&a)),
         Target::Series(_, show) => lib
             .series()

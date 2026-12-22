@@ -47,6 +47,7 @@ pub mod state;
 pub mod stream;
 pub mod tls;
 pub mod transcode;
+pub mod trickplay;
 pub mod userdata;
 pub mod web;
 pub mod ws;

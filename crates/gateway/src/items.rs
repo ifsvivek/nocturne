@@ -501,6 +501,15 @@ pub fn finish(st: &State, groups: Vec<Group>, token: Option<&str>) -> Vec<Value>
             m.insert("MediaSources".into(), sources.into());
         }
         m.insert("UserData".into(), ud);
+        // The trickplay manifest of a local file is keyed by its media source, which clients know by the gateway's id.
+        if pref.local
+            && let Some(t) = m.get_mut("Trickplay").and_then(Value::as_object_mut)
+        {
+            for (k, v) in std::mem::take(t) {
+                let k = crate::rewrite::media_source_gid(&st.ids, gid, &pref.src_key, &k);
+                t.insert(k.to_string(), v);
+            }
+        }
         if shown > 0 {
             h.runtimes.lock().unwrap().insert(gid, shown);
         }

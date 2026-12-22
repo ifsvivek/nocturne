@@ -2331,6 +2331,9 @@ pub async fn local_route(
     uri: &Uri,
     headers: &HeaderMap,
 ) -> Response {
+    if let Some(r) = crate::trickplay::local(st, src, member, uri, headers).await {
+        return r;
+    }
     let segs: Vec<&str> = uri.path().split('/').collect();
     let lower: Vec<String> = segs.iter().map(|s| s.to_ascii_lowercase()).collect();
     if lower.len() > 5 && lower[4] == "subtitles" {
