@@ -7,7 +7,9 @@ use nocturne_gateway::local_dto::{Ctx, Filter, query};
 use nocturne_gateway::rewrite::Aliases;
 use nocturne_gateway::server;
 use nocturne_gateway::state::{State, UpKind, UpState, Upstream};
-use nocturne_local::{Index, Item, Library, LocalId, Media, Meta, Parsed, Root, ShowInfo};
+use nocturne_local::{
+    CastMember, Index, Item, Library, LocalId, Media, Meta, Parsed, Root, ShowInfo,
+};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -349,8 +351,14 @@ fn a_list_does_not_walk_the_library_per_item() {
     let t = tempfile::tempdir().unwrap();
     let root = PathBuf::from("/nowhere/shows");
     let meta = |title: String| Meta {
-        title: Some(title),
         studios: vec!["Net".into()],
+        cast: (0..15)
+            .map(|n| CastMember {
+                name: format!("{title} actor {n}"),
+                ..Default::default()
+            })
+            .collect(),
+        title: Some(title),
         ..Default::default()
     };
     let mut ix = Index {
@@ -422,8 +430,10 @@ fn a_list_does_not_walk_the_library_per_item() {
             ..Default::default()
         };
         let before = nocturne_local::walks();
+        let t0 = std::time::Instant::now();
         let v = query(&lib, &f, &c);
         let walks = nocturne_local::walks() - before;
+        println!("{n} {kind}: {:?}, {} ids", t0.elapsed(), ids.len());
         assert_eq!(v.len(), n);
         let studio = |d: &Value| d["Studios"][0]["Name"] == "Net";
         assert!(v.iter().all(studio), "the nfo is in the list");

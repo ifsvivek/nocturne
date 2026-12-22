@@ -562,8 +562,11 @@ fn file_dto(e: &Env, v: &View, full: bool) -> Value {
         &mut m,
         &(&nfo.cast, &nfo.directors, &nfo.writers, &v.people),
     );
-    let people = extra::people(c, &v.people, nfo, &e.cache.photos, full);
-    m.insert("People".into(), people);
+    // An episode's cast is in its detail answer only: a list of every episode would carry the same people thousands of times.
+    if full || v.kind != Kind::Episode {
+        let people = extra::people(c, &v.people, nfo, &e.cache.photos, full);
+        m.insert("People".into(), people);
+    }
     let mut arts = vec![&v.art];
     arts.extend(show_art);
     blur(&mut m, &arts, full);
@@ -824,7 +827,8 @@ fn season_dto(e: &Env, show: &str, n: u32) -> Value {
         parent_art(&mut m, s, &sg.to_string());
         arts.push(&s.art);
     }
-    placeholder_if_bare(&mut m, own.poster.is_some());
+    // A season without a poster of its own shows its show's (`SeriesPrimaryImageTag`).
+    placeholder_if_bare(&mut m, arts.iter().any(|a| a.poster.is_some()));
     etag(&mut m, &());
     blur(&mut m, &arts, false);
     Value::Object(m)
@@ -1260,6 +1264,36 @@ mod tests {
             }),
             1
         );
+    }
+
+    #[test]
+    fn a_photo_of_someone_already_shown_does_not_search_the_library() {
+        let t = tempfile::tempdir().unwrap();
+        let lib = Library::open(t.path()).unwrap();
+        let (ids, alias) = (crate::idmap::IdMap::in_memory(), Aliases::default());
+        let c = Ctx {
+            ids: &ids,
+            alias: &alias,
+            server_id: "s",
+            src: SourceId(1),
+        };
+        let shared = Arc::<Cache>::default();
+        CURRENT.set(Some(shared.clone()));
+        let ann = nocturne_local::Person {
+            name: "Ann".into(),
+            photo: Some("a.jpg".into()),
+            ..Default::default()
+        };
+        extra::people(&c, &[ann], &Meta::default(), &shared.photos, true);
+        let before = nocturne_local::walks();
+        assert!(image_path(&lib, "cast:1:Ann", "Primary", 0).is_none());
+        assert_eq!(nocturne_local::walks(), before);
+        assert!(image_path(&lib, "cast:1:Unseen", "Primary", 0).is_none());
+        let searched = nocturne_local::walks();
+        assert!(searched > before);
+        image_path(&lib, "cast:1:Unseen", "Primary", 0);
+        assert_eq!(nocturne_local::walks(), searched, "searched once");
+        CURRENT.set(None);
     }
 
     #[test]

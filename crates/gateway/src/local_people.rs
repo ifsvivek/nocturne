@@ -66,11 +66,12 @@ pub fn people(
             id,
         };
         let mut members = vec![member(id.clone())];
-        if let Some(i) = image {
-            photos
-                .lock()
-                .unwrap()
-                .insert(name.into(), Some(i.to_path_buf()));
+        {
+            // Also remembered: no sidecar, so a request for a provider's photo does not search the library.
+            let mut known = photos.lock().unwrap();
+            if image.is_some() || !known.contains_key(name) {
+                known.insert(name.into(), image.cloned());
+            }
         }
         if let Some(f) = photo {
             members.push(member(format!("person:{}:{f}", c.src.0)));
