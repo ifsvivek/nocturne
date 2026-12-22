@@ -529,6 +529,24 @@ paths:
       parameters: [{$ref: "#/components/parameters/Id"}]
       responses:
         "200": {description: ok}
+  /api/v1/library/titles/{id}/poster:
+    get:
+      x-permission: library.manage
+      summary: The title's poster (JPEG, PNG or WebP) from the library's own index artwork or its folder; 404 when there is none. Carries an `ETag`; `If-None-Match` answers 304
+      parameters: [{$ref: "#/components/parameters/Id"}]
+      responses:
+        "200": {description: the picture, content: {image/jpeg: {schema: {type: string, format: binary}}, image/png: {schema: {type: string, format: binary}}, image/webp: {schema: {type: string, format: binary}}}}
+        "304": {description: unchanged}
+        "404": {description: no such title, or no poster}
+  /api/v1/library/titles/{id}/backdrop:
+    get:
+      x-permission: library.manage
+      summary: The title's backdrop, served like the poster
+      parameters: [{$ref: "#/components/parameters/Id"}]
+      responses:
+        "200": {description: the picture, content: {image/jpeg: {schema: {type: string, format: binary}}, image/png: {schema: {type: string, format: binary}}, image/webp: {schema: {type: string, format: binary}}}}
+        "304": {description: unchanged}
+        "404": {description: no such title, or no backdrop}
   /api/v1/library/titles/{id}/refresh:
     post:
       x-permission: library.scan
