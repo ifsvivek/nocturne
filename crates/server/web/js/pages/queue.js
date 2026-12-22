@@ -1,4 +1,4 @@
-import { h, clear, table, art, tabs, bytes, rate, duration, act, dialog, field, toast, when } from "../ui.js";
+import { h, clear, table, art, tabs, empty, bytes, rate, duration, act, dialog, field, toast, when } from "../ui.js";
 import { get, getOr, post, put, del, onEvent } from "../api.js";
 
 const GRAB = { downloading: ["Downloading", "accent"], seeding: ["Seeding", ""], import_blocked: ["Import blocked", "warn"], failed: ["Failed", "danger"], done: ["Done", ""] };
@@ -42,9 +42,9 @@ export async function render(view) {
     const pct = s && s.size ? s.done / s.size : 0;
     return {
       bar: h("progress", { max: "1", value: String(pct), "aria-label": "Progress" }),
-      text: s ? `${Math.floor(pct * 100)} % · ${bytes(s.done)} of ${bytes(s.size)}` : "Waiting for the torrent",
+      text: s ? `${Math.floor(pct * 100)} %, ${bytes(s.done)} of ${bytes(s.size)}` : "Waiting for the torrent",
       speed: s ? `${rate(s.down_rate)} ↓ ${rate(s.up_rate)} ↑` : "",
-      eta: s && s.eta_secs !== null && s.eta_secs !== undefined ? duration(s.eta_secs) : "",
+      eta: s && s.eta_secs !== null && s.eta_secs !== undefined ? `${duration(s.eta_secs)} left` : "",
     };
   }
 
@@ -53,9 +53,9 @@ export async function render(view) {
     const s = item.status;
     const [label, cls] = GRAB[g.state] || [g.state, ""];
     const p = progressCells(s);
-    const pctText = h("div.faint", p.text);
-    const speed = h("td.nowrap.hide-narrow.muted", p.speed);
-    const eta = h("td.nowrap.muted", p.eta);
+    const pctText = h("span", p.text);
+    const speed = h("span", p.speed);
+    const eta = h("span", p.eta);
     const bar = p.bar;
     const btn = (text, fn, c = "") => {
       const b = h("button.btn.small", { type: "button", class: c }, text);
@@ -63,17 +63,15 @@ export async function render(view) {
       return b;
     };
     const paused = s && s.state === "paused";
-    const row = h("tr",
-      h("td", h("div.row.nowrap", art(g.title, item.title_name, "thumb"),
-        h("div.grow", h("a", { href: `/library/${g.title}`, "data-link": true }, item.title_name),
-          h("div.release-title.faint", g.release.title),
-          g.message ? h("div", { class: g.state === "failed" ? "danger-text" : "warn-text" }, g.message) : null,
-          g.details ? details(g.details) : null))),
-      h("td", h("span.badge", { class: cls }, s && s.state === "paused" ? "Paused" : label)),
-      h("td", bar, pctText),
-      speed, eta,
-      h("td.actions",
-        g.state === "import_blocked" ? btn("Retry import", () => post(`/library/queue/${g.id}/retry`)) : null,
+    const row = h("li.media", art(g.title, item.title_name),
+      h("div.what",
+        h("div.row", h("a.title", { href: `/library/${g.title}`, "data-link": true }, item.title_name), h("span.badge", { class: cls }, paused ? "Paused" : label)),
+        h("div.release-title.faint", g.release.title),
+        g.message ? h("div.small", { class: g.state === "failed" ? "danger-text" : "warn-text" }, g.message) : null,
+        g.details ? details(g.details) : null,
+        bar, h("div.row.small.muted", pctText, speed, eta)),
+      h("div.do",
+        g.state === "import_blocked" ? btn("Retry import", () => post(`/library/queue/${g.id}/retry`), "primary") : null,
         g.state === "downloading" ? (paused ? btn("Resume", () => post(`/library/queue/${g.id}/resume`)) : btn("Pause", () => post(`/library/queue/${g.id}/pause`))) : null,
         g.state === "seeding" ? btn("Stop seeding", () => post(`/library/queue/${g.id}/stop-seeding`)) : null,
         g.state === "seeding" ? btn("Remove from list", () => post(`/library/queue/${g.id}/remove-keep-files`)) : null,
@@ -93,12 +91,12 @@ export async function render(view) {
     const bar = tabs([["queue", "Queue"], ["torrents", "Torrents"]], tab, (k) => { tab = k; load(); });
     if (tab === "queue") {
       const items = await get("/library/queue");
-      clear(box, bar, table(["Title", "State", "Progress", ["Speed", "hide-narrow"], "ETA", ""], items.map((i) => queueRow(i, load)),
-        "The queue is empty. Grabs show up here while they download, seed or wait for an import fix."));
+      clear(box, bar, items.length ? h("ul.media-list", items.map((i) => queueRow(i, load)))
+        : empty("Releases show up here while they download, seed or wait for an import fix.", h("a.btn.primary", { href: "/library?show=missing", "data-link": true }, "See what is missing"), "The queue is empty"));
     } else {
       const [list, config] = await Promise.all([getOr("/downloads", null), getOr("/config", null)]);
       if (list === null) {
-        clear(box, bar, h("div.empty", "The downloads module is switched off. Turn it on in Settings."));
+        clear(box, bar, empty("The downloads module is switched off.", h("a.btn.primary", { href: "/settings", "data-link": true }, "Open Settings")));
         return;
       }
       const lim = config?.downloads?.limits || {};
