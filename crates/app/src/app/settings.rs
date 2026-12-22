@@ -46,8 +46,6 @@ fn sec_icon(sec: Section) -> &'static str {
         Section::Requests => "inbox",
         Section::Gateway => "broadcast",
         Section::Servers => "layers",
-        Section::Privacy => "lock",
-        Section::Updates => "download",
         Section::About => "info",
     }
 }
