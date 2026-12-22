@@ -20,7 +20,7 @@ nocturne-jellyfin-user = { path = "../jellyfin-user" }
 nocturne-player = { path = "../player" }
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "sync", "time", "net", "io-util", "fs"] }
 serde = { version = "1.0.229", features = ["derive"] }
-toml = "1.2.1"
+toml = "1.2.3"
 serde_json = "1.0.154"
 base64 = "0.23"
 sha2 = "0.10"

@@ -441,11 +441,10 @@ fn match_complex(parts: &[(Comb, Compound)], i: usize, cx: &mut MatchCx, n: Id) 
             .is_some_and(|s| match_complex(parts, i - 1, cx, s)),
         Comb::Subsequent => {
             let Some(p) = node.parent else { return false };
-            for k in 0..node.index as usize {
+            for &s in &doc.nodes[p].children[..node.index as usize] {
                 if !cx.step() {
                     return false;
                 }
-                let s = doc.nodes[p].children[k];
                 if match_complex(parts, i - 1, cx, s) {
                     return true;
                 }

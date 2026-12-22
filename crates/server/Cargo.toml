@@ -32,7 +32,7 @@ nocturne-storage = { path = "../storage" } # storage roots, mounts, agent client
 redb = "3.1"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
-toml = "1.2.1"
+toml = "1.2.3"
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "net", "time", "sync", "io-util", "signal", "macros", "fs", "process"] }
 libc = "0.2"
 # The same minimal HTTP stack as the gateway (already in the tree): HTTP/1, WebSocket, query and JSON extractors.
