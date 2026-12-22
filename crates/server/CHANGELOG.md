@@ -4,6 +4,9 @@ Changes to `nocturne-server`, released under tags `server-vX.Y.Z`. The desktop a
 
 ## [Unreleased]
 
+### Fixed
+- Dashboard: the Library, title, Calendar, Queue and Requests pages show posters (and a backdrop on the title page) from the artwork the server already holds, new routes `GET /library/titles/{id}/poster` and `/backdrop`; a title without a picture keeps its letter. Every page now uses the whole window width instead of stopping at 1400 px, the poster grid grows on wide screens and the dashboard cards fill the row.
+
 ## [0.8.0] - 2026-11-30
 
 NOCTURNE server becomes a media server of its own: it scans your folders, fetches details and artwork, converts what a device cannot play, serves the Jellyfin apps with no Jellyfin installed, and gives every person in the house their own account and role.

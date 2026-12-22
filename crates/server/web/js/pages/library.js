@@ -1,4 +1,4 @@
-import { h, clear, KINDS, kindLabel, tabs, table, initial, dialog, field, select, sw, dateOnly, act, toast } from "../ui.js";
+import { h, clear, KINDS, kindLabel, tabs, table, art, dialog, field, select, sw, dateOnly, act, toast } from "../ui.js";
 import { get, post, onEvent } from "../api.js";
 
 const VIEW_KEY = "nocturne.library.view";
@@ -165,12 +165,12 @@ export async function render(view) {
         class: t.kind === "music" ? "square" : "",
         "aria-label": `${t.name}${t.year ? ` (${t.year})` : ""}`,
       },
-      h("div.art", { "aria-hidden": "true" }, initial(t.name)),
+      art(t.id, t.name),
       h("div.name", t.name),
       h("div.sub", [kindLabel(t.kind), t.year, onDisk(t), t.monitored ? null : "unmonitored"].filter(Boolean).join(" · "))))));
     } else {
       clear(results, table(["Name", "Kind", ["Year", "num"], "On disk", ["Added", "hide-narrow"], "Monitored"], list.map((t) => h("tr",
-        h("td", h("a", { href: `/library/${t.id}`, "data-link": true }, t.name)),
+        h("td", h("div.row.nowrap", art(t.id, t.name, "thumb"), h("a", { href: `/library/${t.id}`, "data-link": true }, t.name))),
         h("td", kindLabel(t.kind)),
         h("td.num", t.year || ""),
         h("td", t.units ? h("span.badge", { class: t.on_disk === t.units ? "accent" : "" }, `${t.on_disk} / ${t.units}`) : ""),

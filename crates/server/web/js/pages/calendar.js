@@ -1,4 +1,4 @@
-import { h, clear } from "../ui.js";
+import { h, clear, art } from "../ui.js";
 import { get } from "../api.js";
 
 const pad = (n) => String(n).padStart(2, "0");
@@ -53,7 +53,7 @@ export async function render(view) {
   const ev = (u) => h("a.ev", {
     href: `/library/${u.title}`, "data-link": true, class: u.file ? "has" : "",
     title: `${label(u)}${u.file ? " (downloaded)" : ""}`,
-  }, label(u));
+  }, art(u.title, u.titleName, "tiny"), label(u));
 
   function draw() {
     heading.textContent = month.toLocaleDateString(undefined, { month: "long", year: "numeric" });
