@@ -421,7 +421,7 @@ fn kind_of(it: &Item) -> crate::Kind {
 
 /// The files of one title as versions: files that differ in nothing but a part number are one version in several parts.
 fn stacks(items: Vec<&Item>) -> Vec<Vec<&Item>> {
-    let mut by: BTreeMap<(PathBuf, String), Vec<(Option<u32>, &Item)>> = BTreeMap::new();
+    let mut by: BTreeMap<String, Vec<(Option<u32>, &Item)>> = BTreeMap::new();
     for it in items {
         let part = naming::part_number(stem(it));
         let base: String = naming::without_part(&fold(stem(it)))
@@ -429,8 +429,8 @@ fn stacks(items: Vec<&Item>) -> Vec<Vec<&Item>> {
             .filter(|c| c.is_alphanumeric())
             .collect();
         let ext = it.path.extension().unwrap_or_default().to_string_lossy();
-        let dir = it.path.parent().unwrap_or(Path::new("")).to_path_buf();
-        by.entry((dir, format!("{base}.{ext}")))
+        let dir = it.path.parent().unwrap_or(Path::new("")).display();
+        by.entry(format!("{dir}/{base}.{ext}"))
             .or_default()
             .push((part, it));
     }
