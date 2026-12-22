@@ -23,7 +23,7 @@ pub use scan::{Progress, ScanReport, tree_signature};
 
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap},
     path::{Path, PathBuf},
     sync::atomic::AtomicBool,
     time::{SystemTime, UNIX_EPOCH},
@@ -206,6 +206,9 @@ pub struct Index {
     /// `naming::RULES_REV` the items were parsed with; an older index is parsed again by the next scan.
     #[serde(default)]
     pub parse_rev: u32,
+    /// Sequel shows that join their first season's show, per library root and `fold(show)`. Derived from the items (see `Library::derive`), never saved.
+    #[serde(skip)]
+    pub sequels: HashMap<(PathBuf, String), naming::SequelOf>,
 }
 
 impl Default for Index {
@@ -217,6 +220,7 @@ impl Default for Index {
             items: vec![],
             shows: vec![],
             parse_rev: naming::RULES_REV,
+            sequels: HashMap::new(),
         }
     }
 }
@@ -392,6 +396,7 @@ impl Library {
             index,
         };
         lib.bump_next_id();
+        lib.derive();
         Ok(lib)
     }
 
@@ -409,6 +414,7 @@ impl Library {
             self.purge(|m| now.saturating_sub(m) > PURGE_AFTER_SECS)?;
         }
         // Index first: it holds the id counter, which must be on disk before anything refers to new ids.
+        self.derive();
         self.save_index()?;
         self.online_reconcile()?;
         Ok(rep)
@@ -417,6 +423,7 @@ impl Library {
     /// Forget every missing file now, with its overrides and state. Returns how many.
     pub fn purge_missing(&mut self) -> Result<usize, Error> {
         let n = self.purge(|_| true)?;
+        self.derive();
         self.save_index()?;
         self.online_reconcile()?;
         Ok(n)
@@ -452,6 +459,30 @@ impl Library {
                 .roots
                 .iter()
                 .any(|r| r.path == it.root && !r.available)
+    }
+
+    /// Re-derive what is computed from the items: which shows are sequels of another show of the same library folder.
+    fn derive(&mut self) {
+        let mut by_root: HashMap<&Path, Vec<&str>> = HashMap::new();
+        for it in self
+            .index
+            .items
+            .iter()
+            .filter(|i| i.missing_since.is_none())
+        {
+            if let Parsed::Episode { show, .. } = &it.parsed {
+                by_root.entry(&it.root).or_default().push(show);
+            }
+        }
+        let sequels = by_root
+            .into_iter()
+            .flat_map(|(root, shows)| {
+                naming::sequel_aliases(shows)
+                    .into_iter()
+                    .map(move |(k, v)| ((root.to_path_buf(), k), v))
+            })
+            .collect();
+        self.index.sequels = sequels;
     }
 
     fn save_index(&self) -> Result<(), Error> {
@@ -527,6 +558,12 @@ impl Library {
                 (v.show, v.year, v.ids) = (Some(show.clone()), *show_year, ids.clone());
                 (v.season, v.episode, v.episode_end) =
                     (Some(*season), Some(*episode), *episode_end);
+                if let Some(q) = self.index.sequels.get(&(it.root.clone(), fold(show))) {
+                    let n = q.season.map_or(*season, |n| n.max(*season));
+                    if n >= 2 {
+                        (v.show, v.season) = (Some(q.show.clone()), Some(n));
+                    }
+                }
             }
             Parsed::Track {
                 artist,
@@ -629,11 +666,50 @@ impl Library {
 
     /// Browsable items: in a configured root and not missing (unavailable ones stay, flagged by `status`).
     fn views(&self) -> impl Iterator<Item = View> + '_ {
-        self.index
+        self.live().into_iter().map(|(v, _)| v)
+    }
+
+    /// [`Library::views`] with their records. Copies of one episode (same show, season and episode, e.g. two release groups) are one entry: the best version, by resolution, then size.
+    fn live(&self) -> Vec<(View, &Item)> {
+        let all: Vec<(View, &Item)> = self
+            .index
             .items
             .iter()
             .filter(|i| i.missing_since.is_none() && self.in_roots(i))
-            .map(|i| self.make_view(i))
+            .map(|i| (self.make_view(i), i))
+            .collect();
+        let key = |v: &View| {
+            (v.kind == Kind::Episode)
+                .then(|| Some((fold(v.show.as_ref()?), v.season?, v.episode?)))
+                .flatten()
+        };
+        let rank = |it: &Item| {
+            let height = it.probe.as_ref().and_then(|p| {
+                p.streams
+                    .iter()
+                    .filter(|s| s.kind == "video")
+                    .filter_map(|s| s.height)
+                    .max()
+            });
+            (height.unwrap_or(0), it.size, std::cmp::Reverse(it.id))
+        };
+        let mut best: HashMap<(String, u32, u32), usize> = HashMap::new();
+        for (i, (v, it)) in all.iter().enumerate() {
+            if let Some(k) = key(v) {
+                best.entry(k)
+                    .and_modify(|b| {
+                        if rank(it) > rank(all[*b].1) {
+                            *b = i;
+                        }
+                    })
+                    .or_insert(i);
+            }
+        }
+        all.into_iter()
+            .enumerate()
+            .filter(|(i, (v, _))| key(v).is_none_or(|k| best[&k] == *i))
+            .map(|(_, x)| x)
+            .collect()
     }
 
     // ---- queries -----------------------------------------------------------------------------------------
@@ -693,13 +769,7 @@ impl Library {
 
     pub fn series(&self) -> Vec<Series> {
         let mut groups: BTreeMap<String, Vec<(View, &Item)>> = BTreeMap::new();
-        for it in self
-            .index
-            .items
-            .iter()
-            .filter(|i| i.missing_since.is_none() && self.in_roots(i))
-        {
-            let v = self.make_view(it);
+        for (v, it) in self.live() {
             if let (Kind::Episode, Some(show)) = (v.kind, &v.show) {
                 groups.entry(fold(show)).or_default().push((v, it));
             }
