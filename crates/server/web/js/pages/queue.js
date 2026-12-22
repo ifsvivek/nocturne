@@ -1,4 +1,4 @@
-import { h, clear, table, tabs, bytes, rate, duration, act, dialog, field, toast, when } from "../ui.js";
+import { h, clear, table, art, tabs, bytes, rate, duration, act, dialog, field, toast, when } from "../ui.js";
 import { get, getOr, post, put, del, onEvent } from "../api.js";
 
 const GRAB = { downloading: ["Downloading", "accent"], seeding: ["Seeding", ""], import_blocked: ["Import blocked", "warn"], failed: ["Failed", "danger"], done: ["Done", ""] };
@@ -53,9 +53,10 @@ export async function render(view) {
     };
     const paused = s && s.state === "paused";
     const row = h("tr",
-      h("td", h("a", { href: `/library/${g.title}`, "data-link": true }, item.title_name),
-        h("div.release-title.faint", g.release.title),
-        g.message ? h("div", { class: g.state === "failed" ? "danger-text" : "warn-text" }, g.message) : null),
+      h("td", h("div.row.nowrap", art(g.title, item.title_name, "thumb"),
+        h("div.grow", h("a", { href: `/library/${g.title}`, "data-link": true }, item.title_name),
+          h("div.release-title.faint", g.release.title),
+          g.message ? h("div", { class: g.state === "failed" ? "danger-text" : "warn-text" }, g.message) : null))),
       h("td", h("span.badge", { class: cls }, s && s.state === "paused" ? "Paused" : label)),
       h("td", bar, pctText),
       speed, eta,

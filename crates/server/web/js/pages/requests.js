@@ -1,4 +1,4 @@
-import { h, clear, table, KINDS, kindLabel, when, act, confirm, dialog, field, select } from "../ui.js";
+import { h, clear, table, art, KINDS, kindLabel, when, act, confirm, dialog, field, select } from "../ui.js";
 import { getOr, post, del, onEvent } from "../api.js";
 
 const STATUS = { pending: ["Pending", "warn"], approved: ["Approved", "accent"], downloading: ["Downloading", "accent"], available: ["Available", "accent"], declined: ["Declined", "danger"] };
@@ -52,8 +52,9 @@ export async function render(view) {
         load();
       });
       return h("tr",
-        h("td", r.title ? h("a", { href: `/library/${r.title}`, "data-link": true }, r.name) : r.name, r.year ? h("span.muted", ` (${r.year})`) : null,
-          r.seasons && r.seasons.length ? h("div.faint", `Seasons ${r.seasons.join(", ")}`) : null),
+        h("td", h("div.row.nowrap", r.title ? art(r.title, r.name, "thumb") : h("div.art.thumb", { "aria-hidden": "true" }, "?"),
+          h("div", r.title ? h("a", { href: `/library/${r.title}`, "data-link": true }, r.name) : r.name, r.year ? h("span.muted", ` (${r.year})`) : null,
+            r.seasons && r.seasons.length ? h("div.faint", `Seasons ${r.seasons.join(", ")}`) : null))),
         h("td", kindLabel(r.kind)),
         h("td", h("span.badge", { class: cls }, label)),
         h("td.muted.hide-narrow", r.requested_by),

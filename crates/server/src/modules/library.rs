@@ -77,6 +77,8 @@ impl Module for Library {
             .post("/titles", LibraryManage, add_title)
             .get("/titles/{id}", LibraryManage, title)
             .delete("/titles/{id}", LibraryManage, remove_title)
+            .get("/titles/{id}/poster", LibraryManage, crate::art::poster)
+            .get("/titles/{id}/backdrop", LibraryManage, crate::art::backdrop)
             .post("/titles/{id}/refresh", LibraryScan, refresh)
             .put("/titles/{id}/monitor", LibraryManage, monitor)
             .post("/titles/{id}/search", LibraryManage, search)

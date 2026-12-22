@@ -63,10 +63,11 @@ export async function render(view) {
         h("div.card", h("div.row", h("h3", "Downloading"), h("span.spacer"), h("a", { href: "/queue", "data-link": true }, "Queue")),
           downloading.length ? h("ul.plain", downloading) : h("p.muted", "Nothing is downloading.")),
         disk),
-      h("div.card", h("h3", "Scheduled jobs"), table(["Job", ["Last run", "hide-narrow"], "Next run", ""], jobs, "No jobs.")),
-      h("div.card",
-        h("div.row", h("h3", "Recent activity"), h("span.spacer"), h("a", { href: "/history", "data-link": true }, "All history")),
-        table(["When", "Title", "Event", ["Quality", "hide-narrow"]], hist.map((e) => historyRow(e, names, true)), "No activity yet.")));
+      h("div.cards.wide",
+        h("div.card", h("h3", "Scheduled jobs"), table(["Job", ["Last run", "hide-narrow"], "Next run", ""], jobs, "No jobs.")),
+        h("div.card",
+          h("div.row", h("h3", "Recent activity"), h("span.spacer"), h("a", { href: "/history", "data-link": true }, "All history")),
+          table(["When", "Title", "Event", ["Quality", "hide-narrow"]], hist.map((e) => historyRow(e, names, true)), "No activity yet."))));
   }
 
   refresh.addEventListener("click", () => act(refresh, load));

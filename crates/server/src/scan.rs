@@ -97,7 +97,7 @@ fn has_ids(i: &Ids) -> bool {
 }
 
 /// The folder a title's files live in: the file's own folder, or the file itself when it lies directly in the library folder.
-fn title_dir(root: &Path, file: &Path, series: bool) -> PathBuf {
+pub(crate) fn title_dir(root: &Path, file: &Path, series: bool) -> PathBuf {
     let d = if series {
         nocturne_local::naming::show_dir(file)
     } else {

@@ -63,6 +63,24 @@ export async function api(method, path, body) {
   return data;
 }
 
+// A picture needs the bearer token, which an <img src> cannot send: fetch it and hand back a data: URL (the CSP allows img-src data:). Misses are remembered too.
+const pics = new Map();
+export function picture(path) {
+  if (!pics.has(path)) {
+    const t = token.get();
+    pics.set(path, fetch(`/api/v1${path}`, { headers: t ? { Authorization: `Bearer ${t}` } : {} })
+      .then((r) => (r.ok ? r.blob() : null))
+      .then((b) => b && new Promise((ok, no) => {
+        const f = new FileReader();
+        f.onload = () => ok(f.result);
+        f.onerror = no;
+        f.readAsDataURL(b);
+      }))
+      .catch(() => null));
+  }
+  return pics.get(path);
+}
+
 export const get = (p) => api("GET", p);
 export const post = (p, b) => api("POST", p, b);
 export const put = (p, b) => api("PUT", p, b);
