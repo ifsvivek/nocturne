@@ -704,6 +704,7 @@ pub fn local_filter(st: &State, q: &Query) -> Option<Filter> {
         parent,
         ids,
         recursive: q.flag("Recursive").unwrap_or(false),
+        group_series: false,
     })
 }
 
@@ -989,6 +990,7 @@ async fn latest(St(st): St<State>, headers: HeaderMap, uri: Uri) -> Response {
     lq.0.retain(|(k, _)| !k.eq_ignore_ascii_case("SortBy") && !k.eq_ignore_ascii_case("SortOrder"));
     let local = local_filter(&st, &q).map(|mut f| {
         f.recursive = true;
+        f.group_series = q.flag("GroupItems") != Some(false);
         if f.types.is_empty() {
             f.types = vec!["movie".into(), "episode".into(), "audio".into()];
         }
