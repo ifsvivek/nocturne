@@ -940,6 +940,7 @@ async fn overlay_favourites(
                 continue;
             }
             if let Some(d) = detail(st, gid, tok).await
+                && !items.iter().any(|i| i["Id"] == d["Id"])
                 && (types.is_empty()
                     || d["Type"]
                         .as_str()
@@ -1082,7 +1083,10 @@ async fn resume(St(st): St<State>, headers: HeaderMap, uri: Uri) -> Response {
         if items.iter().any(|i| i["Id"] == gid.to_string()) {
             continue;
         }
-        if let Some(d) = detail(&st, gid, tok.as_deref()).await {
+        // An id the client reported before the title's merged id changed (provider ids learned later) resolves to the item already listed: compare the answer's id too.
+        if let Some(d) = detail(&st, gid, tok.as_deref()).await
+            && !items.iter().any(|i| i["Id"] == d["Id"])
+        {
             items.push(d);
         }
     }
