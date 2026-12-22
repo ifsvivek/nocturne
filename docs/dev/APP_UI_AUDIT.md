@@ -43,7 +43,7 @@ What the desktop app shows, what is redundant, what was changed and what is left
 | Feature | State |
 |---|---|
 | Search across all sources | exists (`app/search.rs`: every online source, merged). |
-| Search filter chips | type chips added (All, Movies, Shows, ...). Genre and year chips are not done: search hits carry no genre list, they need a second query per source. |
+| Search filter chips | type chips (All, Movies, Shows, ...), plus genre and decade chips (second pass): the years come with the hits, the genres from one batched `Items?ids=&fields=Genres` read per source after the hits land (`Backend::genres_of`, epoch-guarded, never blocks the list); only values that split the list are offered. |
 | Mark watched and favourite from cards and detail | exists (`app/actions.rs` `toggle_played`, detail "Mark as watched", gated by `allow_server_writes`; gateway sources use their own write path). |
 | Audio and subtitle picker, remembered language | exists (player menus, Settings > Playback, remembered per show). |
 | Next-episode auto-play with countdown and Cancel | exists (`core/player_logic.rs` `countdown_left`, the "Next episode" card). |
@@ -54,6 +54,15 @@ What the desktop app shows, what is redundant, what was changed and what is left
 | Playlists: create and add | exists for the user's own playlists (detail "More" menu, `detail/playlist.rs`). |
 | BoxSets as cards, "Latest" grouped by series | exists (FEATURES.md, Browsing). |
 | Loading skeletons, error banners with retry | exist (hero and row skeletons; source banner with backoff and Retry). |
-| Live refresh on the gateway's `LibraryChanged` | not done: the app has no Jellyfin WebSocket client (only the NOCTURNE server's `/api/v1/events`). Needs a socket in `crates/jellyfin-user`; a task of its own. |
-| Show detail "Next up" strip | not done: Play on a show starts the next unwatched episode, but the page does not say which. |
-| Add to playlist from a card (not only from detail) | not done. |
+| Live refresh on the gateway's `LibraryChanged` | done (second pass): `app/live.rs` runs one Iced subscription per signed-in source over the existing `syncplay::ws` client (keep-alive, backoff, header auth); `core/live.rs` batches `LibraryChanged`, `UserDataChanged` and `RefreshProgress` (2 s), the app refreshes Home's rows in place, a library page at its top and the detail page, never while a dialog or video is open, and the header shows the scan percentage. A separate socket from remote control's (that one exists only with the opt-in setting). |
+| Show detail "Next up" strip | already existed (`Sec::Next`, `series_next_up`; the audit row was stale). The real gap was Home: an episode in Continue watching could also sit in Next up; `merge::drop_resumed` now removes it. |
+| Add to playlist from a card (not only from detail) | done: a third card chip, a "+" on episode rows (detail page) and the `p` key open one picker (`app/playlists.rs`) that writes through `detail::perform_playlist` with the client of the item's own server. The hand-written list rows of the library page and the hand-written card widgets (`widget/cell.rs`) have no chip; the key covers them. |
+| Add to collection (administrators) | not done: no collection write exists in `jellyfin-admin` or the gateway client, and it must go through an `Act` and the confirmation dialog (`on_confirm`) to mint `Confirmed`. A task for the admin module, not for a card button. |
+
+## Retiring the old fallbacks (not done: needs a decision)
+
+Looked at in the second pass and left alone on purpose.
+
+- **The app's gateway helper** (`app/gateway.rs`, 1.3k lines; `core/gateway.rs`). Settings > Gateway is not only the helper: when this computer's server answers and runs its gateway module the same panel edits the server's `[gateway]` section, its QR code, certificates and devices (`Served`, `gw_served`, `settings_rows`, `Settings::gateway_own`). Removing it means choosing where those server controls live (the Server > Gateway tab has devices, Quick Connect codes and keys but no on/off, port, binding or QR). `core/gateway.rs` types (`Binding`, `GatewaySettings`, `Request`, `Response`, `TokenInfo`, `PendingCode`) are used by `server_client.rs` and `server.rs`, so only the process management goes (`locate`, `gateway_spawn`, `stop_child`, the helper unit, `Settings::gateway_*` rows and their `rows()` / `cycle()` indices with a settings version bump, the `qrcode` dependency if the QR moves, then `gen-notices.py`).
+- **Hand-written pages next to the element-tree pages** still hold live code: the list view and name tabs of the library page, the pop-overs and the slots are drawn by them, and `theme-engine` is an optional feature that the hand-written pages serve when it is off. Remove them only page by page, with `NOCTURNE_ENGINE_UI` and the feature gone first, and only what the dead-code lint proves unreachable.
+- Packaging files that still ship `nocturne-gateway`: `packaging/nocturne.spec`, `packaging/install.sh`, `packaging/arch/nocturne/PKGBUILD`, `scripts/build-linux-bin.sh`, `scripts/package.sh`, `scripts/package-deb.sh`, `scripts/package-rpm.sh`, `scripts/package-appimage.sh`, `scripts/get-nocturne.sh`, `scripts/gen-notices.py`, `.github/workflows/platforms.yml`, and the docs `docs/PACKAGING.md`, `PLATFORMS.md`, `SOURCES.md`, `ARCHITECTURE.md`, `FEATURES.md`, `ROADMAP.md`.

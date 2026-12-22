@@ -31,10 +31,12 @@ mod home;
 #[cfg(feature = "theme-engine")]
 mod home_tree;
 mod images;
+pub mod live;
 pub mod message;
 mod onboard;
 mod online;
 mod play;
+pub mod playlists;
 mod preview;
 mod remote;
 pub(crate) mod requests;
@@ -227,6 +229,8 @@ fn keeps_awake(m: &Message) -> bool {
             | Message::Noop
             | Message::NavScrolled(..)
             | Message::Image(..)
+            | Message::Live(..)
+            | Message::LiveExpire
     )
 }
 
@@ -330,6 +334,11 @@ pub struct App {
     sp_writes: bool,
     /// Remote-control sockets, one per signed-in server (empty unless the setting is on).
     remote: HashMap<SourceId, remote::RemoteLink>,
+    /// Live refresh (`live.rs`): what the servers' sockets announced, and the scan percentage the header shows.
+    live: nocturne_core::live::LiveState,
+    /// The add-to-playlist picker, when open.
+    plpick: Option<playlists::PlPick>,
+    scan: Option<u8>,
     queue: crate::queue::AudioQueue,
     queue_open: bool,
     /// The next player opened restores the kept music queue.
@@ -474,6 +483,9 @@ impl App {
             sp_ids: vec![],
             sp_writes: false,
             remote: HashMap::new(),
+            live: Default::default(),
+            plpick: None,
+            scan: None,
             queue: Default::default(),
             queue_open: false,
             restore_q: false,
@@ -605,10 +617,22 @@ impl App {
         }
         subs.push(self.sp.subscription().map(Message::SyncPlay));
         subs.push(self.ns_subscription());
+        subs.push(self.live_subscription());
         if self.settings.couch != nocturne_core::settings::CouchMode::Off {
             subs.push(Subscription::run(crate::pad::events).map(Message::Pad));
         }
         // A focused text field keeps Esc from the keyboard listener; the overlay still has to close.
+        if self.plpick.is_some() {
+            subs.push(event::listen_with(|e, status, _| match e {
+                iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
+                    key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape),
+                    ..
+                }) if status == iced::event::Status::Captured => {
+                    Some(Message::Playlist(playlists::PlMsg::Close))
+                }
+                _ => None,
+            }));
+        }
         if self.search.is_some() {
             subs.push(event::listen_with(|e, status, _| match e {
                 iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
@@ -987,7 +1011,11 @@ impl App {
             Message::Detail(pid, m) => self.detail_msg(pid, m),
             Message::DetailWrote(pid, w, r) => self.detail_wrote(pid, w, r),
             Message::Player(m) => self.player_msg(m),
-            Message::RefreshResume => self.refresh_resume(),
+            Message::RefreshResume => Task::batch([self.refresh_resume(), self.live_flush()]),
+            Message::Playlist(m) => self.plpick_msg(m),
+            Message::Live(id, m) => self.live_msg(id, m),
+            Message::LiveDue(e) => self.live_due(e),
+            Message::LiveExpire => self.live_expire(),
             Message::Toast(s) => {
                 self.toast(s);
                 Task::none()
@@ -1988,6 +2016,12 @@ impl App {
             let t = a.on_key(&k).map(Message::Account);
             return Task::batch([t, self.drain_account_events()]);
         }
+        if self.plpick.is_some() {
+            if key == "escape" {
+                self.plpick = None;
+            }
+            return Task::none();
+        }
         if self.help_open {
             if matches!(key, "escape" | "backspace") || k.text.as_deref() == Some("?") {
                 self.help_open = false;
@@ -2115,15 +2149,15 @@ impl App {
             self.back();
             return self.page_wants();
         }
-        if matches!(key, "w" | "f")
+        if matches!(key, "w" | "f" | "p")
             && ready
             && k.plain()
             && let Some(m) = self.focus_media()
         {
-            return if key == "w" {
-                self.toggle_played(&m)
-            } else {
-                self.toggle_fav(&m)
+            return match key {
+                "w" => self.toggle_played(&m),
+                "f" => self.toggle_fav(&m),
+                _ => self.open_plpick(m),
             };
         }
         if key == "c"
@@ -2397,6 +2431,9 @@ impl App {
         }
         if self.help_open {
             layers.push(self.help_overlay());
+        }
+        if self.plpick.is_some() {
+            layers.push(self.plpick_overlay());
         }
         if let Some(d) = self
             .accounts

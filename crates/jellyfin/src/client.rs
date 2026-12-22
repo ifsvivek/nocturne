@@ -57,6 +57,8 @@ pub struct ItemsQuery {
     pub recursive: bool,
     /// Exactly these items (comma-joined `ids`), in whatever order the server returns them.
     pub ids: Vec<String>,
+    /// Also ask for each item's genres (a search hit carries none).
+    pub genres: bool,
 }
 
 impl ItemsQuery {
@@ -92,7 +94,15 @@ impl ItemsQuery {
         if !self.ids.is_empty() {
             p.push(("ids", self.ids.join(",")));
         }
-        p.push(("fields", ID_FIELDS.into()));
+        p.push((
+            "fields",
+            if self.genres {
+                "ProviderIds,Genres"
+            } else {
+                ID_FIELDS
+            }
+            .into(),
+        ));
         p
     }
 }
@@ -763,6 +773,7 @@ mod tests {
             limit: Some(10),
             recursive: true,
             ids: vec!["a".into(), "b".into()],
+            genres: false,
         };
         let s: Vec<String> = q
             .pairs("u")

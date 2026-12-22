@@ -321,6 +321,7 @@ pub(super) fn episode_card<'a>(
             "Favourite",
             Msg::ListFav(idx)
         ),
+        round("+", false, !writes, "Add to a playlist", Msg::ListList(idx)),
     ]
     .spacing(t::S1);
     let card = column![thumb, row![text_col, actions].spacing(t::S2)]

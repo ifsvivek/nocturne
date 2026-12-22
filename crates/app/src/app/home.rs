@@ -537,6 +537,34 @@ impl App {
         Task::batch(tasks)
     }
 
+    /// Read the Latest rows again where they are (a library changed): no skeleton, no new rows, a failed read keeps what is shown.
+    pub(super) fn refresh_latest(&mut self) -> Task<Message> {
+        let Some((pid, epoch, rows)) =
+            self.stack
+                .first()
+                .filter(|p| p.home.is_some())
+                .and_then(|p| {
+                    let h = p.home.as_deref()?;
+                    let rows: Vec<(SourceId, Media)> =
+                        h.latest.iter().map(|r| (r.origin, r.lib.clone())).collect();
+                    Some((p.pid, h.latest_epoch, rows))
+                })
+        else {
+            return Task::none();
+        };
+        Task::batch(rows.into_iter().filter_map(|(origin, lib)| {
+            let b = self.catalog.backend(origin).cloned()?;
+            let id = lib.id.clone();
+            Some(run(
+                async move { b.latest(&lib).await.ok() },
+                move |r| match r {
+                    Some(v) => Message::Latest(pid, epoch, origin, id, Some(v)),
+                    None => Message::Noop,
+                },
+            ))
+        }))
+    }
+
     pub(super) fn latest_answer(
         &mut self,
         pid: u64,
@@ -603,6 +631,7 @@ impl App {
         if let Some(h) = self.stack.first_mut().and_then(|p| p.home.as_deref_mut()) {
             h.resume_e = h.resume.interleaved(&prio, prefs, series);
             h.nextup_e = h.nextup.interleaved(&prio, prefs, series);
+            nocturne_core::merge::drop_resumed(&mut h.nextup_e, &h.resume_e);
             h.coming_e = h.coming.interleaved(&prio, prefs, series);
             h.coming_e
                 .sort_by(|a, b| a.primary.premiere.cmp(&b.primary.premiere));

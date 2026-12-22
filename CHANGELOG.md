@@ -9,12 +9,16 @@ All notable changes to the desktop app (`nocturne`, tags `app-vX.Y.Z`) are docum
 - Playback is direct play only: there is no transcoding, no quality menu and no burned-in subtitles, in the app and in the server's gateway. A file a device cannot decode does not play, and the player says so. ffmpeg is used only for thumbnails and previews, stream details and subtitle conversion.
 
 ### Changed
+- Home's Next up row leaves out an episode (or a show) that Continue watching already shows, so a show has one place.
 - The header is shorter: Home, your libraries (or Movies, Shows and Music with several sources), a "My stuff" menu, Search and, where they exist, Requests, Server and Admin. "My stuff" holds Collections, Playlists, Favourites, the Calendar and your smart collections, which used to be four separate links.
 - Settings: Privacy & Data and Updates are part of General (disk cache and the update check), and "Sources & Servers" is now just Sources. The buffer's "Refill below" and "Max RAM buffer" rows are gone; the refill mark follows "Buffer ahead" and the RAM cap is fixed at 1.5 GiB. Your old settings file still loads.
 - With nothing to browse, Home and the library pages say so and offer one button, "Add a server or a folder". The first-run text no longer talks only about Jellyfin.
 - Playback is direct play only: the Quality menu (Q) and the automatic switch to a transcoded stream are gone. A file that cannot be played says so.
 
 ### Added
+- Live refresh: while the window is open the app keeps one WebSocket to each signed-in Jellyfin server or NOCTURNE gateway and listens for library and watched-state changes. After a quiet moment of two seconds Home's Latest, Continue watching and Next up rows, a library page that is scrolled to its top and the open detail page read their data again in place (no skeletons, no jump to the top, nothing while a dialog or a video is open). While a server scans its libraries the header shows "Scanning 42 %". The socket only listens, writes nothing, needs no setting and is not opened in developer-token mode.
+- Add to a playlist from anywhere: a "+" chip on every card, a "+" button on episode rows and the `p` key on the focused item open one picker with your own playlists on that item's own server and a field for a new playlist. It needs server changes on, like every playlist change; for a NOCTURNE gateway the playlist is the gateway's own.
+- Search: genre and decade chips under the type chips narrow the results. Years come with the hits; genres are read per source right after the hits land and never delay the list.
 - Search: type chips (All, Movies, Shows, Episodes, ...) above the results narrow them to one type.
 - Player: a film in several files (`cd1`, `cd2`, `part1`) plays them one after the other, titled "Part 2 of 3"; resume, the saved position and the watched mark count over the whole film.
 - The player says "This subtitle version is not supported on this device" or "This audio format is not supported on this device" when it cannot decode the chosen (or, for audio, any) track, instead of staying silent.

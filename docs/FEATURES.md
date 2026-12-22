@@ -67,7 +67,9 @@ What NOCTURNE does today. Items marked (partial) work with the limits stated; it
 - Switch between remembered accounts of a server without a password. A "Who's watching?" picker appears at launch when a server has two or more, and a default profile can skip it.
 - Own profile image, display language, add account, forget account.
 - Watch together (SyncPlay): create, join and leave groups; play, pause, seek, stop and next stay in step across members. Press `g`. Needs server changes on ([syncplay.md](syncplay.md)).
-- Playlists you own: create, add items or albums, remove, reorder, rename and delete. Collections are read only.
+- Playlists you own: create, add items or albums, remove, reorder, rename and delete; "Add to playlist" is also on every card (the "+" chip), on episode rows and on the `p` key. Collections are read only.
+- Live refresh: a server's library, watched-state and scan messages (a WebSocket per signed-in server, listen only) refresh Home, the library page at its top and the detail page in place; the header shows "Scanning 42 %" while a server scans.
+- Search narrows by type, genre and decade.
 - A developer API-key mode through environment variables adds a transient source that is never saved and refuses all writes.
 
 ## Appearance and settings

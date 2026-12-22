@@ -44,6 +44,14 @@ pub enum SMsg {
     Recent(usize),
     /// A type chip: one group, or `None` for all.
     Only(Option<nocturne_core::search::Group>),
+    /// A genre or decade chip, or `None` for any.
+    Facet(Option<nocturne_core::search::Facet>),
+    /// Genres of some hits of one source (a hit carries none).
+    Genres {
+        epoch: u64,
+        origin: SourceId,
+        r: Option<HashMap<String, Vec<String>>>,
+    },
     Close,
 }
 
@@ -100,6 +108,18 @@ impl App {
             SMsg::Only(g) => {
                 if let Some(ui) = self.search.as_mut() {
                     ui.s.set_only(g);
+                }
+                Task::none()
+            }
+            SMsg::Facet(f) => {
+                if let Some(ui) = self.search.as_mut() {
+                    ui.s.set_facet(f);
+                }
+                Task::none()
+            }
+            SMsg::Genres { epoch, origin, r } => {
+                if let (Some(ui), Some(r)) = (self.search.as_mut(), r) {
+                    ui.s.genres_arrived(epoch, origin, r);
                 }
                 Task::none()
             }
@@ -189,7 +209,18 @@ impl App {
                         .into_iter()
                         .map(|m| (m.clone(), Art::Poster, 32))
                         .collect();
-                self.want(&wants)
+                // The genre chips need the hits' genres: one read per source, never blocking the list.
+                let genres: Vec<Task<Message>> =
+                    ui.s.need_genres()
+                        .into_iter()
+                        .filter_map(|(origin, ids)| {
+                            let b = self.catalog.backend(origin).cloned()?;
+                            Some(run(async move { b.genres_of(&ids).await.ok() }, move |r| {
+                                Message::Search(SMsg::Genres { epoch, origin, r })
+                            }))
+                        })
+                        .collect();
+                Task::batch([self.want(&wants), Task::batch(genres)])
             }
             SMsg::Enter => {
                 let Some(ui) = self.search.as_mut() else {
@@ -414,6 +445,36 @@ impl App {
         .padding([0.0, t::S4])
         .center_y(56);
         let kinds = s.kinds();
+        let facets = s.facets();
+        let facet_row: El = if facets.is_empty() {
+            space().height(0).into()
+        } else {
+            let mut r = row![].spacing(t::S2);
+            for f in facets {
+                let on = s.facet.as_ref() == Some(&f);
+                let msg = Message::Search(SMsg::Facet((!on).then(|| f.clone())));
+                r = r.push(
+                    Press::new(text(f.label()).size(t::CAPTION))
+                        .padding([3.0, t::S3])
+                        .on_press(msg)
+                        .style(move |st| Style {
+                            text_color: if on { t::text() } else { t::text_secondary() },
+                            background: on.then(|| t::accent_tint().into()),
+                            border: border(
+                                if on || matches!(st, Status::Hovered | Status::Pressed) {
+                                    t::accent()
+                                } else {
+                                    t::edge()
+                                },
+                                1.0,
+                                12.0,
+                            ),
+                            ..Default::default()
+                        }),
+                );
+            }
+            container(r).padding([0.0, t::S4]).into()
+        };
         let chips: El = if kinds.len() > 1 {
             let chip = |label: &str, g: Option<search::Group>| {
                 let on = s.only == g;
@@ -450,6 +511,7 @@ impl App {
                     .width(Length::Fill)
                     .style(style::rule),
                 chips,
+                facet_row,
                 scrollable::Scrollable::new(list.width(Length::Fill))
                     .id(Id::from(LIST_ID))
                     .on_scroll(|v| Message::SearchScrolled(v.absolute_offset().y))

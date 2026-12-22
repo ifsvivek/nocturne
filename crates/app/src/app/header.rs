@@ -218,6 +218,14 @@ impl App {
                 "Show one source or all",
             ));
         }
+        if let Some(p) = self.scan {
+            right = right.push(tip(
+                text(format!("Scanning {p} %"))
+                    .size(t::CAPTION)
+                    .color(t::text_secondary()),
+                "The server is scanning its libraries",
+            ));
+        }
         if let Some(r) = requests {
             right = right.push(r);
         }

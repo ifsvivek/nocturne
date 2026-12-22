@@ -219,6 +219,14 @@ impl Backend {
         }
     }
 
+    /// Genres of items by id, for the search filter (the local library's hits carry theirs already).
+    pub async fn genres_of(&self, ids: &[String]) -> Result<HashMap<String, Vec<String>>, Failed> {
+        match self {
+            Self::Jellyfin(s) => s.genres_of(ids).await,
+            Self::Local(_) => Ok(HashMap::new()),
+        }
+    }
+
     pub async fn play_target(&self, m: &Media) -> Result<PlayTarget, PlayError> {
         match self {
             Self::Jellyfin(s) => {

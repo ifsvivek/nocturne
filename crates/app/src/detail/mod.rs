@@ -126,6 +126,8 @@ pub enum Outcome {
         label: String,
     },
     Toast(String),
+    /// Open the add-to-playlist picker for this item (the root owns it).
+    Playlist(Media),
     Write(Write),
     /// Make this copy's source the one shown first for the title.
     Prefer(Media),
@@ -203,6 +205,8 @@ pub enum Msg {
     ListInfo(usize),
     ListSeen(usize),
     ListFav(usize),
+    /// Add the episode of this row to a playlist.
+    ListList(usize),
     SeasonTab(usize),
     Hover(DRow, usize),
     MoreOpen,
@@ -1003,6 +1007,11 @@ impl Detail {
             Msg::ListFav(i) => {
                 if let Some(e) = self.episodes.items().get(i).cloned() {
                     self.toggle_fav(e);
+                }
+            }
+            Msg::ListList(i) => {
+                if let Some(e) = self.episodes.items().get(i).cloned() {
+                    self.outcomes.push(Outcome::Playlist(e));
                 }
             }
             Msg::SeasonTab(i) => {

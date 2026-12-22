@@ -244,6 +244,7 @@ impl Preview {
                 ),
                 Outcome::Browse { kind, .. } => format!("browse {kind}"),
                 Outcome::Toast(s) => format!("toast {s}"),
+                Outcome::Playlist(m) => format!("playlist origin={}", m.origin.0),
                 Outcome::Write(w) => format!("write {w:?}"),
                 Outcome::Prefer(m) => format!("prefer origin={}", m.origin.0),
                 Outcome::Queue { tracks, next } => format!("queue {} next={next}", tracks.len()),

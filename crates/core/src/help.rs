@@ -27,6 +27,7 @@ pub const SHORTCUTS: [(&str, &[(&str, &str)]); 8] = [
             ("Tab", "Next tab"),
             ("w", "Mark watched / unwatched"),
             ("f", "Favourite"),
+            ("p", "Add to a playlist"),
         ],
     ),
     (

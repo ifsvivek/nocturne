@@ -482,7 +482,11 @@ impl App {
         c.pic_id = tree.pic(c.key.take(), &c.pic);
         let n = card_doc(&mut tree.doc, parent, g, &c);
         if let Some((ri, ci)) = c.at {
-            for (chip, act) in n.chips.into_iter().zip([CellAct::Fav, CellAct::Played]) {
+            for (chip, act) in
+                n.chips
+                    .into_iter()
+                    .zip([CellAct::Fav, CellAct::Played, CellAct::List])
+            {
                 tree.act(chip, Message::Cell(At::Home(ri, ci), act));
             }
             tree.act(
@@ -500,8 +504,8 @@ impl App {
 /// The nodes of a card an action can be bound to.
 pub(super) struct CardNodes {
     pub card: Id,
-    /// The favourite and the played chip.
-    pub chips: [Id; 2],
+    /// The favourite, the played and the add-to-playlist chip.
+    pub chips: [Id; 3],
 }
 
 /// One card as a subtree of `d` under `parent`: from the strip's `Geo` and the card's data. Used by Home's strips and the library grid's virtual items (which have only a `Doc` to build into).
@@ -582,10 +586,11 @@ pub(super) fn card_doc(d: &mut Doc, parent: Id, g: &Geo, c: &CardIn) -> CardNode
                 "div.card-chips"
             },
         );
-        let mut chip_nodes = [0; 2];
+        let mut chip_nodes = [0; 3];
         for (k, (glyph, on)) in [
             (if c.fav { "\u{2665}" } else { "\u{2661}" }, c.fav),
             ("\u{2713}", c.played),
+            ("+", false),
         ]
         .into_iter()
         .enumerate()
@@ -599,11 +604,11 @@ pub(super) fn card_doc(d: &mut Doc, parent: Id, g: &Geo, c: &CardIn) -> CardNode
                     (false, false) => "a.card-chip.dim",
                 },
             );
-            d.attr(b, "data-act", if k == 0 { "fav" } else { "played" });
+            d.attr(b, "data-act", ["fav", "played", "list"][k]);
             d.attr(
                 b,
                 "data-action",
-                if k == 0 { "favourite" } else { "watched" },
+                ["favourite", "watched", "add to playlist"][k],
             );
             let gl = d.add(b, "span.card-chip-glyph");
             d.text(gl, glyph);

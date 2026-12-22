@@ -19,6 +19,7 @@ page { display: flex; flex-direction: column; color: var(--nocturne-text); font-
 .header-search { display: flex; flex-direction: row; align-items: center; gap: 12px; height: 32px; padding: 0 11px; border: 1px solid var(--nocturne-edge); border-radius: 6px; color: var(--nocturne-text); font-size: 13px; }
 .header-search:hover, .header-search:focus { border-color: var(--nocturne-ring); }
 .header-requests { display: flex; flex-direction: row; align-items: center; height: 32px; padding: 0 11px; border: 1px solid var(--nocturne-edge); border-radius: 6px; color: var(--nocturne-text); font-size: 13px; }
+.header-scan { display: flex; flex-direction: row; align-items: center; height: 32px; padding: 0 4px; }
 .header-requests:hover, .header-requests:focus { border-color: var(--nocturne-ring); }
 .header-search-hint { color: var(--nocturne-text-tertiary); font-family: monospace; font-size: 11px; }
 .slot { flex: none; }
@@ -140,6 +141,7 @@ page { display: flex; flex-direction: column; color: var(--nocturne-text); font-
 .search-tag { flex: none; color: var(--nocturne-text-tertiary); font-family: monospace; font-size: 11px; }
 .search-input { flex: 1; height: 22px; }
 .search-chips { display: flex; flex-direction: row; flex: none; gap: 6px; padding: 10px 16px 4px 16px; }
+.search-facets { padding-top: 0; }
 .search-chip { display: flex; flex-direction: row; align-items: center; flex: none; height: 24px; padding: 0 10px; border: 1px solid var(--nocturne-edge); border-radius: 12px; color: var(--nocturne-text-secondary); font-size: 12px; }
 .search-chip:hover, .search-chip:focus { border-color: var(--nocturne-ring); }
 .search-chip.active { border-color: var(--nocturne-ring); background: var(--nocturne-accent-tint); color: var(--nocturne-text); }

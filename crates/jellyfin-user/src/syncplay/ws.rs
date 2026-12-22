@@ -21,6 +21,24 @@ pub enum SocketEvent {
     Message(Incoming),
 }
 
+/// Where socket events go: a std channel (the polled consumers) or a tokio one (a UI subscription).
+pub trait EventSink {
+    /// `false`: the receiver is gone.
+    fn put(&self, e: SocketEvent) -> bool;
+}
+
+impl EventSink for Sender<SocketEvent> {
+    fn put(&self, e: SocketEvent) -> bool {
+        self.send(e).is_ok()
+    }
+}
+
+impl EventSink for tokio::sync::mpsc::UnboundedSender<SocketEvent> {
+    fn put(&self, e: SocketEvent) -> bool {
+        self.send(e).is_ok()
+    }
+}
+
 /// Seconds to wait before reconnect attempt `n` (0-based): 1, 2, 4, 8, then every 15.
 pub fn backoff_secs(n: u32) -> u64 {
     (1u64 << n.min(4)).min(15)
@@ -96,7 +114,7 @@ async fn connect(c: &UserClient) -> Result<Ws> {
 
 /// One connected session: returns when the socket is gone or the receiver was dropped.
 /// `false`: the receiver is gone, stop for good.
-async fn session(mut ws: Ws, tx: &Sender<SocketEvent>) -> bool {
+async fn session(mut ws: Ws, tx: &impl EventSink) -> bool {
     let mut tick = interval(Duration::from_secs(15));
     let mut last_seen = Instant::now();
     let mut keepalive = Duration::from_secs(30);
@@ -129,7 +147,7 @@ async fn session(mut ws: Ws, tx: &Sender<SocketEvent>) -> bool {
                         }
                         Incoming::Other => {}
                         i => {
-                            if tx.send(SocketEvent::Message(i)).is_err() {
+                            if !tx.put(SocketEvent::Message(i)) {
                                 return false;
                             }
                         }
@@ -144,17 +162,17 @@ async fn session(mut ws: Ws, tx: &Sender<SocketEvent>) -> bool {
 
 /// Connects and stays connected until the receiver of `tx` is dropped (abort the task to stop
 /// earlier). Send errors only ever end the loop; they never panic.
-pub async fn run(client: UserClient, tx: Sender<SocketEvent>) {
+pub async fn run(client: UserClient, tx: impl EventSink) {
     let mut tries = 0u32;
     loop {
         match connect(&client).await {
             Ok(ws) => {
                 tries = 0;
-                if tx.send(SocketEvent::Connected).is_err() {
+                if !tx.put(SocketEvent::Connected) {
                     return;
                 }
                 let alive = session(ws, &tx).await;
-                if !alive || tx.send(SocketEvent::Disconnected).is_err() {
+                if !alive || !tx.put(SocketEvent::Disconnected) {
                     return;
                 }
             }
