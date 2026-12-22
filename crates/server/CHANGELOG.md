@@ -4,6 +4,9 @@ Changes to `nocturne-server`, released under tags `server-vX.Y.Z`. The desktop a
 
 ## [Unreleased]
 
+### Fixed
+- Import of anime and batch downloads: files named only by number are matched too. The season is read from the file, folder or release name (`2nd Season`, `Season 2`, `S02`, `Second Season`, `II`) and applied to `Show - 05`; a batch over several seasons (`S01+S02+S03`, `Complete`, or numbers past the season's length) is numbered straight through the title's episode list, only when the numbers fit it. Creditless OP/ED, PV, trailers, menus, extras and tiny files are ignored; OVA / Special files go to season 0 only when the provider lists specials. A blocked import now shows a short summary ("12 of 25 files not matched: ...") with the full list behind "Show details" on the Queue page (new `details` field of a queue item's `grab`); "Retry import" runs the matcher again.
+
 ## [0.8.1] - 2026-12-22
 
 ### Added
