@@ -60,7 +60,7 @@ Also: `--accent-hover`, `--accent-pressed`, `--accent-tint` (12 %), `--glow` (35
 
 `tokens.css` uses `light-dark()`: the mode follows the system unless `<html data-theme="light">` or `"dark"` fixes it, `data-accent` picks an accent (on any element) and `data-glass="off"` swaps glass for solid surfaces without moving anything. `look.js` sets these before the first paint from localStorage (`nocturne.theme`, `nocturne.accent`, `nocturne.glass`) and wires buttons with `data-look`. Without a choice, glass is off for people who ask for reduced transparency or motion. A picture and everything drawn on it stays dark in both modes: give that section `color-scheme: dark` and set its `color` again. In light mode a hero picture ends in a clean edge; it never fades to white.
 
-In the app: `Palette::dark(accent, glass)` and `Palette::light(accent, glass)` in `theme.rs`, and `accent` and `glass` in the settings file. Only the default (dark, red, glass) is drawn today.
+In the app: `Palette::dark(accent, glass)` and `Palette::light(accent, glass)` in `theme.rs`, chosen in Settings > Appearance (`mode`, `accent` and `glass` in the settings file) and switched while the app runs. The mode follows the desktop unless the user picks one; without a choice, glass is off when the desktop asks for less motion. How the app draws them: [DESIGN.md](DESIGN.md).
 
 ### Component classes
 

@@ -12,7 +12,7 @@ What NOCTURNE does today. Items marked (partial) work with the limits stated; it
 - One catalog: Home, browsing and search merge all sources. A header filter narrows to one source, and small marks show where an item lives.
 - Duplicates appear once when provider ids (IMDb, TMDB, TVDB) agree, or when series id, season and episode agree. Title alone never merges.
 - A versions and sources picker on the detail page lists a server's own versions and the copies in other sources, with "Always prefer this source".
-- Server UI per server (Settings > Sources > UI): Home in that server's own section order with its My media row, library order and hidden libraries, and its branding CSS as that server's theme layer. A home sections editor can reorder and switch sections; it writes back only the home section entries and needs server changes on. Live TV and recordings rows, audio and book continue rows and plugin pages of the web client are not shown.
+- Server UI per server (Settings > Sources > UI): Home in that server's own section order with its My media row, library order and hidden libraries, in NOCTURNE's own look. A home sections editor can reorder and switch sections; it writes back only the home section entries and needs server changes on. Live TV and recordings rows, audio and book continue rows and plugin pages of the web client are not shown.
 - An optional extra HTTP header per server, stored in the keyring.
 
 ## Local library
@@ -70,16 +70,12 @@ What NOCTURNE does today. Items marked (partial) work with the limits stated; it
 - Playlists you own: create, add items or albums, remove, reorder, rename and delete. Collections are read only.
 - A developer API-key mode through environment variables adds a transient source that is never saved and refuses all writes.
 
-## Themes and settings
+## Appearance and settings
 
-- Themes are CSS, imported by pasting, from a file or from an address. They set colours, radii, window background and fonts, and style layout on named parts: cards, rows, Home sections and hero, header, buttons and the player bar. No browser engine is used and nothing from a theme is executed.
-- Built-in NOCTURNE and Glass themes, and Marquee, Feed and Classic examples. Themes apply globally or per server, with a 15 second preview.
-- Themes gallery (Settings > Themes: Official, Community, My themes): previews and one-click install of NOCTURNE's own themes and, later, community themes, from an index on the website; each download is checked against its sha256, obeys the remote CSS switch and is saved as a normal theme (Update replaces it). Themes added by hand are shown as not from the gallery. Community themes come in by pull request ([themes/README.md](../themes/README.md)).
-- Theme Studio (Themes > Open Studio): pick any element of the live screens, edit it with grouped controls ("this element only" or "all like this"), undo and redo, edit raw CSS in sync, start from a gallery, save as a named theme, and export a `.css` file. It covers Home, the header, Library, Search, the detail page and the player's controls.
-- Themes follow `@import` and load web fonts (https only, with size, time and count limits). A Settings switch turns all downloading off.
-- Jellyfin layout mode draws Home, the header, the library and the item page with the server's own stylesheets (the web client's CSS, the stylesheets its plugins add to the start page, and its branding CSS), so most server web themes look as they do in the browser. Scripts never run. A server with custom branding uses its own look by default; Settings > Sources can choose NOCTURNE's look or another server's look for any source and for All sources.
-- Settings > Themes reports, per theme and per server, what the engine read and skipped, with a Copy button for bug reports.
-- Safe look: Ctrl+Shift+0, or starting with `NOCTURNE_SAFE_THEME=1`, restores the built-in look. `NOCTURNE_ENGINE_UI=0` shows the hand-written screens instead of the theme engine.
+- Settings > Appearance has three choices for the look, applied at once to the open window: Mode (System, Light or Dark; System follows the desktop's colour scheme through the settings portal and changes with it), Accent colour (red, blue, violet, teal, green, amber, rose or graphite, as a row of dots) and Glass effect (on, or off for solid surfaces in the same places; off to begin with when the desktop asks for less motion).
+- Pictures and what sits on them (heroes, badges) stay dark in light mode, and so does the whole player page ([DESIGN.md](DESIGN.md), [BRAND.md](BRAND.md)).
+- There is one built-in look. Custom themes, Theme Studio, the gallery, custom CSS and the styling of Home by a Jellyfin server's stylesheets were removed after 0.7.8; an old `themes.toml` is left on disk and ignored.
+- `NOCTURNE_ENGINE_UI=0` shows the older hand-written screens instead of the element-tree ones; they are dark only.
 - Settings is a two-pane page (0.7.5): a sidebar of sections with icons and a search field (or `/`) that filters rows across all sections, and the selected section's rows in cards; Tab and Shift+Tab move between sections, and narrow windows drill into one section.
 - Settings cover server changes, progress sync, buffering, grid density, home sections, home banner, language preferences, and reduce motion (follows the desktop).
 - Real text editing in every field: selection with mouse and keyboard, copy, cut and paste.

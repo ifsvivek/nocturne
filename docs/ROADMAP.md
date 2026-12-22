@@ -36,7 +36,7 @@ Dual (secondary) subtitles; audio and subtitle language remembered per show; tru
 
 ## Shipped in 0.5 and 0.5.1 (2026-11-19)
 
-- **Your look**: import CSS themes and apply them globally or per server; themes restyle cards, Home rows, hero, header, buttons and the player bar on named parts (Marquee and Feed are the examples); no browser engine, nothing executed ([CUSTOMIZATION_PLAN.md](dev/CUSTOMIZATION_PLAN.md)).
+- **Your look**: import CSS themes and apply them globally or per server; themes restyle cards, Home rows, hero, header, buttons and the player bar on named parts (Marquee and Feed are the examples); no browser engine, nothing executed (removed again after 0.7.8: one look with mode, accent and glass).
 - **Server UI** per server: that server's own Home sections, My media row, branding as a theme layer, login disclaimer, and a home-sections editor behind server changes ([SERVER_UI_PLAN.md](dev/SERVER_UI_PLAN.md)).
 - **In-app updates**: daily check you can turn off, ed25519-signed downloads for per-user installs, the right command for package installs ([UPDATER_PLAN.md](dev/UPDATER_PLAN.md)).
 - **Linux is Wayland-only**; signed pacman, apt and dnf repositories; the tarball self-updates; Windows (x64) and macOS (Apple Silicon) unsigned previews on the GitHub release; a best-effort experimental AppImage; release artifacts built in CI by `release.yml` and signed locally.

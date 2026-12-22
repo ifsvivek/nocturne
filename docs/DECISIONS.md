@@ -16,11 +16,13 @@ In-app updates verify the announced size, sha256 and a detached ed25519 signatur
 
 ## 2026-11-19 Server UI: read the server's layout, write only home sections
 
-Per server, NOCTURNE can follow that server's own Home (its home sections, library order and hidden libraries, branding CSS, login disclaimer) instead of the unified Home. It is off by default, uses only GET calls, and the server's branding is a theme layer that is never saved. The single write is the Sections editor, behind `allow_server_writes`: one read-modify-write of the user's display preferences that replaces only the ten home-section entries and sends every other key back as read, never with a developer token. Why so narrow: display preferences hold unrelated settings of other apps, and a wider write could clobber them. Plan: [dev/SERVER_UI_PLAN.md](dev/SERVER_UI_PLAN.md), matrix in [WRITES.md](WRITES.md).
+Per server, NOCTURNE can follow that server's own Home (its home sections, library order and hidden libraries, login disclaimer) instead of the unified Home. It is off by default, and uses only GET calls. The single write is the Sections editor, behind `allow_server_writes`: one read-modify-write of the user's display preferences that replaces only the ten home-section entries and sends every other key back as read, never with a developer token. Why so narrow: display preferences hold unrelated settings of other apps, and a wider write could clobber them. Plan: [dev/SERVER_UI_PLAN.md](dev/SERVER_UI_PLAN.md), matrix in [WRITES.md](WRITES.md).
 
 ## 2026-11-19 Native CSS without a browser engine
 
-Themes are CSS because people already have it (Jellyfin branding, community themes), but NOCTURNE reads only what it can map to its own look: colours, radii, window background, a font family, and layout on a closed vocabulary of named app parts. Everything else is listed back to the user with line and column; nothing in the stylesheet is executed or fetched. A web view or browser engine would add a large dependency, a second renderer and a script-execution surface to a media centre for the sake of styling. The next stage (0.6 or later) is a native flex/grid layout over NOCTURNE's own components (researched, not released); it still adds no HTML, no web view and no arbitrary elements. Plan: [dev/CUSTOMIZATION_PLAN.md](dev/CUSTOMIZATION_PLAN.md).
+Reversed on 2026-12-23, see "One look, three choices" below.
+
+Themes are CSS because people already have it (Jellyfin branding, community themes), but NOCTURNE reads only what it can map to its own look: colours, radii, window background, a font family, and layout on a closed vocabulary of named app parts. Everything else is listed back to the user with line and column; nothing in the stylesheet is executed or fetched. A web view or browser engine would add a large dependency, a second renderer and a script-execution surface to a media centre for the sake of styling. The next stage (0.6 or later) is a native flex/grid layout over NOCTURNE's own components (researched, not released); it still adds no HTML, no web view and no arbitrary elements.
 
 ## 2026-11-19 Linux is Wayland-only
 
@@ -48,3 +50,7 @@ GPUI is published irregularly, its release lacks accessibility support, and the 
 - **In-window video via a Wayland subsurface with libmpv's OpenGL render API**, never an in-process Vulkan mpv context (NVIDIA crash); Linux is Wayland-only since 0.5, X11 support was removed ([video-embedding.md](video-embedding.md)).
 - **Tokens only in the system keyring**, no file fallback.
 - **One tokio runtime** behind a bridge, because the UI framework runs its own executor.
+
+## 2026-12-23 One look, three choices
+
+NOCTURNE has one built-in look and three choices: mode, accent and glass. Custom themes, Theme Studio, the gallery, CSS import and Jellyfin's stylesheets are gone. Every theme feature multiplied what each screen had to survive (arbitrary colours, layouts, fonts and downloads), so no screen could be designed or checked for contrast as a whole; three choices make 32 looks, and a test audits all of them. The element-tree renderer (`crates/style`) stays as the way the app draws its own stylesheet, not as something users feed. Old settings files load with their theme keys ignored, and `themes.toml` is never deleted.

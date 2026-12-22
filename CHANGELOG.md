@@ -5,12 +5,16 @@ All notable changes to the desktop app (`nocturne`, tags `app-vX.Y.Z`) are docum
 ## [Unreleased]
 
 ### Added
+- Settings > Appearance: Mode (System, Light or Dark; System follows your desktop's colour scheme and changes with it), Accent colour (eight colours) and Glass effect (off draws solid surfaces in the same places). They change the open window at once. Light mode covers every screen; pictures, what sits on them and the player stay dark.
 - Local folders: the `.nfo` reader keeps the full Kodi / Jellyfin-style record: cast with roles, order and photos (`.actors/<Name>.jpg` is linked, never copied), directors, writers, studios, networks, taglines, tags, premiered / aired / end dates, status, collection (`<set>`), original and sort titles, all ratings with votes and the critic score, more ids (`tvmaze`, ...), episode and display numbering; `tvshow.nfo` carries the same series-level data and a `season.nfo` in a season folder is read too. HTML in plots is dropped and paragraphs kept; a malformed, non-UTF-8 or over 2 MB `.nfo` is skipped with a warning and never fails the scan. An index is parsed again by the next scan.
 ### Changed
 - New brand: a new mark (a moon cut into an N by a beam of red light) for the app icon, the window icon, the header, the first run, the splash screens and About, and a new built-in look: black with one red accent in place of navy and blue, rounder panels, controls and posters, and Inter as the interface font where it is installed (Noto Sans otherwise). "Online" states are green now that the accent is red. Your own themes keep working. The rules are in docs/BRAND.md and the brand book in `brand/`.
-- Settings file: new keys `accent` (`red` and seven others) and `glass` (on), kept for the coming Appearance settings; they change nothing yet.
+
+### Removed
+- **Breaking:** custom themes are gone: Theme Studio, the Themes page and gallery, CSS import, per-server themes, downloaded theme fonts and pictures, and drawing Home with a Jellyfin server's stylesheets, with the "remote CSS" switch, the safe-look shortcut (Ctrl+Shift+0) and `NOCTURNE_SAFE_THEME`. NOCTURNE has one built-in look with the three choices above. Your old settings file still loads, and `themes.toml` stays on your disk, unread. A server's own home sections (Settings > Sources) still work, in NOCTURNE's look.
 
 ### Fixed
+- The player's controls no longer show a scroll bar at their right edge, and an online source has a green dot instead of one in the accent colour.
 - Local folders: two copies of one episode (`Show (2019) - S01E01.mkv` and `Show - S01E01 - Bluray-1080p.mkv`) are one episode, counted once in the season, the show and Latest, and the largest or highest-resolution copy plays. A show named like another show plus a sequel marker (`Mushoku Tensei III Isekai Ittara Honki Dasu` next to `Mushoku Tensei`; `II`..`VI`, `Season N`, `3rd Season`, `Final Season`) joins that show with the season the marker or the file names. An index is parsed again by the next scan.
 
 ## [0.7.8] - 2026-12-22
