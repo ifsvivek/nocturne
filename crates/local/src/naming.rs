@@ -1,6 +1,6 @@
 //! File and folder naming rules. Pure: path in, `Parsed` out; nothing touches the disk.
 
-use crate::{Media, ProviderIds};
+use crate::{Media, ProviderIds, fold};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::{path::Path, sync::LazyLock};
@@ -102,10 +102,138 @@ fn clean(s: &str) -> String {
         .to_string()
 }
 
+/// Bumped when the naming rules change what a path parses to: an older index is parsed again on the next scan.
+pub const RULES_REV: u32 = 2;
+
+/// Release-tag words (quality, source, codec, audio, hash): a bracket group holding one is not part of a title.
+fn is_junk_group(inner: &str) -> bool {
+    let re = re!(
+        r"(?i)\b(?:\d{3,4}[pi]|\d{3,4}x\d{3,4}|4k|uhd|bd(?:rip|remux)?|blu-?ray|brrip|web-?(?:dl|rip)?|hdtv|dvd(?:rip)?|hdrip|[xh]\.?26[45]|hevc|avc|av1|(?:8|10)-?bit|hi10p?|aac|flac|opus|e?-?ac-?3|dts(?:-hd)?|ddp?\d*|truehd|atmos|dual[ -]?audio|multi(?:ple)?[ -]?(?:subs?|subtitles?|audio)?|subs?|subtitles?|dubbed|batch|uncensored|uncut|remux|proper|repack|hdr10?|sdr|v\d|amzn|nf|dsnp|hmax)\b"
+    );
+    let t = inner.trim();
+    re.is_match(t) || (t.len() == 8 && t.chars().all(|c| c.is_ascii_hexdigit()))
+}
+
+/// Does `s` hold a title (letters), apart from episode numbering and years?
+fn has_title_text(s: &str) -> bool {
+    let s = re!(
+        r"(?i)\bs\d{1,2}[ ._-]?e\d{1,3}\b|\b\d{1,2}x\d{2,3}\b|\b(?:19|20)\d{2}\b|[\s-]+\d{1,3}(?:v\d)?\s*$"
+    )
+    .replace_all(s, " ");
+    // ponytail: a title of digits and symbols (`0 + 2 = 1`) counts from two characters on, so `[REC] 2` keeps its bracket word.
+    s.chars().any(char::is_alphabetic) || s.chars().filter(|c| c.is_alphanumeric()).count() >= 2
+}
+
+/// Remove release-tag groups (`[1080p]`, `(BD)`, `[HEVC x265 10bit]`, `[ABCD1234]`) and a leading fansub group (`[Breeze]`) as long as a title remains. Bracket groups that belong to the title (`[REC] (2007)`) stay. Also tells whether a fansub group was removed.
+fn tidy(s: &str) -> (String, bool) {
+    let mut out = re!(r"[\[(]([^\[\]()]*)[\])]")
+        .replace_all(s, |c: &regex::Captures| {
+            if is_junk_group(&c[1]) {
+                " ".to_string()
+            } else {
+                c[0].to_string()
+            }
+        })
+        .into_owned();
+    let mut group = false;
+    // ponytail: `[REC] 2` loses its bracket word (a one-word group looks like a fansub tag); a name with no title text after the group keeps it.
+    while let Some(c) = re!(r"^\s*[\[(]([^\[\]()]*)[\])]\s*(.*)$").captures(&out) {
+        let (inner, rest) = (c[1].to_string(), c[2].to_string());
+        if !inner.chars().any(char::is_alphabetic) {
+            break;
+        }
+        if has_title_text(&rest) {
+            out = rest;
+        } else if group {
+            // `[Group][Title] - 01`: the title was the bracketed part.
+            out = format!("{inner} {rest}");
+            break;
+        } else {
+            break;
+        }
+        group = true;
+    }
+    (out.trim().to_string(), group)
+}
+
+/// Drop brackets that have no partner (what cutting at a release tag leaves behind).
+fn balance(s: &str) -> String {
+    let mut keep = vec![true; s.chars().count()];
+    for (open, close) in [('[', ']'), ('(', ')')] {
+        let mut stack = vec![];
+        for (i, c) in s.chars().enumerate() {
+            if c == open {
+                stack.push(i);
+            } else if c == close && stack.pop().is_none() {
+                keep[i] = false;
+            }
+        }
+        for i in stack {
+            keep[i] = false;
+        }
+    }
+    s.chars()
+        .zip(keep)
+        .filter_map(|(c, k)| k.then_some(c))
+        .collect()
+}
+
+/// A display title from raw name text; `None` when nothing readable is left (just `[`, or only a tag).
+fn finish(s: &str) -> Option<String> {
+    let t = clean(&balance(&clean(s)));
+    t.chars().any(char::is_alphanumeric).then_some(t)
+}
+
+/// `Show Season 2`, `Show S02`, `Show 2nd Season` -> (`Show`, 2). Only a suffix, and only when a name is left.
+fn season_suffix(s: &str) -> (String, Option<u32>) {
+    let re = re!(
+        r"(?i)^(.+?)[\s._-]+(?:(?:season|series|s)[\s._-]*(\d{1,2})|(\d{1,2})(?:st|nd|rd|th)[\s._-]+season)$"
+    );
+    match re.captures(s) {
+        Some(c) => (
+            c[1].trim().to_string(),
+            c.get(2).or(c.get(3)).and_then(|m| m.as_str().parse().ok()),
+        ),
+        None => (s.to_string(), None),
+    }
+}
+
+/// Other spellings of a title to try at a provider, the name itself first: without a `Season N` suffix, with a trailing roman numeral as a digit and back, without a `Part N` / subtitle, and the romaji spellings that differ (`ou`/`o`, `uu`/`u`, `wo`/`o`, macrons).
+pub fn name_variants(name: &str) -> Vec<String> {
+    let mut out = vec![name.trim().to_string()];
+    let mut add = |v: String| {
+        let v = clean(&v);
+        if !v.is_empty() && !out.iter().any(|o| o.eq_ignore_ascii_case(&v)) {
+            out.push(v);
+        }
+    };
+    let base = season_suffix(name).0;
+    add(base.clone());
+    const ROMAN: [&str; 9] = ["II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"];
+    if let Some((head, last)) = base.rsplit_once(' ') {
+        if let Some(n) = ROMAN.iter().position(|r| r.eq_ignore_ascii_case(last)) {
+            add(format!("{head} {}", n + 2));
+            add(head.to_string());
+        } else if let Ok(n @ 2..=10) = last.parse::<usize>() {
+            add(format!("{head} {}", ROMAN[n - 2]));
+            add(head.to_string());
+        }
+    }
+    let no_part = re!(r"(?i)[\s:-]+(?:part|cour)\s*\d+\s*$").replace(&base, "");
+    add(no_part.into_owned());
+    if let Some(i) = base.find([':', '\u{ff1a}']).or_else(|| base.find(" - ")) {
+        add(base[..i].to_string());
+    }
+    let folded = fold(&base);
+    let romaji = re!(r"ou|uu").replace_all(&folded, |c: &regex::Captures| c[0][..1].to_string());
+    add(romaji.replace(" wo ", " o "));
+    out
+}
+
 /// Cut at the first release-tag token (`1080p`, `BluRay`, `x264`, ...).
 fn cut_junk(s: &str) -> &str {
     let re = re!(
-        r"(?i)\b(2160p|1080[pi]|720p|480p|4k|uhd|blu-?ray|bdrip|brrip|web-?dl|web-?rip|hdtv|dvdrip|hdrip|x26[45]|h\.?26[45]|hevc|remux|proper|repack|multi|hdr10?)\b"
+        r"(?i)\b(2160p|1080[pi]|720p|480p|4k|uhd|blu-?ray|bdrip|brrip|web-?dl|web-?rip|hdtv|dvdrip|hdrip|x26[45]|h\.?26[45]|hevc|remux|proper|repack|multi|hdr10?|10bit|hi10p?|aac|flac|dts|ac3|dual[ ._-]?audio|uncensored)\b"
     );
     re.find(s).map_or(s, |m| &s[..m.start()])
 }
@@ -167,22 +295,35 @@ fn track(stem: &str, dirs: &[&str]) -> Parsed {
     }
 }
 
-fn show_from_dir(name: &str) -> (String, Option<u16>, ProviderIds) {
+fn show_from_dir(name: &str) -> (String, Option<u16>, ProviderIds, Option<u32>) {
     let (n, ids) = extract_ids(name);
+    let (n, _) = tidy(&n);
     let (n, year) = strip_year(&n);
-    (n, year, ids)
+    let (n, season) = season_suffix(&n);
+    (finish(&n).unwrap_or(n), year, ids, season)
 }
 
 fn strip_year(s: &str) -> (String, Option<u16>) {
     // Trailing separators too: the prefix of "Show (2008) - S01E01.mkv" ends in " - ".
     match re!(r"\s*[(\[]((?:19|20)\d{2})[)\]][\s._-]*$").captures(s) {
         Some(c) => (clean(&s[..c.get(0).unwrap().start()]), c[1].parse().ok()),
-        None => (clean(s), None),
+        None => match re!(r"^(.+?)[\s._-]+((?:19|20)\d{2})[\s._-]*$").captures(s) {
+            Some(c) => (clean(&c[1]), c[2].parse().ok()),
+            None => (clean(s), None),
+        },
     }
+}
+
+fn alnum(s: &str) -> String {
+    s.chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
 }
 
 fn episode(stem: &str, dirs: &[&str]) -> Option<Parsed> {
     let (s, mut ids) = extract_ids(stem);
+    let (s, grouped) = tidy(&s.replace('_', " "));
     let season_from_dir = dirs.last().and_then(|d| season_dir(d));
     // Folder the show name can come from: above the season folder, else the parent.
     let show_folder = match (season_from_dir, dirs) {
@@ -191,6 +332,7 @@ fn episode(stem: &str, dirs: &[&str]) -> Option<Parsed> {
         (None, [.., show]) => Some(*show),
         _ => None,
     };
+    let folder = show_folder.map(show_from_dir);
 
     let (season, first, end, prefix, rest);
     if let Some(c) =
@@ -212,7 +354,7 @@ fn episode(stem: &str, dirs: &[&str]) -> Option<Parsed> {
         (prefix, rest) = (&s[..m.start()], &s[m.end()..]);
     } else if let (Some(sn), Some(c)) = (
         season_from_dir,
-        re!(r"(?i)^e?(\d{1,3})(?:[ ._-]+(.*))?$").captures(&s),
+        re!(r"(?i)^e?(\d{1,3})(?:[ ._-]+-?\s*([\p{L}\p{N}].*))?$").captures(&s),
     ) {
         // "Season 01/02 - Name.mkv"
         season = sn;
@@ -220,23 +362,41 @@ fn episode(stem: &str, dirs: &[&str]) -> Option<Parsed> {
         end = None;
         prefix = "";
         rest = c.get(2).map_or("", |m| m.as_str());
+    } else if let Some(c) =
+        re!(r"^(.+?)[\s._-]+-[\s._-]*(\d{1,3})(?:v\d)?(?:[\s._-]+(.*))?$").captures(&s)
+        && (grouped
+            || folder
+                .as_ref()
+                .is_some_and(|f| alnum(&f.0) == alnum(&season_suffix(&strip_year(&c[1]).0).0)))
+    {
+        // Absolute numbering of fansub releases: "[Group] Show - 03 [1080p].mkv" is season 1 unless the name or folder says a season.
+        let name = strip_year(&c[1]).0;
+        season = season_suffix(&name)
+            .1
+            .or(folder.as_ref().and_then(|f| f.3))
+            .or(season_from_dir)
+            .unwrap_or(1);
+        first = c[2].parse().ok()?;
+        end = None;
+        prefix = c.get(1).unwrap().as_str();
+        rest = c.get(3).map_or("", |m| m.as_str());
     } else {
         return None;
     }
 
     let (mut show, mut show_year) = strip_year(prefix);
-    if let Some(f) = show_folder {
-        let (fname, fyear, fids) = show_from_dir(f);
+    show = season_suffix(&show).0;
+    if let Some((fname, fyear, fids, _)) = folder {
         merge(&mut ids, fids);
-        if show.is_empty() {
+        // The folder spells the name the user chose; the file may only differ in brackets or case.
+        if show.is_empty() || alnum(&show) == alnum(&fname) {
             show = fname;
         }
         show_year = show_year.or(fyear);
     }
-    if show.is_empty() {
-        return None;
-    }
-    let title = Some(clean(cut_junk(rest))).filter(|t| !t.is_empty());
+    let show = finish(&show)?;
+    // `-GRP`: the scene group after the last tag.
+    let title = finish(&re!(r"\s+-[A-Za-z0-9]+$").replace(cut_junk(rest).trim_end(), ""));
     Some(Parsed::Episode {
         show,
         show_year,
@@ -250,27 +410,37 @@ fn episode(stem: &str, dirs: &[&str]) -> Option<Parsed> {
 
 fn movie(stem: &str, dirs: &[&str]) -> Parsed {
     let (s, mut ids) = extract_ids(stem);
+    let (s, _) = tidy(&s);
     let s = cut_junk(&s);
     let (mut title, mut year) = match find_year(s) {
-        Some((end, y)) => (clean(&s[..end]), Some(y)),
-        None => (clean(s), None),
+        Some((end, y)) => (finish(&s[..end]), Some(y)),
+        None => (finish(s), None),
     };
     // `Title (Year)/movie.mkv`: fall back to the folder for what the file name lacks.
     if let Some(folder) = dirs.last() {
         let (f, fids) = extract_ids(folder);
         merge(&mut ids, fids);
+        let f = tidy(&f).0;
         let f = cut_junk(&f);
         let found = find_year(f);
         if year.is_none() {
             year = found.map(|(_, y)| y);
         }
-        if title.is_empty() || re!(r"(?i)^(movie|film|video|main)$").is_match(&title) {
+        if title
+            .as_ref()
+            .is_none_or(|t| re!(r"(?i)^(movie|film|video|main)$").is_match(t))
+        {
             title = match found {
-                Some((end, _)) => clean(&f[..end]),
-                None => clean(f),
-            };
+                Some((end, _)) => finish(&f[..end]),
+                None => finish(f),
+            }
+            .or(title);
         }
     }
+    // Never empty and never a lone bracket: the folder, then the file name as it is.
+    let title = title
+        .or_else(|| dirs.last().and_then(|d| finish(d)))
+        .unwrap_or_else(|| stem.trim().to_string());
     if year.is_none() && ids == ProviderIds::default() {
         return Parsed::Unmatched { title };
     }
@@ -482,5 +652,426 @@ mod tests {
             assert!(is_extras_dir(n), "{n}");
         }
         assert!(!is_extras_dir("Extra Ordinary"));
+    }
+
+    /// `M Title (Year)`, `E Show (Year) S01E02[-E03] | Title`, `U Title`.
+    fn show(p: &Parsed) -> String {
+        match p {
+            Parsed::Movie { title, year, .. } => {
+                format!(
+                    "M {title}{}",
+                    year.map(|y| format!(" ({y})")).unwrap_or_default()
+                )
+            }
+            Parsed::Episode {
+                show,
+                show_year,
+                season,
+                episode,
+                episode_end,
+                title,
+                ..
+            } => format!(
+                "E {show}{} S{season:02}E{episode:02}{}{}",
+                show_year.map(|y| format!(" ({y})")).unwrap_or_default(),
+                episode_end.map(|e| format!("-E{e:02}")).unwrap_or_default(),
+                title
+                    .as_ref()
+                    .map(|t| format!(" | {t}"))
+                    .unwrap_or_default()
+            ),
+            Parsed::Unmatched { title } => format!("U {title}"),
+            Parsed::Track { .. } => "T".into(),
+        }
+    }
+
+    /// Fansub, scene and Sonarr / Radarr names as they come off a download.
+    const CASES: &[(&str, &str)] = &[
+        // fansub groups, SxxExx
+        (
+            "[Breeze] Mushoku Tensei/[Breeze] Mushoku Tensei - S01E03 [1080p].mkv",
+            "E Mushoku Tensei S01E03",
+        ),
+        (
+            "[FrixySubs] Mushoku Tensei - S01E03 [1080p].mkv",
+            "E Mushoku Tensei S01E03",
+        ),
+        (
+            "Mushoku Tensei/[FrixySubs] Mushoku Tensei - S01E03 [1080p].mkv",
+            "E Mushoku Tensei S01E03",
+        ),
+        (
+            "Mushoku Tensei/Mushoku Tensei - S01E03.mkv",
+            "E Mushoku Tensei S01E03",
+        ),
+        (
+            "[Breeze] Mushoku Tensei/Mushoku Tensei - S01E04.mkv",
+            "E Mushoku Tensei S01E04",
+        ),
+        (
+            "[Group] Show - S01E02 [BD 1080p HEVC x265 10bit] [Dual-Audio] [ABCD1234].mkv",
+            "E Show S01E02",
+        ),
+        ("[Group] Show S01E02 [720p][AAC].mkv", "E Show S01E02"),
+        ("(Group) Show - S02E10 (1080p).mkv", "E Show S02E10"),
+        (
+            "[SubsPlease] Show - S01E01 (1080p) [A1B2C3D4].mkv",
+            "E Show S01E01",
+        ),
+        (
+            "[Erai-raws] Show - S01E05 [1080p][Multiple Subtitle].mkv",
+            "E Show S01E05",
+        ),
+        (
+            "[Judas] Show - S01E06 [Dual Audio][BDRip 1080p].mkv",
+            "E Show S01E06",
+        ),
+        (
+            "[Group] Show S01E01 - The Beginning [1080p].mkv",
+            "E Show S01E01 | The Beginning",
+        ),
+        (
+            "[Group] Show - S01E01 - The Beginning (BD 1080p HEVC).mkv",
+            "E Show S01E01 | The Beginning",
+        ),
+        ("[Group] [1080p] Show - S01E01.mkv", "E Show S01E01"),
+        ("[Group][Show] S01E01.mkv", "E Show S01E01"),
+        (
+            "[SubsPlease] [Oshi no Ko] - S01E01 [1080p].mkv",
+            "E Oshi no Ko S01E01",
+        ),
+        (
+            "Oshi no Ko/[Oshi no Ko] - S01E02 [1080p].mkv",
+            "E Oshi no Ko S01E02",
+        ),
+        (
+            "Oshi no Ko/Season 01/Oshi no Ko - S01E03.mkv",
+            "E Oshi no Ko S01E03",
+        ),
+        (
+            "Horimiya/Horimiya - S01E04 [BD 1080p x265].mkv",
+            "E Horimiya S01E04",
+        ),
+        (
+            "Horimiya/Season 1/Horimiya - 05 [1080p].mkv",
+            "E Horimiya S01E05",
+        ),
+        (
+            "[Group] 0 + 2 = 1 - S01E01 [1080p].mkv",
+            "E 0 + 2 = 1 S01E01",
+        ),
+        ("0 + 2 = 1/S01E02.mkv", "E 0 + 2 = 1 S01E02"),
+        (
+            "0 + 2 = 1/Season 01/0 + 2 = 1 - S01E03.mkv",
+            "E 0 + 2 = 1 S01E03",
+        ),
+        ("Show/Season 1/0 + 2 = 1.mkv", "U 0 + 2 = 1"),
+        // absolute numbering
+        (
+            "[Breeze] Mushoku Tensei - 03 [1080p].mkv",
+            "E Mushoku Tensei S01E03",
+        ),
+        (
+            "[Breeze] Mushoku Tensei/[Breeze] Mushoku Tensei - 12 [1080p].mkv",
+            "E Mushoku Tensei S01E12",
+        ),
+        ("[Group] Show - 07v2 [1080p].mkv", "E Show S01E07"),
+        ("[Group] Show - 101 [1080p].mkv", "E Show S01E101"),
+        (
+            "[Group] Show - 03 - Episode Name [1080p].mkv",
+            "E Show S01E03 | Episode Name",
+        ),
+        ("[Group] Show Season 2 - 03 [1080p].mkv", "E Show S02E03"),
+        (
+            "Show Season 2/[Group] Show - 03 [1080p].mkv",
+            "E Show S02E03",
+        ),
+        ("Show/Show - 04.mkv", "E Show S01E04"),
+        ("Show/Season 2/Show - 04 [720p].mkv", "E Show S02E04"),
+        ("[Group] Show - 2019 [1080p].mkv", "M Show (2019)"),
+        // season suffixes in folder names
+        (
+            "Mushoku Tensei Season 2/Mushoku Tensei Season 2 - S02E01.mkv",
+            "E Mushoku Tensei S02E01",
+        ),
+        (
+            "Mushoku Tensei Season 2/S02E02.mkv",
+            "E Mushoku Tensei S02E02",
+        ),
+        ("Mushoku Tensei S02/S02E03.mkv", "E Mushoku Tensei S02E03"),
+        (
+            "Mushoku Tensei 2nd Season/S02E04.mkv",
+            "E Mushoku Tensei S02E04",
+        ),
+        (
+            "Mushoku Tensei (2021) Season 2/S02E05.mkv",
+            "E Mushoku Tensei (2021) S02E05",
+        ),
+        ("Re.Zero.Season.2/Re.Zero.S02E06.mkv", "E Re Zero S02E06"),
+        ("Show Series 3/S03E01.mkv", "E Show S03E01"),
+        ("Season 2/S02E01.mkv", "U S02E01"),
+        // dots and underscores
+        (
+            "Show.Name.S01E02.1080p.WEB-DL.x264-GRP.mkv",
+            "E Show Name S01E02",
+        ),
+        ("Show_Name_S01E02_720p.mkv", "E Show Name S01E02"),
+        (
+            "Show.Name.S01E02.The.Title.720p.HDTV.x264-GRP.mkv",
+            "E Show Name S01E02 | The Title",
+        ),
+        (
+            "Show_Name - S01E02 - Some_Title.mkv",
+            "E Show Name S01E02 | Some Title",
+        ),
+        ("Mr. Robot S01E01.mkv", "E Mr. Robot S01E01"),
+        ("Mr.Robot.S01E01.1080p.mkv", "E Mr Robot S01E01"),
+        ("The.Office.US.S02E03.720p.mkv", "E The Office US S02E03"),
+        (
+            "Dr. Stone - S01E01 - Stone World.mkv",
+            "E Dr. Stone S01E01 | Stone World",
+        ),
+        // scene
+        (
+            "The.Mandalorian.S02E08.Chapter.16.The.Rescue.1080p.DSNP.WEB-DL.DDP5.1.Atmos.H.264-GRP.mkv",
+            "E The Mandalorian S02E08 | Chapter 16 The Rescue",
+        ),
+        (
+            "Game.of.Thrones.S08E06.The.Iron.Throne.2160p.WEB-DL.mkv",
+            "E Game of Thrones S08E06 | The Iron Throne",
+        ),
+        (
+            "Show.2019.S01E01.1080p.BluRay.x265.10bit-GRP.mkv",
+            "E Show (2019) S01E01",
+        ),
+        (
+            "Show (2019) S01E01 REPACK 1080p.mkv",
+            "E Show (2019) S01E01",
+        ),
+        ("show.name.1x02.hdtv.avi", "E show name S01E02"),
+        ("Show Name 2x14 - Title.mkv", "E Show Name S02E14 | Title"),
+        ("Show.S01E01E02.720p.mkv", "E Show S01E01-E02"),
+        (
+            "Show - S01E01-E03 - Triple.mkv",
+            "E Show S01E01-E03 | Triple",
+        ),
+        ("Show S01E07 [1080p HEVC].mkv", "E Show S01E07"),
+        ("Show.S00E01.Special.720p.mkv", "E Show S00E01 | Special"),
+        // Sonarr
+        (
+            "Lost (2004)/Season 01/Lost (2004) - S01E02 - Pilot (2).mkv",
+            "E Lost (2004) S01E02 | Pilot (2)",
+        ),
+        (
+            "Breaking Bad (2008) [tvdbid-81189]/Season 02/Breaking Bad - S02E03 - Bit by a Dead Bee WEBDL-1080p.mkv",
+            "E Breaking Bad (2008) S02E03 | Bit by a Dead Bee",
+        ),
+        (
+            "Show/Season 01/Show - S01E01 - Title [WEBDL-1080p][AAC 2.0][x264]-GRP.mkv",
+            "E Show S01E01 | Title",
+        ),
+        (
+            "Show/Season 01/Show - S01E01 - Title Bluray-1080p Proper.mkv",
+            "E Show S01E01 | Title",
+        ),
+        (
+            "Show/Specials/Show - S00E02 - Behind.mkv",
+            "E Show S00E02 | Behind",
+        ),
+        ("Show/Season 3/04 - Four.mkv", "E Show S03E04 | Four"),
+        ("Show/Season 3/04.mkv", "E Show S03E04"),
+        ("Show/Season 3/E05 [1080p].mkv", "E Show S03E05"),
+        // junk episode titles fall back (None -> "Episode N" in the view)
+        ("Show - S01E03 [1080p].mkv", "E Show S01E03"),
+        ("Show - S01E03 - [1080p].mkv", "E Show S01E03"),
+        ("Show - S01E03 - [.mkv", "E Show S01E03"),
+        ("Show - S01E03 - ] (.mkv", "E Show S01E03"),
+        ("Show - S01E03 - 1080p.mkv", "E Show S01E03"),
+        ("Show - S01E03 - x265.mkv", "E Show S01E03"),
+        (
+            "[FrixySubs] Mushoku Tensei - S01E03 [.mkv",
+            "E Mushoku Tensei S01E03",
+        ),
+        // movies
+        ("Heat (1995).mkv", "M Heat (1995)"),
+        (
+            "The.Matrix.1999.1080p.BluRay.x264-GRP.mkv",
+            "M The Matrix (1999)",
+        ),
+        (
+            "[Group] Movie Name (2019) [1080p].mkv",
+            "M Movie Name (2019)",
+        ),
+        (
+            "[Group] Movie Name [BD 1080p HEVC x265 10bit] [Dual-Audio] [ABCD1234].mkv",
+            "U Movie Name",
+        ),
+        (
+            "[Group] Movie Name (2019) [BD 1080p HEVC x265 10bit] [Dual-Audio] [ABCD1234].mkv",
+            "M Movie Name (2019)",
+        ),
+        ("[REC] (2007).mkv", "M [REC] (2007)"),
+        ("[REC] (2007) [1080p].mkv", "M [REC] (2007)"),
+        ("[REC]/[REC] (2007).mkv", "M [REC] (2007)"),
+        (
+            "(500) Days of Summer (2009).mkv",
+            "M (500) Days of Summer (2009)",
+        ),
+        (
+            "(500) Days of Summer (2009) 1080p BluRay.mkv",
+            "M (500) Days of Summer (2009)",
+        ),
+        ("[Group] Your Name (2016) [BD].mkv", "M Your Name (2016)"),
+        (
+            "Your.Name.2016.JAPANESE.1080p.BluRay.x264.mkv",
+            "M Your Name (2016)",
+        ),
+        (
+            "Spirited Away (2001) [Dual Audio] [1080p].mkv",
+            "M Spirited Away (2001)",
+        ),
+        (
+            "Spirited Away (2001) {tmdb-129}.mkv",
+            "M Spirited Away (2001)",
+        ),
+        ("Alien (1979)/movie.mkv", "M Alien (1979)"),
+        ("Alien (1979)/[Group] movie [1080p].mkv", "M Alien (1979)"),
+        (
+            "Blade Runner 2049 (2017) 2160p.mkv",
+            "M Blade Runner 2049 (2017)",
+        ),
+        ("2012 (2009).mp4", "M 2012 (2009)"),
+        (
+            "Movie Name (2019) [WEBDL-1080p][EAC3 5.1][h264]-GRP.mkv",
+            "M Movie Name (2019)",
+        ),
+        (
+            "Movie.Name.2019.REMUX.2160p.HDR10.mkv",
+            "M Movie Name (2019)",
+        ),
+        ("Movie.Name.(2019).1080p.mkv", "M Movie Name (2019)"),
+        ("Movie_Name_(2019)_720p.mkv", "M Movie Name (2019)"),
+        ("Movie Name [2019].mkv", "M Movie Name (2019)"),
+        (
+            "Movie Name (2019)/Movie Name (2019) - 1080p.mkv",
+            "M Movie Name (2019)",
+        ),
+        ("Mr. Nobody (2009).mkv", "M Mr. Nobody (2009)"),
+        ("Se7en (1995) 1080p.mkv", "M Se7en (1995)"),
+        ("WALL-E (2008) 1080p.mkv", "M WALL-E (2008)"),
+        (
+            "Spider-Man - Into the Spider-Verse (2018).mkv",
+            "M Spider-Man - Into the Spider-Verse (2018)",
+        ),
+        ("Movie Name (2019) Part 2.mkv", "M Movie Name (2019)"),
+        // unmatched / odd
+        ("random clip.mp4", "U random clip"),
+        ("[.mkv", "U ["),
+        ("[1080p].mkv", "U [1080p]"),
+        ("Folder Name/[1080p].mkv", "U Folder Name"),
+        ("Folder Name (2000)/[.mkv", "M Folder Name (2000)"),
+        ("[Group] [.mkv", "U [Group]"),
+        ("0 + 2 = 1.mkv", "U 0 + 2 = 1"),
+        ("[Group] 0 + 2 = 1 [1080p].mkv", "U 0 + 2 = 1"),
+        ("0 + 2 = 1 (2020).mkv", "M 0 + 2 = 1 (2020)"),
+        ("Re꞉Zero.mkv", "U Re꞉Zero"),
+        ("Clip 1920x1080 (2020).mkv", "M Clip 1920x1080 (2020)"),
+        ("Concerts/clip.mp4", "U clip"),
+        // tags, ids and years
+        ("Dune {tmdb-438631}.mkv", "M Dune"),
+        ("Arrival [imdbid-tt2543164] (2016).mkv", "M Arrival (2016)"),
+        (
+            "Show [tvdbid-1234]/Season 01/Show - S01E01.mkv",
+            "E Show S01E01",
+        ),
+        (
+            "[Group] Show (2020) - S01E01 [1080p].mkv",
+            "E Show (2020) S01E01",
+        ),
+        ("Show - S01E01 [1080p][HEVC].mkv", "E Show S01E01"),
+    ];
+
+    #[test]
+    fn name_cleanup_table() {
+        assert!(CASES.len() >= 100, "{}", CASES.len());
+        let bad: Vec<String> = CASES
+            .iter()
+            .filter_map(|(p, want)| {
+                let got = show(&parse(Path::new(p), Media::Video));
+                (got != *want).then(|| format!("{p}\n   want {want}\n   got  {got}"))
+            })
+            .collect();
+        assert!(
+            bad.is_empty(),
+            "{} of {}:\n{}",
+            bad.len(),
+            CASES.len(),
+            bad.join("\n")
+        );
+    }
+
+    #[test]
+    fn group_prefix_does_not_split_a_series() {
+        let a = parse(
+            Path::new("[Breeze] Mushoku Tensei/[Breeze] Mushoku Tensei - S01E03 [1080p].mkv"),
+            Media::Video,
+        );
+        let b = parse(
+            Path::new("Mushoku Tensei/Mushoku Tensei - S01E04.mkv"),
+            Media::Video,
+        );
+        let (Parsed::Episode { show: x, .. }, Parsed::Episode { show: y, .. }) = (a, b) else {
+            panic!()
+        };
+        assert_eq!(x, y);
+    }
+
+    #[test]
+    fn titles_are_never_a_lone_bracket() {
+        for p in [
+            "[.mkv",
+            "Show - S01E01 - [.mkv",
+            "[Group] [.mkv",
+            "[[[.mkv",
+            "] [.mkv",
+            "( [.mkv",
+        ] {
+            {
+                match parse(Path::new(p), Media::Video) {
+                    Parsed::Movie { title, .. } | Parsed::Unmatched { title } => {
+                        assert!(!title.is_empty(), "{p}");
+                    }
+                    Parsed::Episode { title, .. } => {
+                        assert!(
+                            title.is_none_or(|t| t.chars().any(char::is_alphanumeric)),
+                            "{p}"
+                        )
+                    }
+                    Parsed::Track { .. } => {}
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn spellings_to_try() {
+        let v = name_variants("Mushoku Tensei Season 2");
+        assert_eq!(v[0], "Mushoku Tensei Season 2");
+        assert!(v.contains(&"Mushoku Tensei".to_string()), "{v:?}");
+        let v = name_variants("Overlord IV");
+        assert!(
+            v.contains(&"Overlord 4".to_string()) && v.contains(&"Overlord".to_string()),
+            "{v:?}"
+        );
+        let v = name_variants("Re:Zero 2");
+        assert!(v.contains(&"Re:Zero II".to_string()), "{v:?}");
+        assert!(v.contains(&"Re".to_string()), "{v:?}");
+        let v = name_variants("Yuusha Ou Wo Koroshita");
+        assert!(v.contains(&"yusha o o koroshita".to_string()), "{v:?}");
+        let v = name_variants("Shingeki no Kyojin Part 2");
+        assert!(v.contains(&"Shingeki no Kyojin".to_string()), "{v:?}");
+        let v = name_variants("Oshi no Ko");
+        assert_eq!(v, ["Oshi no Ko"]);
+        assert_eq!(name_variants("Heat"), ["Heat"]);
     }
 }

@@ -4,6 +4,9 @@ All notable changes to the desktop app (`nocturne`, tags `app-vX.Y.Z`) are docum
 
 ## [Unreleased]
 
+### Fixed
+- Local folders: release-tag and fansub names are cleaned (`[Group]` prefixes, `[1080p]` / `[BD]` / `[HEVC x265 10bit]` / hash tags, `Season N` suffixes), so `[Breeze] Mushoku Tensei` and `Mushoku Tensei` are one series, an episode title is never just `[`, and `Show - 03` numbering is read as an episode. A folder that could only be read in part (a network share that dropped) no longer marks its files missing. An index written by an older version is parsed again by the next scan.
+
 ## [0.7.6] - 2026-11-30
 
 The desktop app can now take all of its media from a NOCTURNE server, and is released on its own from this version on.

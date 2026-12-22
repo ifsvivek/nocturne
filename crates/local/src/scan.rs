@@ -45,6 +45,8 @@ pub struct ScanReport {
     pub warnings: Vec<String>,
     pub unavailable_roots: Vec<PathBuf>,
     pub cancelled: bool,
+    /// A folder that held indexed files could not be read (a network share that hiccuped): those files were not seen, so they were not marked missing. A folder that never held any (a `lost+found` you may not enter) does not count.
+    pub partial: bool,
 }
 
 fn classify(path: &Path) -> Option<Media> {
@@ -234,6 +236,8 @@ struct Walk {
     /// root index -> readable
     root_ok: Vec<bool>,
     root_dev: Vec<Option<u64>>,
+    /// Folders below a root that could not be listed (all or in part).
+    unreadable: Vec<PathBuf>,
 }
 
 fn walk(
@@ -247,6 +251,7 @@ fn walk(
         dirs: vec![],
         root_ok: vec![false; roots.len()],
         root_dev: vec![None; roots.len()],
+        unreadable: vec![],
     };
     let mut visited: HashSet<(u64, u64)> = HashSet::new();
     for (ri, root) in roots.iter().enumerate() {
@@ -269,6 +274,7 @@ fn walk(
                 Ok(rd) => rd,
                 Err(e) => {
                     warnings.push(format!("{}: {e}", dir.display()));
+                    w.unreadable.push(dir.clone());
                     continue;
                 }
             };
@@ -276,7 +282,10 @@ fn walk(
             for e in rd {
                 match e {
                     Ok(e) => entries.push(e),
-                    Err(e) => warnings.push(format!("{}: {e}", dir.display())),
+                    Err(e) => {
+                        warnings.push(format!("{}: {e}", dir.display()));
+                        w.unreadable.push(dir.clone());
+                    }
                 }
             }
             let name_of = |e: &fs::DirEntry| e.file_name().to_string_lossy().into_owned();
@@ -450,6 +459,7 @@ pub(crate) fn scan(
 ) -> ScanReport {
     let mut rep = ScanReport::default();
     let mut w = walk(roots, cancel, progress, &mut rep.warnings);
+    let reparse = index.parse_rev < naming::RULES_REV;
     if cancel.load(Ordering::Relaxed) {
         rep.cancelled = true;
         return rep;
@@ -519,7 +529,11 @@ pub(crate) fn scan(
         it.unavailable = false;
         let same =
             it.size == f.size && it.mtime_ns == f.mtime_ns && it.ino == f.ino && it.dev == f.dev;
-        if same {
+        if same && reparse {
+            parse_item(it, &roots[f.root]);
+            apply_sidecars(it, &w.dirs[f.dir], &mut rep.warnings);
+            rep.updated += 1;
+        } else if same {
             rep.unchanged += 1;
         } else {
             (it.size, it.mtime_ns, it.dev, it.ino) = (f.size, f.mtime_ns, f.dev, f.ino);
@@ -532,7 +546,7 @@ pub(crate) fn scan(
             rep.updated += 1;
         }
         let (nfo_path, art) = sidecars(&it.path, &w.dirs[f.dir], &it.parsed);
-        if !same || side_sig(&nfo_path, &art) != it.side_sig {
+        if (!same || side_sig(&nfo_path, &art) != it.side_sig) && !(same && reparse) {
             apply_sidecars(it, &w.dirs[f.dir], &mut rep.warnings);
         }
     }
@@ -578,6 +592,14 @@ pub(crate) fn scan(
         parse_item(item, &roots[f.root]);
         apply_sidecars(item, &w.dirs[f.dir], &mut rep.warnings);
     }
+    // Files below a folder that could not be listed were not seen: they are not missing.
+    let hidden = |i: usize| {
+        w.unreadable
+            .iter()
+            .any(|d| index.items[i].path.starts_with(d))
+    };
+    rep.partial = vanished.iter().any(|&i| hidden(i));
+    vanished.retain(|&i| !hidden(i));
     for i in vanished {
         let it = &mut index.items[i];
         if it.missing_since.is_none() {
@@ -597,8 +619,52 @@ pub(crate) fn scan(
         kept.into_iter()
             .filter(|s| !scanned.iter().any(|r| s.dir.starts_with(r))),
     );
+    if rep.unavailable_roots.is_empty() && !rep.partial {
+        index.parse_rev = naming::RULES_REV;
+    }
     progress(Progress { done: total, total });
     rep
+}
+
+/// A cheap fingerprint of a folder tree: the names and modification times of its directories only (no file is listed beyond what `read_dir` returns, none is opened). A folder gets a new time when an entry is added, removed or renamed in it, so the fingerprint changes when a title is added or removed. `None` when the root cannot be read.
+pub fn tree_signature(root: &Path) -> Option<u64> {
+    let m = fs::metadata(root).ok().filter(|m| m.is_dir())?;
+    let mut h = 0xcbf29ce484222325u64;
+    let mut visited: HashSet<(u64, u64)> = HashSet::new();
+    visited.insert(ident::dir(root, &m));
+    let mut stack = vec![(root.to_path_buf(), m)];
+    let mut dirs = vec![];
+    while let Some((dir, m)) = stack.pop() {
+        let rel = dir.strip_prefix(root).unwrap_or(&dir);
+        let (s, ns) = ident::mtime(&m);
+        dirs.push((rel.to_path_buf(), s, ns));
+        let rd = match fs::read_dir(&dir) {
+            Ok(rd) => rd,
+            // A folder we may not enter is part of the fingerprint as it is; only an unreadable root has none.
+            Err(_) if dir != root => continue,
+            Err(_) => return None,
+        };
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let p = e.path();
+            if name.starts_with('.') || naming::is_extras_dir(&name) {
+                continue;
+            }
+            if let Ok(m) = fs::metadata(&p)
+                && m.is_dir()
+                && visited.insert(ident::dir(&p, &m))
+            {
+                stack.push((p, m));
+            }
+        }
+    }
+    dirs.sort();
+    for (p, s, ns) in dirs {
+        fnv(&mut h, p.as_os_str().as_encoded_bytes());
+        fnv(&mut h, &s.to_le_bytes());
+        fnv(&mut h, &ns.to_le_bytes());
+    }
+    Some(h)
 }
 
 #[cfg(test)]
