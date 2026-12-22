@@ -369,7 +369,8 @@ pub async fn merge_into(st: &State, q: &Query, tok: Option<&str>, v: &mut Value)
 pub async fn delete_item(St(st): St<State>, Path(p): Path<HashMap<String, String>>) -> Response {
     let raw = p.get("itemId").map_or("", String::as_str);
     let Some((kind, l)) = lookup(&st, raw) else {
-        return deny("The gateway deletes only playlists and collections");
+        // 404, not 403: the gateway has nothing of that id to delete (media is never deleted through it).
+        return not_found();
     };
     if kind == Kind::Collection && !may_edit_collections() {
         return deny("Not allowed to edit collections");

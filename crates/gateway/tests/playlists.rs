@@ -285,7 +285,7 @@ async fn playlists_and_collections() {
     let (s, _) = gw
         .call("DELETE", &bob, &format!("/Items/{pid}"), None)
         .await;
-    assert_eq!(s, 403);
+    assert_eq!(s, 404, "not bob's playlist");
     let (_, v) = gw
         .call(
             "GET",
@@ -388,7 +388,7 @@ async fn playlists_and_collections() {
     let (s, _) = gw2
         .call("DELETE", &alice2, &format!("/Items/{}", m[0]), None)
         .await;
-    assert_eq!(s, 403);
+    assert_eq!(s, 404, "media is never deleted");
     for id in [&pid, &cid] {
         let (s, _) = gw2
             .call("DELETE", &alice2, &format!("/Items/{id}"), None)
