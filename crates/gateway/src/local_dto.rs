@@ -633,8 +633,7 @@ fn file_dto(e: &Env, v: &View, full: bool) -> Value {
         };
         let maze = nfo.extra_ids.get("tvmaze");
         m.insert("ExternalUrls".into(), extra::external_urls(kind, ids, maze));
-        // The index keeps no chapters.
-        m.insert("Chapters".into(), json!([]));
+        chapters_and_trickplay(&mut m, lib, v, &member);
     }
     if v.media == nocturne_local::Media::Video {
         track_fields(&mut m, &tracks, full);
@@ -644,6 +643,86 @@ fn file_dto(e: &Env, v: &View, full: bool) -> Value {
 
 fn ticks(secs: f64) -> i64 {
     (secs * TICKS as f64) as i64
+}
+
+/// `Chapters` (names, starts and, where the server cut one, a picture) and the `Trickplay` manifest of the finished sheet sets.
+fn chapters_and_trickplay(m: &mut Map<String, Value>, lib: &Library, v: &View, member: &str) {
+    let chapters = lib.probe_of(v.id).and_then(|p| p.chapters.as_ref());
+    if let Some(cs) = chapters.filter(|c| !c.is_empty()) {
+        let list: Vec<Value> = cs
+            .iter()
+            .enumerate()
+            .map(|(i, c)| {
+                let mut o = json!({
+                    "Name": c.title,
+                    "StartPositionTicks": (c.start_secs * TICKS as f64) as i64,
+                    "ImageDateModified": iso(v.added),
+                });
+                let stamp = lib.chapter_image(v.id, i).and_then(|p| {
+                    let t = std::fs::metadata(p).and_then(|m| m.modified()).ok()?;
+                    t.duration_since(std::time::UNIX_EPOCH)
+                        .ok()
+                        .map(|d| d.as_secs())
+                });
+                if let Some(t) = stamp {
+                    o["ImageTag"] = format!("{t:x}").into();
+                    o["ImageDateModified"] = iso(t).into();
+                }
+                o
+            })
+            .collect();
+        m.insert("Chapters".into(), list.into());
+    }
+    let sets = lib.trickplay_sets(v.id);
+    if !sets.is_empty() {
+        let by_width: Map<String, Value> = sets
+            .iter()
+            .map(|(w, i)| {
+                (
+                    w.to_string(),
+                    json!({
+                        "Width": i.width, "Height": i.height, "TileWidth": i.tile_width,
+                        "TileHeight": i.tile_height, "ThumbnailCount": i.thumbnail_count,
+                        "Interval": i.interval, "Bandwidth": i.bandwidth,
+                    }),
+                )
+            })
+            .collect();
+        m.insert("Trickplay".into(), json!({ member: by_width }));
+    }
+}
+
+/// Jellyfin `MediaStreams` from the index's ffprobe result (empty when the file was never probed).
+fn streams(p: Option<&nocturne_local::Probe>) -> Value {
+    let Some(p) = p else { return json!([]) };
+    Value::Array(
+        p.streams
+            .iter()
+            .enumerate()
+            .filter_map(|(i, s)| {
+                let kind = match s.kind.as_str() {
+                    "video" => "Video",
+                    "audio" => "Audio",
+                    "subtitle" => "Subtitle",
+                    _ => return None,
+                };
+                let mut v =
+                    json!({"Index": i, "Type": kind, "IsExternal": false, "IsDefault": false});
+                for (k, x) in [
+                    ("Codec", s.codec.clone().map(Value::from)),
+                    ("Language", s.language.clone().map(Value::from)),
+                    ("Width", s.width.map(Value::from)),
+                    ("Height", s.height.map(Value::from)),
+                    ("Channels", s.channels.map(Value::from)),
+                ] {
+                    if let Some(x) = x {
+                        v[k] = x;
+                    }
+                }
+                Some(v)
+            })
+            .collect(),
+    )
 }
 
 /// Size, shape and subtitles from the tracks. `sure`: the tracks include sidecar files, so "no subtitles" is known.
@@ -1300,6 +1379,9 @@ pub fn image_path(lib: &Library, member: &str, kind: &str, index: usize) -> Opti
         _ => None,
     };
     match parse_member(member)? {
+        Target::File(_, lid) if kind.eq_ignore_ascii_case("chapter") => {
+            lib.chapter_image(lid, index)
+        }
         Target::File(_, lid) => lib.art(lid).and_then(|a| pick(&a)),
         Target::Series(_, show) => {
             let cache = cache();

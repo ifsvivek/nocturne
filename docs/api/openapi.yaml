@@ -1264,6 +1264,8 @@ components:
             generate_thumbnails: {type: boolean, default: true, description: "Cut a frame with ffmpeg (nice 19, idle I/O, one file at a time by default) from videos with no picture of their own: episode thumbnails and movie or show backdrops. Uses CPU."}
             thumbnail_jobs: {type: integer, minimum: 1, default: 1}
             thumbnail_budget_mb: {type: integer, minimum: 0, default: 2048, description: "0 = no limit"}
+            trickplay: {type: boolean, default: false, description: "Cut trickplay sheets (a frame every 10 s, 320 px, 10 x 10 per sheet) with ffmpeg (nice 19, idle I/O, one file at a time) for scrub previews. Uses a lot of CPU and disk."}
+            trickplay_budget_mb: {type: integer, minimum: 0, default: 4096, description: "0 = no limit"}
         downloads:
           type: object
           properties:
@@ -1582,7 +1584,7 @@ components:
         guid: {type: string}
         info_hash: {type: [string, "null"]}
         reason: {type: string}
-    Job: {type: string, enum: [rss_sync, missing_search, upgrade_search, refresh_metadata, library_scan, generate_thumbnails]}
+    Job: {type: string, enum: [rss_sync, missing_search, upgrade_search, refresh_metadata, library_scan, generate_thumbnails, generate_trickplay]}
     JobInfo:
       type: object
       properties:
@@ -1590,7 +1592,7 @@ components:
         last_run: {type: [integer, "null"]}
         next_run: {type: integer}
         running: {type: boolean}
-        progress: {type: [array, "null"], items: {type: integer}, minItems: 2, maxItems: 2, description: "[done, total] while generate_thumbnails runs; also module events (module library, kind thumbnails, data {done, total})"}
+        progress: {type: [array, "null"], items: {type: integer}, minItems: 2, maxItems: 2, description: "[done, total] while generate_thumbnails or generate_trickplay runs; also module events (module library, kind thumbnails, data {done, total})"}
     Limits:
       type: object
       properties: {down_bps: {type: [integer, "null"]}, up_bps: {type: [integer, "null"]}}

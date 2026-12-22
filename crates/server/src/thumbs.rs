@@ -81,7 +81,7 @@ pub fn offsets(runtime: f64) -> Vec<f64> {
 }
 
 /// An ffmpeg or ffprobe at the lowest CPU and disk priority, killed when dropped.
-fn tool(name: &str) -> tokio::process::Command {
+pub(crate) fn tool(name: &str) -> tokio::process::Command {
     let mut c = tokio::process::Command::new(name);
     c.stdin(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -107,6 +107,11 @@ pub async fn ffmpeg_available() -> bool {
 }
 
 async fn ffmpeg(args: &[&str]) -> Res<Vec<u8>> {
+    ffmpeg_for(args, RUN_TIMEOUT).await
+}
+
+/// [`ffmpeg`] with its own time limit (a trickplay run reads the whole file).
+pub(crate) async fn ffmpeg_for(args: &[&str], limit: Duration) -> Res<Vec<u8>> {
     let mut c = tool("ffmpeg");
     c.args([
         "-nostdin",
@@ -117,7 +122,7 @@ async fn ffmpeg(args: &[&str]) -> Res<Vec<u8>> {
         "1",
     ])
     .args(args);
-    match tokio::time::timeout(RUN_TIMEOUT, c.output()).await {
+    match tokio::time::timeout(limit, c.output()).await {
         Ok(Ok(o)) if o.status.success() => Ok(o.stdout),
         Ok(Ok(_)) => Err("ffmpeg could not read the frame".into()),
         Ok(Err(e)) => Err(format!("ffmpeg: {e}")),

@@ -1061,7 +1061,11 @@ fn job_name(j: Job) -> (&'static str, &'static str) {
         ),
         Job::GenerateThumbnails => (
             "Generate thumbnails",
-            "Cuts a frame from videos that have no picture: episode thumbnails and backdrops (uses CPU at the lowest priority).",
+            "Cuts a frame from videos that have no picture: episode thumbnails and backdrops, and a picture for every chapter (uses CPU at the lowest priority).",
+        ),
+        Job::GenerateTrickplay => (
+            "Generate trickplay",
+            "Cuts scrub preview sheets from videos, one file at a time at the lowest priority. Off unless trickplay is switched on in Settings (uses a lot of CPU and disk).",
         ),
     }
 }

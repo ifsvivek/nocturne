@@ -573,7 +573,13 @@ impl Player {
                 }
             },
             Msg::Item(epoch, r) if epoch == self.epoch => self.on_play_item(r),
-            Msg::Segs(epoch, raw) if epoch == self.epoch => self.segs = pl::segments(&raw),
+            Msg::Segs(epoch, raw) if epoch == self.epoch => {
+                // A server without segments must not wipe the ones read from the chapter names.
+                let s = pl::segments(&raw);
+                if !s.is_empty() {
+                    self.segs = s;
+                }
+            }
             Msg::Art(epoch, b, l) if epoch == self.epoch => (self.backdrop, self.logo) = (b, l),
             Msg::Poster(epoch, b) if epoch == self.epoch => {
                 self.art_url = b
@@ -1214,6 +1220,11 @@ impl Player {
             .prop("chapter-list")
             .map(|v| video::parse_chapters(&v))
             .unwrap_or_default();
+        if self.segs.is_empty()
+            && let Some(d) = self.dur()
+        {
+            self.segs = pl::chapter_segments(&self.chapters, d);
+        }
         if let Some(s) = self
             .play_item
             .as_ref()

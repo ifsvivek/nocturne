@@ -17,10 +17,20 @@ pub struct StreamInfo {
     pub language: Option<String>,
 }
 
+/// A chapter mark of the container.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Chapter {
+    pub title: String,
+    pub start_secs: f64,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Probe {
     pub runtime_secs: Option<f64>,
     pub streams: Vec<StreamInfo>,
+    /// `None` for a probe made before chapters were read: `probe_missing` reads those again.
+    #[serde(default)]
+    pub chapters: Option<Vec<Chapter>>,
 }
 
 pub fn available() -> bool {
@@ -42,6 +52,7 @@ pub fn probe(path: &Path) -> Option<Probe> {
             "json",
             "-show_format",
             "-show_streams",
+            "-show_chapters",
         ])
         .arg("--")
         .arg(path)
@@ -72,9 +83,23 @@ pub fn parse(json: &str) -> Option<Probe> {
             language: s["tags"]["language"].as_str().map(Into::into),
         })
         .collect();
+    let chapters = v["chapters"]
+        .as_array()
+        .unwrap_or(&vec![])
+        .iter()
+        .enumerate()
+        .filter_map(|(i, c)| {
+            let start_secs: f64 = c["start_time"].as_str()?.parse().ok()?;
+            let title = c["tags"]["title"]
+                .as_str()
+                .map_or_else(|| format!("Chapter {}", i + 1), Into::into);
+            Some(Chapter { title, start_secs })
+        })
+        .collect();
     Some(Probe {
         runtime_secs,
         streams,
+        chapters: Some(chapters),
     })
 }
 
@@ -91,5 +116,19 @@ mod tests {
         assert_eq!(p.runtime_secs, Some(5400.5));
         assert_eq!(p.streams.len(), 2);
         assert_eq!(p.streams[1].language.as_deref(), Some("eng"));
+        assert_eq!(p.chapters, Some(vec![]), "probed, no chapters");
+    }
+
+    #[test]
+    fn parses_chapters() {
+        let p = super::parse(
+            r#"{"streams":[],"format":{"duration":"100"},"chapters":[
+            {"id":0,"start_time":"0.000000","end_time":"30.0","tags":{"title":"Intro"}},
+            {"id":1,"start_time":"30.000000","end_time":"100.0"}]}"#,
+        )
+        .unwrap();
+        let c = p.chapters.unwrap();
+        assert_eq!((c[0].title.as_str(), c[0].start_secs), ("Intro", 0.0));
+        assert_eq!((c[1].title.as_str(), c[1].start_secs), ("Chapter 2", 30.0));
     }
 }
