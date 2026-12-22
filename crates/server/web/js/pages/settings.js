@@ -1,5 +1,5 @@
 import { h, clear, field, select, sw, act, table, when, confirm, toast } from "../ui.js";
-import { get, put, del } from "../api.js";
+import { get, put, del, post, getOr } from "../api.js";
 import { moduleBadge } from "../modules.js";
 
 const MODULES = {
@@ -42,6 +42,32 @@ function accountSection() {
   }
   loadSessions().catch((e) => clear(sessions, h("p.danger-text", e.message)));
   return h("section.card.stack", h("h3", "Account"), form, h("h3", "Signed-in sessions"), sessions);
+}
+
+// The TMDB key: write-only (the server never returns it), tested against TMDB before it is saved.
+async function metadataSection(view) {
+  const st = await getOr("/library/metadata", null);
+  if (!st) return null;
+  const key = h("input", { type: "password", name: "tmdb_key", autocomplete: "off", spellcheck: "false", placeholder: st.tmdb_configured ? "A key is saved (type a new one to replace it)" : "Paste your TMDB API key" });
+  const test = h("button.btn", { type: "button" }, "Test");
+  const save = h("button.btn.primary", { type: "button" }, "Save");
+  const remove = h("button.btn.danger", { type: "button", hidden: !st.tmdb_configured }, "Remove key");
+  test.addEventListener("click", () => act(test, () => post("/library/metadata/test", key.value.trim() ? { tmdb_key: key.value.trim() } : {}), "TMDB accepted the key"));
+  save.addEventListener("click", () => {
+    if (!key.value.trim()) { toast("Paste a key first.", true); return; }
+    act(save, async () => { await put("/library/metadata", { tmdb_key: key.value.trim() }); view.navigate("/settings", true); }, "Key saved: the libraries are being scanned for artwork");
+  });
+  remove.addEventListener("click", async () => {
+    if (!(await confirm("Remove the TMDB key", "Movies without artwork of their own will show a placeholder again.", "Remove"))) return;
+    await act(remove, () => put("/library/metadata", { tmdb_key: "" }), "Key removed");
+    view.navigate("/settings", true);
+  });
+  return h("section.card.stack#metadata", h("h3", "Metadata"),
+    h("p.muted", "Posters, backdrops and details for movies come from TMDB, which needs your own free key: create an account at themoviedb.org, then Settings > API. Shows work without a key (TVmaze). The key is kept in the system keyring and never shown again."),
+    h("p", h("strong", "TMDB key: "), st.tmdb_configured ? "set" : "not set"),
+    h("div.form-grid", h("div.full", field("API key or read access token", key))),
+    h("div.row", test, save, remove),
+    h("p.note", "This product uses the TMDB API but is not endorsed or certified by TMDB."));
 }
 
 export async function render(view) {
@@ -125,6 +151,6 @@ export async function render(view) {
     h("p.note", "Port, interface and these switches restart the torrent engine when saved; limits apply at once.")),
   h("section.card.stack", h("h3", "Requests"), auto));
 
-  clear(view.body, form, h("p"), accountSection(),
+  clear(view.body, form, h("p"), await metadataSection(view), accountSection(),
     h("p.faint", `NOCTURNE server ${status.version}`));
 }
