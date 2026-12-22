@@ -34,6 +34,7 @@ pub mod jsonbody;
 pub mod limits;
 pub mod lists;
 pub mod local_dto;
+pub mod local_people;
 pub mod log;
 pub mod misc;
 pub mod misc2;

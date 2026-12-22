@@ -3,16 +3,18 @@
 //!
 //! The index is the app's `$XDG_DATA_HOME/nocturne/local/<source id>/`, or the directory the source names (`UpKind::Local::index`: the server's own index of a library it scanned).
 //!
-//! Member ids (the id map's `Member::id` for source `"local"`): `<src>:<local id>` for a file, `series:<src>:<show>`, `season:<src>:<show>:<n>`, `view:<src>:<movies|shows|music>`, `person:<src>:<photo file name>` (a cast member's picture).
+//! Member ids (the id map's `Member::id` for source `"local"`): `<src>:<local id>` for a file, `series:<src>:<show>`, `season:<src>:<show>:<n>`, `view:<src>:<movies|shows|music>`, `person:<src>:<photo file name>` (a cast member's downloaded picture), `cast|genre|studio:<src>:<name>` and `boxset:<src>:<name>` (the `<set>` of `.nfo` files).
 use crate::idmap::{Gid, IdMap, Member, key_local};
+use crate::local_people as extra;
 use crate::rewrite::Aliases;
 use crate::state::State;
 use nocturne_core::source::SourceId;
-use nocturne_local::{Kind, Library, LibraryKind, LocalId, Series, View, fold};
+use nocturne_local::{Kind, Library, LibraryKind, LocalId, Meta, Series, View, fold};
 use serde_json::{Map, Value, json};
-use std::collections::HashMap;
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::SystemTime;
 
 /// The id-map source key of every local source.
@@ -22,6 +24,104 @@ const TICKS: i64 = 10_000_000;
 struct Loaded {
     stamp: Option<SystemTime>,
     lib: Library,
+    cache: Arc<Cache>,
+}
+
+/// What is worth remembering about one opened library: these walk every item of it. Dropped with the library when it is reopened.
+#[derive(Default)]
+struct Cache {
+    series: OnceLock<(Vec<Series>, HashMap<String, usize>)>,
+    sets: OnceLock<Vec<BoxSet>>,
+    /// `season.nfo` by folded show name and season.
+    seasons: Mutex<HashMap<(String, u32), Arc<Meta>>>,
+    photos: Mutex<HashMap<String, Option<PathBuf>>>,
+}
+
+thread_local! {
+    /// The cache of the library [`with_lib`] is running on (its callers' closures only see the library).
+    static CURRENT: RefCell<Option<Arc<Cache>>> = const { RefCell::new(None) };
+}
+
+fn cache() -> Arc<Cache> {
+    CURRENT.with_borrow(Clone::clone).unwrap_or_default()
+}
+
+/// A movie collection: the `<set>` two or more movies name.
+struct BoxSet {
+    name: String,
+    overview: Option<String>,
+    movies: Vec<LocalId>,
+}
+
+/// A library, its cache and the ids to build with.
+struct Env<'a> {
+    lib: &'a Library,
+    c: &'a Ctx<'a>,
+    cache: Arc<Cache>,
+}
+
+impl<'a> Env<'a> {
+    fn new(lib: &'a Library, c: &'a Ctx<'a>) -> Self {
+        let cache = cache();
+        Self { lib, c, cache }
+    }
+
+    fn show(&self, show: &str) -> Option<&Series> {
+        self.cache.show(self.lib, show)
+    }
+
+    /// `season.nfo`. Walks the library the first time: only for the seasons of one show.
+    fn season_nfo(&self, show: &str, n: u32) -> Arc<Meta> {
+        let k = (fold(show), n);
+        if let Some(m) = self.cache.seasons.lock().unwrap().get(&k) {
+            return m.clone();
+        }
+        let m = Arc::new(self.lib.season_nfo(show, n).cloned().unwrap_or_default());
+        self.cache.seasons.lock().unwrap().insert(k, m.clone());
+        m
+    }
+}
+
+impl Cache {
+    fn series(&self, lib: &Library) -> &(Vec<Series>, HashMap<String, usize>) {
+        self.series.get_or_init(|| {
+            let v = lib.series();
+            let by = v
+                .iter()
+                .enumerate()
+                .map(|(i, s)| (fold(&s.show), i))
+                .collect();
+            (v, by)
+        })
+    }
+
+    fn show(&self, lib: &Library, show: &str) -> Option<&Series> {
+        let (v, by) = self.series(lib);
+        by.get(&fold(show)).map(|i| &v[*i])
+    }
+
+    fn sets(&self, lib: &Library) -> &[BoxSet] {
+        self.sets.get_or_init(|| {
+            let mut by: BTreeMap<String, BoxSet> = BTreeMap::new();
+            for v in lib.items(Kind::Movie) {
+                let Some(col) = lib.nfo(v.id).and_then(|m| m.collection.as_ref()) else {
+                    continue;
+                };
+                let b = by.entry(fold(&col.name)).or_insert_with(|| BoxSet {
+                    name: col.name.clone(),
+                    overview: None,
+                    movies: vec![],
+                });
+                b.overview = b.overview.take().or(col.overview.clone());
+                b.movies.push(v.id);
+            }
+            by.into_values().filter(|b| b.movies.len() > 1).collect()
+        })
+    }
+
+    fn set(&self, lib: &Library, name: &str) -> Option<&BoxSet> {
+        self.sets(lib).iter().find(|b| b.name == name)
+    }
 }
 
 /// The opened libraries, one per local source, reopened when the app or the server rescanned (an index file's mtime changed).
@@ -58,14 +158,21 @@ pub fn with_lib<T>(st: &State, id: SourceId, f: impl FnOnce(&mut Library) -> T) 
             Some(s) if s.lock().unwrap().stamp == stamp => s.clone(),
             _ => {
                 let lib = Library::open(&d).ok()?;
-                let s = Arc::new(Mutex::new(Loaded { stamp, lib }));
+                let s = Arc::new(Mutex::new(Loaded {
+                    stamp,
+                    lib,
+                    cache: Arc::default(),
+                }));
                 g.insert(id.0, s.clone());
                 s
             }
         }
     };
     let mut l = slot.lock().unwrap();
-    Some(f(&mut l.lib))
+    CURRENT.set(Some(l.cache.clone()));
+    let r = f(&mut l.lib);
+    CURRENT.set(None);
+    Some(r)
 }
 
 pub fn item_id(src: SourceId, lid: LocalId) -> String {
@@ -85,6 +192,10 @@ pub enum Target {
     View(SourceId, LibraryKind),
     /// A cast member's photo (a file name in the index's `online-art/`).
     Person(SourceId, String),
+    /// A cast or crew member, genre or studio: the DTO type and the name.
+    Name(SourceId, &'static str, String),
+    /// A movie collection by name.
+    BoxSet(SourceId, String),
 }
 
 pub fn src_of(t: &Target) -> SourceId {
@@ -93,7 +204,9 @@ pub fn src_of(t: &Target) -> SourceId {
         | Target::Series(s, _)
         | Target::Season(s, ..)
         | Target::View(s, _)
-        | Target::Person(s, _) => *s,
+        | Target::Person(s, _)
+        | Target::Name(s, ..)
+        | Target::BoxSet(s, _) => *s,
     }
 }
 
@@ -114,6 +227,20 @@ pub fn parse_member(s: &str) -> Option<Target> {
     if let Some(r) = s.strip_prefix("person:") {
         let (a, name) = r.split_once(':')?;
         return Some(Target::Person(SourceId(a.parse().ok()?), name.into()));
+    }
+    if let Some(r) = s.strip_prefix("boxset:") {
+        let (a, name) = r.split_once(':')?;
+        return Some(Target::BoxSet(SourceId(a.parse().ok()?), name.into()));
+    }
+    for (p, kind) in [
+        ("cast:", "Person"),
+        ("genre:", "Genre"),
+        ("studio:", "Studio"),
+    ] {
+        if let Some(r) = s.strip_prefix(p) {
+            let (a, name) = r.split_once(':')?;
+            return Some(Target::Name(SourceId(a.parse().ok()?), kind, name.into()));
+        }
     }
     if let Some(r) = s.strip_prefix("view:") {
         let (a, k) = r.split_once(':')?;
@@ -137,7 +264,7 @@ pub struct Ctx<'a> {
 
 impl Ctx<'_> {
     /// The gateway id of a local thing (aliased to the merged id once a group has been merged).
-    fn gid(&self, member: &str) -> Gid {
+    pub(crate) fn gid(&self, member: &str) -> Gid {
         let g = self.ids.register(
             &key_local(member),
             &[Member {
@@ -171,32 +298,106 @@ fn base(c: &Ctx, member: &str, name: &str, kind: &str) -> Map<String, Value> {
     m.insert("ServerId".into(), c.server_id.into());
     m.insert("Type".into(), kind.into());
     m.insert("LocationType".into(), "FileSystem".into());
+    m.insert("MediaType".into(), "Unknown".into());
+    m.insert("PlayAccess".into(), "Full".into());
+    // Media is never deleted through the gateway.
+    m.insert("CanDelete".into(), false.into());
+    m.insert("CanDownload".into(), false.into());
     m.insert("ImageTags".into(), json!({}));
     m.insert("BackdropImageTags".into(), json!([]));
     m
 }
 
-/// Jellyfin `People`: cast with a picture tag when a photo was downloaded (served as `person:<src>:<file>`).
-fn people(m: &mut Map<String, Value>, c: &Ctx, ps: &[nocturne_local::Person]) {
-    let out: Vec<Value> = ps
-        .iter()
-        .map(|p| {
-            let mut v = json!({"Name": p.name, "Type": "Actor", "Role": p.role.clone().unwrap_or_default()});
-            v["Id"] = match &p.photo {
-                Some(f) => {
-                    v["PrimaryImageTag"] = "local".into();
-                    c.gid(&format!("person:{}:{f}", c.src.0)).to_string().into()
-                }
-                None => format!("person-{}", fold(&p.name)).into(),
-            };
-            v
-        })
-        .collect();
-    m.insert("People".into(), Value::Array(out));
+/// The fields that come from the `.nfo` alone (lists are empty, never missing).
+fn meta_fields(m: &mut Map<String, Value>, meta: &Meta, c: &Ctx) {
+    if let Some(t) = &meta.original_title {
+        m.insert("OriginalTitle".into(), t.clone().into());
+    }
+    if let Some(t) = &meta.sort_title {
+        m.insert("SortName".into(), fold(t).into());
+        m.insert("ForcedSortName".into(), t.clone().into());
+    }
+    if let Some(t) = &meta.outline {
+        m.insert("ShortOverview".into(), t.clone().into());
+    }
+    if let Some(r) = meta.critic_rating {
+        m.insert("CriticRating".into(), r.into());
+    }
+    let first = if m["Type"] == "Episode" {
+        meta.aired.as_ref().or(meta.premiered.as_ref())
+    } else {
+        meta.premiered.as_ref().or(meta.aired.as_ref())
+    };
+    if let Some(d) = first.and_then(|d| extra::date(d)) {
+        let year = d[..4].parse::<u16>().ok();
+        m.entry("ProductionYear").or_insert(year.into());
+        m.insert("PremiereDate".into(), d.into());
+    }
+    m.insert("Taglines".into(), json!(Vec::from_iter(&meta.tagline)));
+    m.insert("Tags".into(), json!(meta.tags));
+    let studios = extra::studios(meta);
+    m.insert("Studios".into(), extra::pairs(c, "studio", &studios));
+}
+
+fn genres(m: &mut Map<String, Value>, c: &Ctx, g: &[String]) {
+    m.insert("Genres".into(), json!(g));
+    m.insert("GenreItems".into(), extra::pairs(c, "genre", g));
+}
+
+/// Changes when anything shown about the item does; the watched state and what only a detail answer has are not part of it.
+fn etag(m: &mut Map<String, Value>, more: &dyn std::fmt::Debug) {
+    let t = Gid::of(&format!("{}{more:?}", json!(m)));
+    m.insert("Etag".into(), t.to_string().into());
+}
+
+/// The pictures an episode or season borrows from its show.
+fn parent_art(m: &mut Map<String, Value>, s: &Series, series_id: &str) {
+    if let Some(p) = &s.art.poster {
+        m.insert("SeriesPrimaryImageTag".into(), tag(p).into());
+        if m["ImageTags"].get("Primary").is_none() {
+            m.insert("ParentPrimaryImageItemId".into(), series_id.into());
+            m.insert("ParentPrimaryImageTag".into(), tag(p).into());
+        }
+    }
+    if let Some(p) = &s.art.backdrop {
+        // The show's Thumb is its backdrop (`image_path`).
+        m.insert("SeriesThumbImageTag".into(), tag(p).into());
+        m.insert("ParentThumbItemId".into(), series_id.into());
+        m.insert("ParentThumbImageTag".into(), tag(p).into());
+        if m["BackdropImageTags"].as_array().is_none_or(Vec::is_empty) {
+            m.insert("ParentBackdropItemId".into(), series_id.into());
+            m.insert("ParentBackdropImageTags".into(), json!([tag(p)]));
+        }
+    }
+    if let Some(p) = &s.art.logo {
+        m.insert("ParentLogoItemId".into(), series_id.into());
+        m.insert("ParentLogoImageTag".into(), tag(p).into());
+    }
+}
+
+/// Blur hashes of the item's own pictures, then of the show's it borrows.
+fn blur(m: &mut Map<String, Value>, arts: &[&nocturne_local::Art], check: bool) {
+    let mut pics = vec![];
+    for a in arts {
+        for (kind, p) in [("Primary", &a.poster), ("Backdrop", &a.backdrop)] {
+            if let Some(p) = p {
+                pics.push((kind, tag(p), p.as_path()));
+            }
+        }
+    }
+    extra::blur_fields(m, &pics, check);
+}
+
+fn season_name(n: u32) -> String {
+    if n == 0 {
+        "Specials".into()
+    } else {
+        format!("Season {n}")
+    }
 }
 
 /// The `ImageTags` value of a picture: the file's name for one the server cut from the video (it changes when the file is cut again), else a constant.
-pub(crate) fn tag(p: &std::path::Path) -> String {
+pub(crate) fn tag(p: &Path) -> String {
     match (p.parent().and_then(|d| d.file_name()), p.file_stem()) {
         (Some(d), Some(f)) if d == nocturne_local::thumbs::DIR => f.to_string_lossy().into_owned(),
         _ => "local".into(),
@@ -243,12 +444,16 @@ pub fn poster_title(lib: &Library, member: &str) -> Option<String> {
         } else {
             format!("{show} Season {n}")
         }),
+        Target::BoxSet(_, name) => Some(name),
         _ => None,
     }
 }
 
 /// A file: movie, episode or track. `full` adds the media source (needs a `stat` of the file).
-pub fn file_dto(lib: &Library, v: &View, c: &Ctx, full: bool) -> Value {
+fn file_dto(e: &Env, v: &View, full: bool) -> Value {
+    let (lib, c) = (e.lib, e.c);
+    let no_nfo = Meta::default();
+    let nfo = lib.nfo(v.id).unwrap_or(&no_nfo);
     let member = item_id(c.src, v.id);
     let kind = match v.kind {
         Kind::Movie => "Movie",
@@ -266,6 +471,8 @@ pub fn file_dto(lib: &Library, v: &View, c: &Ctx, full: bool) -> Value {
         .into(),
     );
     m.insert("IsFolder".into(), false.into());
+    // Until `extra::apply_download_policy` sees the account.
+    m.insert("CanDownload".into(), true.into());
     if let Some(y) = v.year {
         m.insert("ProductionYear".into(), y.into());
     }
@@ -278,29 +485,62 @@ pub fn file_dto(lib: &Library, v: &View, c: &Ctx, full: bool) -> Value {
     if let Some(r) = &v.official_rating {
         m.insert("OfficialRating".into(), r.clone().into());
     }
-    if let Some(r) = v.runtime_min {
-        m.insert("RunTimeTicks".into(), (i64::from(r) * 60 * TICKS).into());
+    let probe = lib.probe_of(v.id);
+    let exact = probe.and_then(|p| p.runtime_secs).filter(|s| *s > 0.0);
+    if let Some(t) = exact
+        .map(ticks)
+        .or(v.runtime_min.map(|r| i64::from(r) * 60 * TICKS))
+    {
+        m.insert("RunTimeTicks".into(), t.into());
     }
-    m.insert("Genres".into(), json!(v.genres));
+    genres(&mut m, c, &v.genres);
     m.insert("ProviderIds".into(), ids_json(&v.ids));
+    if let Some(i) = nfo.extra_ids.get("tvmaze") {
+        m["ProviderIds"]["TvMaze"] = i.clone().into();
+    }
+    meta_fields(&mut m, nfo, c);
     m.insert("DateCreated".into(), iso(v.added).into());
     art(&mut m, &v.art);
     if v.kind == Kind::Movie {
         placeholder_if_bare(&mut m, v.art.poster.is_some());
     }
-    people(&mut m, c, &v.people);
+    let mut show_art = None;
     if let (Kind::Episode, Some(show)) = (v.kind, &v.show) {
         let sm = format!("series:{}:{show}", c.src.0);
         m.insert("SeriesName".into(), show.clone().into());
-        m.insert("SeriesId".into(), c.gid(&sm).to_string().into());
+        let sid = c.gid(&sm).to_string();
+        m.insert("SeriesId".into(), sid.clone().into());
+        if let Some(s) = e.show(show) {
+            parent_art(&mut m, s, &sid);
+            show_art = Some(&s.art);
+            if let Some(n) = s
+                .meta
+                .as_ref()
+                .and_then(|m| extra::studios(m).into_iter().next())
+            {
+                m.insert("SeriesStudio".into(), n.into());
+            }
+        }
         if let Some(s) = v.season {
+            m.insert("SeasonName".into(), season_name(s).into());
             m.insert("ParentIndexNumber".into(), s.into());
             let seasonm = format!("season:{}:{show}:{s}", c.src.0);
             m.insert("SeasonId".into(), c.gid(&seasonm).to_string().into());
             m.insert("ParentId".into(), c.gid(&seasonm).to_string().into());
         }
-        if let Some(e) = v.episode {
-            m.insert("IndexNumber".into(), e.into());
+        if let Some(n) = v.episode {
+            m.insert("IndexNumber".into(), n.into());
+        }
+        if let Some(n) = v.episode_end {
+            m.insert("IndexNumberEnd".into(), n.into());
+        }
+        if v.season == Some(0) {
+            if let Some(n) = nfo.display_season {
+                m.insert("AirsBeforeSeasonNumber".into(), n.into());
+            }
+            if let Some(n) = nfo.display_episode {
+                m.insert("AirsBeforeEpisodeNumber".into(), n.into());
+            }
         }
     }
     if v.kind == Kind::Track {
@@ -315,6 +555,22 @@ pub fn file_dto(lib: &Library, v: &View, c: &Ctx, full: bool) -> Value {
             m.insert("IndexNumber".into(), t.into());
         }
     }
+    if v.media == nocturne_local::Media::Video {
+        m.insert("VideoType".into(), "VideoFile".into());
+    }
+    etag(
+        &mut m,
+        &(&nfo.cast, &nfo.directors, &nfo.writers, &v.people),
+    );
+    // An episode's cast is in its detail answer only: a list of every episode would carry the same people thousands of times.
+    if full || v.kind != Kind::Episode {
+        let people = extra::people(c, &v.people, nfo, &e.cache.photos, full);
+        m.insert("People".into(), people);
+    }
+    let mut arts = vec![&v.art];
+    arts.extend(show_art);
+    blur(&mut m, &arts, full);
+    let mut tracks = streams(probe);
     let st = lib.state(v.id);
     let mut ud = json!({
         "PlaybackPositionTicks": st.resume_secs as i64 * TICKS,
@@ -339,59 +595,102 @@ pub fn file_dto(lib: &Library, v: &View, c: &Ctx, full: bool) -> Value {
             "Id": member, "Protocol": "File", "Container": ext, "Size": size, "Name": v.title,
             "IsRemote": false, "Type": "Default", "ReadAtNativeFramerate": false,
             "SupportsDirectPlay": true, "SupportsDirectStream": true, "SupportsTranscoding": false,
-            "MediaStreams": streams(lib.probe_of(v.id)), "MediaAttachments": [], "Formats": [], "RequiredHttpHeaders": {},
+            "MediaAttachments": [], "Formats": [], "RequiredHttpHeaders": {},
         });
-        if let Some(r) = m.get("RunTimeTicks") {
-            s["RunTimeTicks"] = r.clone();
-        }
         // The tracks, for the audio and subtitle pickers of the detail page (PlaybackInfo decides how it plays).
         if let Some(md) = crate::transcode::local_media(&v.path, lib.subtitles(v.id)) {
-            s["MediaStreams"] = crate::transcode::streams_json(&md).into();
+            tracks = crate::transcode::streams_json(&md);
+            if md.duration > 0.0 {
+                m.insert("RunTimeTicks".into(), ticks(md.duration).into());
+            }
             s["SupportsTranscoding"] = crate::transcode::tools().is_some().into();
             if md.bitrate > 0 {
                 s["Bitrate"] = md.bitrate.into();
             }
         }
+        if let Some(r) = m.get("RunTimeTicks") {
+            s["RunTimeTicks"] = r.clone();
+        }
+        s["MediaStreams"] = json!(tracks);
+        m.insert("MediaStreams".into(), json!(tracks));
         m.insert("MediaSources".into(), json!([s]));
         m.insert("Container".into(), ext.into());
+        // An episode's ids may be the show's (from the folder name), so its links come from its own nfo only.
+        let ids = if v.kind == Kind::Episode {
+            &nfo.ids
+        } else {
+            &v.ids
+        };
+        let maze = nfo.extra_ids.get("tvmaze");
+        m.insert("ExternalUrls".into(), extra::external_urls(kind, ids, maze));
+        // The index keeps no chapters.
+        m.insert("Chapters".into(), json!([]));
+    }
+    if v.media == nocturne_local::Media::Video {
+        track_fields(&mut m, &tracks, full);
     }
     Value::Object(m)
 }
 
-/// Jellyfin `MediaStreams` from the index's ffprobe result (empty when the file was never probed).
-fn streams(p: Option<&nocturne_local::Probe>) -> Value {
-    let Some(p) = p else { return json!([]) };
-    Value::Array(
-        p.streams
-            .iter()
-            .enumerate()
-            .filter_map(|(i, s)| {
-                let kind = match s.kind.as_str() {
-                    "video" => "Video",
-                    "audio" => "Audio",
-                    "subtitle" => "Subtitle",
-                    _ => return None,
-                };
-                let mut v =
-                    json!({"Index": i, "Type": kind, "IsExternal": false, "IsDefault": false});
-                for (k, x) in [
-                    ("Codec", s.codec.clone().map(Value::from)),
-                    ("Language", s.language.clone().map(Value::from)),
-                    ("Width", s.width.map(Value::from)),
-                    ("Height", s.height.map(Value::from)),
-                    ("Channels", s.channels.map(Value::from)),
-                ] {
-                    if let Some(x) = x {
-                        v[k] = x;
-                    }
-                }
-                Some(v)
-            })
-            .collect(),
-    )
+fn ticks(secs: f64) -> i64 {
+    (secs * TICKS as f64) as i64
 }
 
-pub fn series_dto(s: &Series, c: &Ctx) -> Value {
+/// Size, shape and subtitles from the tracks. `sure`: the tracks include sidecar files, so "no subtitles" is known.
+fn track_fields(m: &mut Map<String, Value>, tracks: &[Value], sure: bool) {
+    if let Some(v) = tracks.iter().find(|t| t["Type"] == "Video") {
+        for k in ["Width", "Height", "AspectRatio"] {
+            if let Some(x) = v.get(k) {
+                m.insert(k.into(), x.clone());
+            }
+        }
+        let n = |k: &str| v[k].as_u64().unwrap_or(0);
+        m.insert(
+            "IsHD".into(),
+            (n("Height") >= 720 || n("Width") >= 1280).into(),
+        );
+    }
+    let subs = tracks.iter().any(|t| t["Type"] == "Subtitle");
+    if subs || sure {
+        m.insert("HasSubtitles".into(), subs.into());
+    }
+}
+
+/// Jellyfin `MediaStreams` from the index's ffprobe result (empty when the file was never probed).
+fn streams(p: Option<&nocturne_local::Probe>) -> Vec<Value> {
+    let Some(p) = p else { return vec![] };
+    p.streams
+        .iter()
+        .enumerate()
+        .filter_map(|(i, s)| {
+            let kind = match s.kind.as_str() {
+                "video" => "Video",
+                "audio" => "Audio",
+                "subtitle" => "Subtitle",
+                _ => return None,
+            };
+            let mut v = json!({"Index": i, "Type": kind, "IsExternal": false, "IsDefault": false});
+            for (k, x) in [
+                ("Codec", s.codec.clone().map(Value::from)),
+                ("Language", s.language.clone().map(Value::from)),
+                ("Width", s.width.map(Value::from)),
+                ("Height", s.height.map(Value::from)),
+                ("Channels", s.channels.map(Value::from)),
+            ] {
+                if let Some(x) = x {
+                    v[k] = x;
+                }
+            }
+            Some(v)
+        })
+        .collect()
+}
+
+/// A show. `full`: the whole cast.
+fn series_dto(e: &Env, s: &Series, full: bool) -> Value {
+    let c = e.c;
+    let no_nfo = Meta::default();
+    let nfo = s.meta.as_ref().unwrap_or(&no_nfo);
     let member = format!("series:{}:{}", c.src.0, s.show);
     let mut m = base(c, &member, &s.name, "Series");
     m.insert("IsFolder".into(), true.into());
@@ -407,8 +706,21 @@ pub fn series_dto(s: &Series, c: &Ctx) -> Value {
     if let Some(r) = &s.official_rating {
         m.insert("OfficialRating".into(), r.clone().into());
     }
-    m.insert("Genres".into(), json!(s.genres));
+    genres(&mut m, c, &s.genres);
     m.insert("ProviderIds".into(), ids_json(&s.ids));
+    let maze = nfo.extra_ids.get("tvmaze");
+    if let Some(i) = maze {
+        m["ProviderIds"]["TvMaze"] = i.clone().into();
+    }
+    meta_fields(&mut m, nfo, c);
+    if let Some(d) = nfo.end_date.as_deref().and_then(extra::date) {
+        m.insert("EndDate".into(), d.into());
+    }
+    if let Some(t) = nfo.status.as_deref().and_then(status) {
+        m.insert("Status".into(), t.into());
+    }
+    let urls = extra::external_urls("Series", &s.ids, maze);
+    m.insert("ExternalUrls".into(), urls);
     m.insert("ChildCount".into(), s.seasons.len().into());
     m.insert("RecursiveItemCount".into(), s.episodes.into());
     m.insert(
@@ -417,18 +729,83 @@ pub fn series_dto(s: &Series, c: &Ctx) -> Value {
     );
     art(&mut m, &s.art);
     placeholder_if_bare(&mut m, s.art.poster.is_some());
-    people(&mut m, c, &s.people);
+    etag(
+        &mut m,
+        &(&nfo.cast, &nfo.directors, &nfo.writers, &s.people),
+    );
+    let people = extra::people(c, &s.people, nfo, &e.cache.photos, full);
+    m.insert("People".into(), people);
+    blur(&mut m, &[&s.art], full);
     Value::Object(m)
 }
 
-pub fn season_dto(lib: &Library, show: &str, n: u32, c: &Ctx) -> Value {
-    let member = format!("season:{}:{show}:{n}", c.src.0);
-    let name = if n == 0 {
-        "Specials".to_string()
+/// Jellyfin `SeriesStatus` from the word in the nfo.
+fn status(s: &str) -> Option<&'static str> {
+    let s = s.to_ascii_lowercase();
+    if s.contains("ended") || s.contains("cancel") {
+        Some("Ended")
+    } else if s.contains("continuing") || s.contains("returning") {
+        Some("Continuing")
     } else {
-        format!("Season {n}")
-    };
+        None
+    }
+}
+
+fn boxset_dto(e: &Env, b: &BoxSet) -> Value {
+    let member = format!("boxset:{}:{}", e.c.src.0, b.name);
+    let mut m = base(e.c, &member, &b.name, "BoxSet");
+    m.insert("IsFolder".into(), true.into());
+    m.insert("ChildCount".into(), b.movies.len().into());
+    m.insert("RecursiveItemCount".into(), b.movies.len().into());
+    if let Some(o) = &b.overview {
+        m.insert("Overview".into(), o.clone().into());
+    }
+    let movies: Vec<View> = b.movies.iter().filter_map(|i| e.lib.view(*i)).collect();
+    // The strictest rating of its movies, so a parental limit hides the collection with them.
+    let rating = movies
+        .iter()
+        .filter_map(|v| v.official_rating.as_ref())
+        .max_by_key(|r| crate::policy::age(r));
+    if let Some(r) = rating {
+        m.insert("OfficialRating".into(), r.clone().into());
+    }
+    m.insert(
+        "UserData".into(),
+        json!({"PlaybackPositionTicks": 0, "PlayCount": 0, "IsFavorite": false, "Played": false, "Key": member}),
+    );
+    let a = set_art(e.lib, b);
+    art(&mut m, &a);
+    placeholder_if_bare(&mut m, a.poster.is_some());
+    blur(&mut m, &[&a], false);
+    Value::Object(m)
+}
+
+/// A collection shows the first poster and backdrop among its movies.
+fn set_art(lib: &Library, b: &BoxSet) -> nocturne_local::Art {
+    let arts: Vec<_> = b.movies.iter().filter_map(|i| lib.art(*i)).collect();
+    nocturne_local::Art {
+        poster: arts.iter().find_map(|a| a.poster.clone()),
+        backdrop: arts.iter().find_map(|a| a.backdrop.clone()),
+        logo: None,
+    }
+}
+
+fn season_dto(e: &Env, show: &str, n: u32) -> Value {
+    let (lib, c) = (e.lib, e.c);
+    let member = format!("season:{}:{show}:{n}", c.src.0);
+    let nfo = e.season_nfo(show, n);
+    let name = nfo.title.clone().unwrap_or_else(|| season_name(n));
     let mut m = base(c, &member, &name, "Season");
+    if let Some(y) = nfo.year {
+        m.insert("ProductionYear".into(), y.into());
+    }
+    if let Some(p) = &nfo.plot {
+        m.insert("Overview".into(), p.clone().into());
+    }
+    if let Some(r) = &nfo.official_rating {
+        m.insert("OfficialRating".into(), r.clone().into());
+    }
+    meta_fields(&mut m, &nfo, c);
     m.insert("IsFolder".into(), true.into());
     m.insert("IndexNumber".into(), n.into());
     m.insert("SeriesName".into(), show.into());
@@ -440,11 +817,20 @@ pub fn season_dto(lib: &Library, show: &str, n: u32, c: &Ctx) -> Value {
         "UserData".into(),
         json!({"PlaybackPositionTicks": 0, "PlayCount": 0, "IsFavorite": false, "Played": false, "Key": member}),
     );
-    let has = lib.season_poster(show, n).is_some();
-    if has {
-        m.insert("ImageTags".into(), json!({"Primary": "local"}));
+    let own = nocturne_local::Art {
+        poster: lib.season_poster(show, n),
+        ..Default::default()
+    };
+    art(&mut m, &own);
+    let mut arts = vec![&own];
+    if let Some(s) = e.show(show) {
+        parent_art(&mut m, s, &sg.to_string());
+        arts.push(&s.art);
     }
-    placeholder_if_bare(&mut m, has);
+    // A season without a poster of its own shows its show's (`SeriesPrimaryImageTag`).
+    placeholder_if_bare(&mut m, arts.iter().any(|a| a.poster.is_some()));
+    etag(&mut m, &());
+    blur(&mut m, &arts, false);
     Value::Object(m)
 }
 
@@ -493,10 +879,11 @@ pub struct Filter {
 
 /// The items of one local source matching `f`, as DTOs, unsorted.
 pub fn query(lib: &Library, f: &Filter, c: &Ctx) -> Vec<Value> {
+    let e = &Env::new(lib, c);
     let mut out: Vec<Value> = vec![];
     if let Some(ids) = &f.ids {
         for i in ids {
-            if let Some(d) = member_dto(lib, i, c, false) {
+            if let Some(d) = dto_of(e, i, false) {
                 out.push(d);
             }
         }
@@ -505,6 +892,14 @@ pub fn query(lib: &Library, f: &Filter, c: &Ctx) -> Vec<Value> {
     let (mut movies, mut shows, mut eps, mut tracks, mut seasons) =
         (false, false, false, false, false);
     let mut show_scope: Option<(String, Option<u32>)> = None;
+    let mut set: Option<&BoxSet> = None;
+    // Collections are listed only when asked for by type.
+    let sets = matches!(
+        f.parent
+            .as_ref()
+            .map(|p| p.as_deref().and_then(parse_member)),
+        None | Some(Some(Target::View(_, LibraryKind::Movies)))
+    ) && f.types.iter().any(|t| t == "boxset");
     match &f.parent {
         Some(None) => return vec![],
         Some(Some(p)) => match parse_member(p) {
@@ -522,6 +917,10 @@ pub fn query(lib: &Library, f: &Filter, c: &Ctx) -> Vec<Value> {
             Some(Target::Season(_, show, n)) => {
                 show_scope = Some((show, Some(n)));
                 eps = true;
+            }
+            Some(Target::BoxSet(_, name)) => {
+                set = e.cache.set(lib, &name);
+                movies = set.is_some();
             }
             _ => return vec![],
         },
@@ -548,49 +947,44 @@ pub fn query(lib: &Library, f: &Filter, c: &Ctx) -> Vec<Value> {
         out.extend(
             lib.items(Kind::Movie)
                 .iter()
-                .map(|v| file_dto(lib, v, c, false)),
+                .filter(|v| set.is_none_or(|s| s.movies.contains(&v.id)))
+                .map(|v| file_dto(e, v, false)),
         );
     }
+    if sets {
+        out.extend(e.cache.sets(lib).iter().map(|b| boxset_dto(e, b)));
+    }
     if shows {
-        out.extend(lib.series().iter().map(|s| series_dto(s, c)));
+        let all = &e.cache.series(lib).0;
+        out.extend(all.iter().map(|s| series_dto(e, s, false)));
     }
     if seasons && let Some((show, _)) = &show_scope {
         out.extend(
             lib.seasons(show)
                 .into_iter()
-                .map(|n| season_dto(lib, show, n, c)),
+                .map(|n| season_dto(e, show, n)),
         );
     }
     if eps {
         match &show_scope {
-            Some((show, Some(n))) => out.extend(
-                lib.episodes(show, *n)
-                    .iter()
-                    .map(|v| file_dto(lib, v, c, false)),
-            ),
+            Some((show, Some(n))) => {
+                out.extend(lib.episodes(show, *n).iter().map(|v| file_dto(e, v, false)))
+            }
             Some((show, None)) => {
                 for n in lib.seasons(show) {
-                    out.extend(
-                        lib.episodes(show, n)
-                            .iter()
-                            .map(|v| file_dto(lib, v, c, false)),
-                    );
+                    out.extend(lib.episodes(show, n).iter().map(|v| file_dto(e, v, false)));
                 }
             }
-            None if f.group_series => out.extend(latest_series(lib, c)),
+            None if f.group_series => out.extend(latest_series(e)),
             None => out.extend(
                 lib.items(Kind::Episode)
                     .iter()
-                    .map(|v| file_dto(lib, v, c, false)),
+                    .map(|v| file_dto(e, v, false)),
             ),
         }
     }
     if tracks {
-        out.extend(
-            lib.items(Kind::Track)
-                .iter()
-                .map(|v| file_dto(lib, v, c, false)),
-        );
+        out.extend(lib.items(Kind::Track).iter().map(|v| file_dto(e, v, false)));
     }
     filter_rest(out, f)
 }
@@ -616,12 +1010,8 @@ fn group_latest(eps: impl Iterator<Item = (String, u64, bool)>) -> Vec<(String, 
 const NEW_WINDOW: u64 = 3 * 86_400;
 
 /// The shows with new episodes as Series DTOs (`DateCreated` = newest episode, `UserData.UnplayedItemCount` = how many arrived).
-fn latest_series(lib: &Library, c: &Ctx) -> Vec<Value> {
-    let by_show: HashMap<String, Series> = lib
-        .series()
-        .into_iter()
-        .map(|s| (s.show.clone(), s))
-        .collect();
+fn latest_series(e: &Env) -> Vec<Value> {
+    let lib = e.lib;
     let eps = lib.items(Kind::Episode);
     let g = group_latest(
         eps.iter()
@@ -629,7 +1019,7 @@ fn latest_series(lib: &Library, c: &Ctx) -> Vec<Value> {
     );
     g.into_iter()
         .filter_map(|(show, added, n)| {
-            let mut d = series_dto(by_show.get(&show)?, c);
+            let mut d = series_dto(e, e.show(&show)?, false);
             d["DateCreated"] = iso(added).into();
             d["UserData"]["UnplayedItemCount"] = n.into();
             Some(d)
@@ -670,29 +1060,41 @@ fn filter_rest(v: Vec<Value>, f: &Filter) -> Vec<Value> {
 
 /// One member id as a DTO (detail pages, `Ids`). Files carry their media source.
 pub fn member_dto(lib: &Library, member: &str, c: &Ctx, full: bool) -> Option<Value> {
+    dto_of(&Env::new(lib, c), member, full)
+}
+
+fn dto_of(e: &Env, member: &str, full: bool) -> Option<Value> {
+    let lib = e.lib;
     match parse_member(member)? {
         Target::File(_, lid) => lib
             .view(lid)
             .filter(|v| !matches!(v.kind, Kind::Unmatched))
-            .map(|v| file_dto(lib, &v, c, full)),
-        Target::Series(_, show) => lib
-            .series()
-            .iter()
-            .find(|s| s.show == show)
-            .map(|s| series_dto(s, c)),
-        Target::Season(_, show, n) => lib
-            .seasons(&show)
-            .contains(&n)
-            .then(|| season_dto(lib, &show, n, c)),
+            .map(|v| file_dto(e, &v, full)),
+        Target::Series(_, show) => e.show(&show).map(|s| series_dto(e, s, full)),
+        Target::Season(_, show, n) => e
+            .show(&show)
+            .filter(|s| s.seasons.contains(&n))
+            .map(|_| season_dto(e, &show, n)),
+        Target::BoxSet(_, name) => e.cache.set(lib, &name).map(|b| boxset_dto(e, b)),
+        // The page a client opens for an actor, genre or studio.
+        Target::Name(_, kind, name) => {
+            let mut m = base(e.c, member, &name, kind);
+            m.insert("IsFolder".into(), (kind != "Person").into());
+            if kind == "Person" && extra::photo(lib, &e.cache.photos, &name).is_some() {
+                m["ImageTags"] = json!({"Primary": "local"});
+            }
+            Some(Value::Object(m))
+        }
         Target::View(..) | Target::Person(..) => None,
     }
 }
 
 /// Resume list of one library (items partly watched, most recent first).
 pub fn resume(lib: &Library, n: usize, c: &Ctx) -> Vec<Value> {
+    let e = &Env::new(lib, c);
     lib.continue_watching(n)
         .iter()
-        .map(|v| file_dto(lib, v, c, false))
+        .map(|v| file_dto(e, v, false))
         .collect()
 }
 
@@ -714,18 +1116,25 @@ pub fn image_path(lib: &Library, member: &str, kind: &str, index: usize) -> Opti
     };
     match parse_member(member)? {
         Target::File(_, lid) => lib.art(lid).and_then(|a| pick(&a)),
-        Target::Series(_, show) => lib
-            .series()
-            .iter()
-            .find(|s| s.show == show)
-            .and_then(|s| pick(&s.art)),
+        Target::Series(_, show) => {
+            let cache = cache();
+            let a = &cache.show(lib, &show)?.art;
+            // `ParentThumbItemId` names the show for a landscape picture.
+            (kind.eq_ignore_ascii_case("thumb"))
+                .then(|| a.backdrop.clone())
+                .flatten()
+                .or_else(|| pick(a))
+        }
+        Target::BoxSet(_, name) => pick(&set_art(lib, cache().set(lib, &name)?)),
+        Target::Name(_, "Person", name) => extra::photo(lib, &cache().photos, &name)
+            .filter(|_| kind.eq_ignore_ascii_case("primary")),
         Target::Season(_, show, n) => lib
             .season_poster(&show, n)
             .filter(|_| kind.eq_ignore_ascii_case("primary")),
         Target::Person(_, name) => lib
             .art_file(&name)
             .filter(|_| kind.eq_ignore_ascii_case("primary")),
-        Target::View(..) => None,
+        Target::View(..) | Target::Name(..) => None,
     }
 }
 
@@ -744,11 +1153,12 @@ pub fn record(lib: &mut Library, member: &str, resume_secs: Option<u64>, played:
 
 /// Search hints for the search box.
 pub fn search_hints(lib: &Library, term: &str, c: &Ctx) -> Vec<Value> {
+    let e = &Env::new(lib, c);
     lib.search(term)
         .iter()
         .filter(|v| !matches!(v.kind, Kind::Unmatched))
         .map(|v| {
-            let mut d = file_dto(lib, v, c, false);
+            let mut d = file_dto(e, v, false);
             d["ItemId"] = d["Id"].clone();
             d
         })
@@ -857,6 +1267,36 @@ mod tests {
     }
 
     #[test]
+    fn a_photo_of_someone_already_shown_does_not_search_the_library() {
+        let t = tempfile::tempdir().unwrap();
+        let lib = Library::open(t.path()).unwrap();
+        let (ids, alias) = (crate::idmap::IdMap::in_memory(), Aliases::default());
+        let c = Ctx {
+            ids: &ids,
+            alias: &alias,
+            server_id: "s",
+            src: SourceId(1),
+        };
+        let shared = Arc::<Cache>::default();
+        CURRENT.set(Some(shared.clone()));
+        let ann = nocturne_local::Person {
+            name: "Ann".into(),
+            photo: Some("a.jpg".into()),
+            ..Default::default()
+        };
+        extra::people(&c, &[ann], &Meta::default(), &shared.photos, true);
+        let before = nocturne_local::walks();
+        assert!(image_path(&lib, "cast:1:Ann", "Primary", 0).is_none());
+        assert_eq!(nocturne_local::walks(), before);
+        assert!(image_path(&lib, "cast:1:Unseen", "Primary", 0).is_none());
+        let searched = nocturne_local::walks();
+        assert!(searched > before);
+        image_path(&lib, "cast:1:Unseen", "Primary", 0);
+        assert_eq!(nocturne_local::walks(), searched, "searched once");
+        CURRENT.set(None);
+    }
+
+    #[test]
     fn copies_of_an_episode_are_counted_once() {
         let t = tempfile::tempdir().unwrap();
         let media = t.path().join("media");
@@ -879,9 +1319,10 @@ mod tests {
             server_id: "s",
             src: SourceId(1),
         };
+        let e = Env::new(&lib, &c);
         let s = lib.series().remove(0);
-        assert_eq!(series_dto(&s, &c)["RecursiveItemCount"], 2);
-        assert_eq!(season_dto(&lib, &s.show, 1, &c)["ChildCount"], 2);
+        assert_eq!(series_dto(&e, &s, true)["RecursiveItemCount"], 2);
+        assert_eq!(season_dto(&e, &s.show, 1)["ChildCount"], 2);
         let f = Filter {
             recursive: true,
             types: vec!["episode".into()],
