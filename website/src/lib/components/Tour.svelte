@@ -294,8 +294,6 @@
     <p class="subtitle">The server can be the whole show: your folders, your artwork, your phone and TV apps, with no other media server anywhere in the house.</p>
     <div class="stagger wrap mt-10 grid gap-10 md:grid-cols-2">
       <figure class="m-0"><Shot name="dash-title" sizes={two} /><figcaption class="mt-4 text-sm text-ink-2">A title page on the dashboard: its files, quality and a search for releases.</figcaption></figure>
-      {#if v076}
-      {/if}
     </div>
     <dl class="stagger mx-auto mt-14 grid w-[min(1000px,100%-40px)] gap-x-14 gap-y-10 md:grid-cols-2">
       {#each standalone as [t, d]}
