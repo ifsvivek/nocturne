@@ -4,6 +4,9 @@ Changes to `nocturne-server`, released under tags `server-vX.Y.Z`. The desktop a
 
 ## [Unreleased]
 
+### Changed
+- Dashboard title page: an episode that is already on disk no longer shows the Search button and the Monitor switch (they only make sense for a missing episode).
+
 ## [1.0.0] - 2026-12-23
 
 ### Changed

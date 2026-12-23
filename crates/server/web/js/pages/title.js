@@ -94,7 +94,8 @@ export async function render(view, id) {
           h("div.muted.small", [t.kind === "series" ? episodeCode(u) : u.year, u.air_date, f ? bytes(f.size) : null].filter(Boolean).join(" · ")),
           f ? h("div.release-title.faint.clip.hide-narrow", { title: f.paths.join("\n") }, f.paths[0] || f.release) : null,
           h("div.row", f ? h("span.badge.ok", { title: f.found ? "Found in the library folder (never replaced or deleted)" : "Imported by NOCTURNE" }, `${f.found ? "On disk" : "Imported"}${f.quality && f.quality !== "unknown" ? ` · ${qualityName(f.quality)}` : ""}`) : h("span.badge", { class: u.monitored ? "warn" : "" }, u.monitored ? "Missing" : "Not wanted"))),
-        h("div.do", search, h("label.switch", { title: "Monitor: search for it while it is missing" }, mon)));
+        // Only a missing episode needs them: one that is on disk has nothing to search for or to monitor.
+        f ? null : h("div.do", search, h("label.switch", { title: "Monitor: search for it while it is missing" }, mon)));
     };
 
     let units;
