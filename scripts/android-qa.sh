@@ -72,6 +72,8 @@ sign() {
   done
 }
 SIGN_IN=MeasureTest#signIn
+# The monkey can leave a finger on the glass, which spoils the first taps after it.
+sign_in() { local i; for i in 1 2 3; do a shell input swipe 500 900 500 600; a shell input keyevent HOME; sleep 3; run "$1" $SIGN_IN | grep '^{.*PASS' && return 0; done; echo "cannot sign in again"; return 1; }
 monkey() {
   rm -f "$out/monkey-logcat.txt"
   local apk=$1 sys=(--pct-syskeys 0 --pct-appswitch 0) kind=(--pct-touch 45 --pct-motion 20 --pct-nav 5 --pct-majornav 5) bad=0; shift
@@ -90,7 +92,7 @@ monkey() {
       a shell am start -n "$app/io.github.ifsvivek.nocturne.MainActivity" >/dev/null 2>&1; sleep 4
       state=$(a shell "uiautomator dump /sdcard/m.xml >/dev/null 2>&1; grep -c 'resource-id=.address' /sdcard/m.xml; true" | tr -d '\r')
       echo "seed $seed part $part: $(grep -c "^:Sending\|^    //" "$out/monkey-$seed$part.txt" || true) lines, $(grep "Events injected" "$out/monkey-$seed$part.txt" || true)$([ "$state" = 0 ] || echo ", signed out: signing in again")"
-      if [ "$state" != 0 ]; then a shell cmd statusbar send-disable-flag none >/dev/null 2>&1 || true; run "$apk" $SIGN_IN | tail -1; a shell cmd statusbar send-disable-flag statusbar-expansion >/dev/null 2>&1 || true; a logcat -c; fi
+      if [ "$state" != 0 ]; then a shell cmd statusbar send-disable-flag none >/dev/null 2>&1 || true; sign_in "$apk"; a shell cmd statusbar send-disable-flag statusbar-expansion >/dev/null 2>&1 || true; a logcat -c; fi
     done
   done
   a shell cmd statusbar send-disable-flag none >/dev/null 2>&1 || true
