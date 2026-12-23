@@ -262,7 +262,7 @@
     <p class="subtitle">NOCTURNE now comes in two parts: the app you watch in, and a server that looks after your library, on the same computer or another one.</p>
     <div class="reveal mx-auto mt-14 w-[min(1320px,100%-40px)]"><Shot name="dash-home" sizes={framed} /></div>
     <div class="stagger wrap mt-10 grid gap-10 md:grid-cols-2">
-      <figure class="m-0"><Shot name="app-server-library" sizes={two} /><figcaption class="mt-4 text-sm text-ink-2">The app's server pages, Library: every title the server follows, with Search now and Releases.</figcaption></figure>
+      <figure class="m-0"><Shot name="app-server-library" sizes={two} /><figcaption class="mt-4 text-sm text-ink-2">The app's server pages, Library: every title the server follows, with a Search now button and a release list.</figcaption></figure>
       <figure class="m-0"><Shot name="dash-settings" sizes={two} /><figcaption class="mt-4 text-sm text-ink-2">The dashboard's Settings: switch the server's modules on and off.</figcaption></figure>
     </div>
     <dl class="stagger mx-auto mt-14 grid w-[min(1000px,100%-40px)] gap-x-14 gap-y-10 md:grid-cols-2">
@@ -293,7 +293,7 @@
     <header class="reveal wrap mb-[clamp(32px,4vw,56px)] text-center"><span class="role">Scene 15</span><h2 id="s14" class="scene-title">Your own media server</h2></header>
     <p class="subtitle">The server can be the whole show: your folders, your artwork, your phone and TV apps, with no other media server anywhere in the house.</p>
     <div class="stagger wrap mt-10 grid gap-10 md:grid-cols-2">
-      <figure class="m-0"><Shot name="dash-title" sizes={two} /><figcaption class="mt-4 text-sm text-ink-2">A title page on the dashboard: its files, quality and a search for releases.</figcaption></figure>
+      <figure class="m-0"><Shot name="dash-title" sizes={two} /><figcaption class="mt-4 text-sm text-ink-2">A title page on the dashboard: its files, quality and a search for new copies.</figcaption></figure>
     </div>
     <dl class="stagger mx-auto mt-14 grid w-[min(1000px,100%-40px)] gap-x-14 gap-y-10 md:grid-cols-2">
       {#each standalone as [t, d]}

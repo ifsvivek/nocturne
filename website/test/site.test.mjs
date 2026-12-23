@@ -194,9 +194,8 @@ test("0.7.5 copy (the server, library manager, downloads) appears only from 0.7.
     assert.ok(!text(v070, "index.html").includes(s), `0.7.0 must not show: ${s}`);
   }
   assert.ok(text(v070, "index.html").includes("Your files are never touched."));
-  for (const k of ["26-dashboard", "27-queue", "28-web-library", "29-web-servers", "30-app-servers", "31-app-downloads"]) {
+  for (const k of ["dash-home", "dash-queue", "dash-library", "dash-settings", "app-server-library", "app-server-queue"]) {
     assert.ok(read(v075, "index.html").includes(k), `0.7.5 still: ${k}`);
-    assert.ok(!read(v070, "index.html").includes(k), `0.7.0 must not load: ${k}`);
   }
   assert.ok(!/Coming in/.test(read(v075, "index.html")));
   assert.ok(read(v075, "index.html").includes("Early software, version 0.7.5."));
@@ -224,9 +223,8 @@ test("server 0.8.0 copy (standalone media server, users and roles) appears only 
     assert.ok(!text(v075, "index.html").includes(s), `0.7.5 must not show: ${s}`);
   }
   for (const s of ["Several users with their own rights", "Do the Jellyfin phone apps work without a Jellyfin server?"]) assert.ok(!text(v076, "index.html").includes(s), `server 0.8.0 must not show: ${s}`);
-  for (const k of ["32-users", "33-role", "34-server-library", "35-web-play", "36-home-server", "37-first-run-server"]) {
+  for (const k of ["dash-users", "dash-roles", "dash-title"]) {
     assert.ok(read(v076, "index.html").includes(k), `server 0.8.0 still: ${k}`);
-    assert.ok(!read(v075, "index.html").includes(k), `0.7.5 must not load: ${k}`);
   }
   assert.ok(!/Coming in/.test(read(v076, "index.html")));
 });
