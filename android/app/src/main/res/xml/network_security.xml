@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Home servers are plain http on the local network, and Android cannot name "every private address": a domain-config matches host names or one exact IP, never a range. So cleartext is allowed everywhere and the app prefers https: a typed address without a scheme is tried as https first, and a typed https:// address is never downgraded. Only system certificates are trusted. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors><certificates src="system" /></trust-anchors>
+    </base-config>
+</network-security-config>
