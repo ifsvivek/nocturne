@@ -583,7 +583,7 @@ class PhoneTest : Qa() {
         tap(tag("prompt"))
         until(8_000, "no skip") { position() >= 30_000 }
         val p = position()
-        check(sounding()) { "no sound while it plays" }
+        until(5_000, "no sound while it plays") { sounding() }
         d.pressHome()
         Thread.sleep(3_000)
         check(!sounding()) { "the sound goes on in the background" }

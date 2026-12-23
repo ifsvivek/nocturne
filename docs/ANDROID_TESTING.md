@@ -9,8 +9,7 @@ The QA pass before the first signed release, 0.2.0 (version codes 30 to 34). It 
 | Name | Device | Notes |
 |---|---|---|
 | phone | emulator, API 35, x86_64, 1080 x 2400, 3 GB | software rendering, no hardware decoder |
-| phone, small | the same with 1 GB of memory | playback only |
-| tablet | emulator, API 35, x86_64, 2560 x 1600 | |
+| phone with 1 GB, tablet of 10 inches | | not run (deferred by the maintainer) |
 | tv | emulator, API 34, x86, 1920 x 1080 | no television image exists for API 35 |
 | JVM | JDK 21 | client library |
 
@@ -45,8 +44,8 @@ Files: `android/core/src/test/kotlin/.../ContractTest.kt`, `ClientTest.kt`, `Cor
 
 Files: `android/qa/src/main/kotlin/.../PhoneTest.kt` and `TvTest.kt` (the names below), `android/app/src/androidTest/.../EndToEndTest.kt`.
 
-| Area | Test | phone | tablet | Notes |
-|---|---|---|---|---|
+| Area | Test | phone | Notes |
+|---|---|---|---|
 @@PHONE@@
 
 | Area (television, keys only) | Test | tv | Notes |
@@ -61,13 +60,32 @@ Looked at by eye, from the screenshots of the runs: dark, light, following the s
 
 | Test | phone | tv | Notes |
 |---|---|---|---|
-@@ROBUST@@
+| Monkey, 3 seeds of 20,000 events, 50 ms apart | pass | pass | debug build with StrictMode; no crash, no hang. On the television mostly directions and OK |
+| Monkey with system keys, 20,000 events | pass | pass | the same |
+| StrictMode over all runs | pass | pass | the findings are Android's own: `SurfaceControl` finalizers, and file reads inside system libraries on the phone |
+| Cold start of the release, 10 times | median 244 ms, p95 1,017 ms | median 268 ms, p95 297 ms | `am start -W`; two of the ten on the phone took about a second on a busy build server |
+| 40 more detail pages opened and closed | 67.5 to 68.4 MB | 52.3 to 51.9 MB | PSS after 5 and after 45 pages; one activity throughout |
+| 12 more films opened and closed | 85.1 to 86.6 MB | 99.7 to 88.4 MB | PSS after 3 and after 15 films |
+| 5 minutes of playing | 71.8 to 59.1 MB | 60.2 to 57.0 MB | PSS at the start and at the end |
+| Skipped frames | at most 119 | at most 51 | software rendering, so no measure for a real device |
+| In the background | no requests, no socket, no wake lock | same code | `g1_quietInTheBackground` |
 
 ### D. The package
 
 | Test | Result | Notes |
 |---|---|---|
-@@PACKAGE@@
+| `:app:lintRelease` | pass | every warning is an error; the exceptions are in `android/app/lint.xml`, each with its reason. Kotlin warnings are errors too |
+| Licences | pass | 165 libraries: 164 Apache-2.0, 1 BSD-3-Clause; `android/scripts/licenses.sh --check`, texts in `android/THIRD_PARTY_NOTICES.md` |
+| Trackers, Play services | none | searched in the class names of the release |
+| Permissions | `INTERNET`, `ACCESS_NETWORK_STATE` | and the one androidx.core defines for the app itself |
+| Open to other apps | the launcher's activity only | a receiver of a library was open before and is removed |
+| Tokens and passwords in the log | none | every run searches the whole device log for the passwords and all tokens it used |
+| Tokens and passwords in the app's files | none in clear | read with `run-as` in the debug build |
+| Backup | refused | `bmgr backupnow` answers "Backup is not allowed" |
+| `mapping.txt` | pass | a crash forced in a throwaway build decodes to file and line; that code is not in the app |
+| The five APKs | pass | `scripts/android-inspect.sh`; the same source gave the same files twice |
+| Universal and x86_64 installed and started | pass | `scripts/android-smoke.sh` |
+| `scripts/android-sign.sh` | pass | its own test, with a throwaway key |
 
 ## Defects found and fixed
 
@@ -89,6 +107,8 @@ High: loses data or access, or a main flow does not work. Medium: a flow works b
 | Medium | Television: a held OK paused and played again at once, and a held Back could close two pages | A held key acts once | `c2_heldKeys` |
 | Medium | Television: a remote that is not a built-in D-pad (a phone as a remote) could not leave a text field | The field lets go in every direction | `d2`, `b3_theFocusIsNeverLost` |
 | Medium | The server keeps three open Quick Connect codes at most; a fourth visit to the form showed no code and never asked again | The form shows the code it has when it is opened again, and keeps asking | `a4_quickConnect` |
+| Medium | When Android's decoder service crashed during a film, the app said that the format is not supported and offered only Back | The film goes on by itself at the same place; if it happens again within 30 s, "Try again" | `c9_theDecoderDies` |
+| Medium | Television: Back from a film to the search results went into the text field, and the keyboard covered the results | The focus returns to the title | `b4_searchRemembers` |
 | Medium | A list with the same entry twice, or two chapters at the same time, would have ended the app; so would a damaged settings file | Entries are shown once; damaged settings start fresh | contract tests for the lists; the settings file by reading the code |
 | Medium | A pause report could overtake the stop report and leave the film running on the server; a stop report was lost when the network was gone | Reports go in order, the last one is tried four times | `c6_reports` |
 | Low | A file larger than the decoder promises to handle was refused without trying | It is tried | by reading the code |
@@ -110,6 +130,8 @@ High: loses data or access, or a main flow does not work. Medium: a flow works b
 
 ## Not tested here
 
+A tablet and a phone with 1 GB of memory: not run (deferred by the maintainer). A trial of seven playback tests with 1 GB on an earlier build passed, but it does not count for the released one.
+
 Real phones, tablets and televisions; arm64-v8a and armeabi-v7a builds (inspected only); hardware decoders, 4K, HDR, Dolby and DTS passthrough; Bluetooth and CEC remotes and the key codes of real sets; Chromecast; headphone and call interruptions; discovery of servers on a real network (the JVM test covers the messages); public https with a trusted certificate from a device (the JVM test covers it); an Android TV launcher showing the banner (its presence in the package is checked); the maintainer's signature and an update from one signed version to the next; battery use over hours.
 
 ## How to repeat it
@@ -123,11 +145,13 @@ scripts/android-gradle.sh :app:lintRelease                              # by its
 android/scripts/licenses.sh --check
 scripts/android-gradle.sh :app:assembleRelease && scripts/android-inspect.sh && scripts/android-qa.sh sign
 scripts/android-gradle.sh :app:assembleDebug :qa:assembleDebug
-scripts/android-qa.sh test phone ~/nocturne-android/qa/release-universal.apk PhoneTest    # or tablet; tv with release-x86.apk and TvTest
+scripts/android-qa.sh test phone ~/nocturne-android/qa/release-universal.apk PhoneTest    # tv with release-x86.apk and TvTest
 scripts/android-qa.sh up phone; scripts/android-qa.sh monkey <apk> 1 2 3; scripts/android-qa.sh measure <apk>; scripts/android-qa.sh down
 ```
 
 - `android/qa` is an app of its own with the tests in it. It runs in another process than the app, so it can end the app, watch it from outside and drive the minified release APK, whatever key signed it.
 - `scripts/android-qa-proxy.py` stands between the app and the server and plays a network or a server that fails: down, slow, cut off, 401, 429, 500, 503, a web page instead of an answer, a self-signed certificate. It also notes the tokens the app uses, and each run then looks for them and for the passwords in the device's log and in the app's files.
 - `scripts/android-qa-media.sh` makes the test films. A second server has a library of 1,300 films.
+- The emulator itself crashed twice on the build server (a segmentation fault of qemu, unrelated to the app). The scripts say "THE EMULATOR IS GONE"; repeat the run.
+- `c9_theDecoderDies` needs `adb root` first, which the phone's image allows and the television's does not.
 - Logs and screenshots stay in `~/nocturne-android/qa/out` on the build server; none are committed.
