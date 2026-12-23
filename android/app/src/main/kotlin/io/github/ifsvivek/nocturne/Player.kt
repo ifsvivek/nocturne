@@ -119,6 +119,7 @@ private class Session(val source: MediaSource, val id: String?, val segments: Li
 private class Failure(val text: String, val again: Boolean)
 
 /** The decoder failed although the device handles the format, so the film is not to blame. */
+@OptIn(UnstableApi::class)
 private fun decoderLost(e: PlaybackException) = e is ExoPlaybackException && e.type == ExoPlaybackException.TYPE_RENDERER && e.rendererFormatSupport == C.FORMAT_HANDLED &&
     e.errorCode in setOf(PlaybackException.ERROR_CODE_DECODER_INIT_FAILED, PlaybackException.ERROR_CODE_DECODING_FAILED, PlaybackException.ERROR_CODE_DECODING_RESOURCES_RECLAIMED)
 
