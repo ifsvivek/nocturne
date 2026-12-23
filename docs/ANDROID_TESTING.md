@@ -1,0 +1,133 @@
+# Test report of the Android app
+
+The QA pass before the first signed release, 0.2.0 (version codes 30 to 34). It ran on 2026-12-23 against `nocturne-server` built from the same tree. What the tests are and how to repeat them is at the end.
+
+**Recommendation: @@REC@@**
+
+## Where it ran
+
+| Name | Device | Notes |
+|---|---|---|
+| phone | emulator, API 35, x86_64, 1080 x 2400, 3 GB | software rendering, no hardware decoder |
+| phone, small | the same with 1 GB of memory | playback only |
+| tablet | emulator, API 35, x86_64, 2560 x 1600 | |
+| tv | emulator, API 34, x86, 1920 x 1080 | no television image exists for API 35 |
+| JVM | JDK 21 | client library |
+
+"Release" below is the minified APK of `assembleRelease` under the emulator's throwaway debug key, not the debug build. The real signature is the maintainer's and was not part of this.
+
+## Results
+
+| Section | Pass | Fail | Not tested |
+|---|---|---|---|
+@@SUMMARY@@
+
+### A. The client against the server's answers (JVM)
+
+Files: `android/core/src/test/kotlin/.../ContractTest.kt`, `ClientTest.kt`, `CoreTest.kt`; answers recorded with `scripts/android-fixtures.sh`.
+
+| Area | Test | Result | Notes |
+|---|---|---|---|
+| Every call | 29 recorded answers, path and content checked | pass | |
+| Damaged answers | every field of every answer once missing and once null | pass | failed before: a null picture tag cost the whole list |
+| Wrong types and shapes | a third of all fields with six wrong values, and 13 broken bodies per call | pass | an error page at most, never a crash |
+| Text | unknown fields, 340,000 characters, Japanese, Arabic, emoji, control characters | pass | |
+| Big lists | 5,000 films; 1,300 episodes, playlist entries, collection entries | pass | failed before: everything ended at 500 |
+| HTTP errors | 400, 401, 403, 404, 409, 429 with `Retry-After`, 500, 502, 503 on every call | pass | |
+| Bad network | no answer, cut before and in the body, truncated JSON, a hotel's sign-in page, a slow body | pass | |
+| http to https | the account is kept at the https address; the sign-in works through it | pass | failed before: signed in nowhere, or signed out at once |
+| https to http | never followed | pass | failed before |
+| Untrusted certificate | refused, no request gets through | pass | there is no per-server exception on purpose, see known issues |
+| Addresses | IPv6 with and without brackets, ports, several slashes, a path (`http://host:8099/jellyfin`), junk | pass | bare IPv6 failed before |
+| Sign-in without a token | is an error | pass | failed before |
+
+### B. On the emulators
+
+Files: `android/qa/src/main/kotlin/.../PhoneTest.kt` and `TvTest.kt` (the names below), `android/app/src/androidTest/.../EndToEndTest.kt`.
+
+| Area | Test | phone | tablet | Notes |
+|---|---|---|---|---|
+@@PHONE@@
+
+| Area (television, keys only) | Test | tv | Notes |
+|---|---|---|---|
+@@TV@@
+
+Formats, as the emulator's software decoders see them (a real device has its own list): H.264, VP9 and AV1 with AAC or Opus play; a file with sound only plays; AC-3 5.1 plays its picture and says that the sound is not supported; HEVC Main 10 and FFV1 say "This format is not supported on this device"; a file cut off in the middle says "File not available". None of them crashes.
+
+Looked at by eye, from the screenshots of the runs: dark, light, following the system, two accents, glass off, font scale 1.3 with a large display size, the pseudolocale `en-XB`, Arabic, German, and all television pages with their margins. The app is in English and always laid out from left to right, so under Arabic nothing is mirrored; no text was cut off or overlapped except the title in the player bar, which ends at its one line.
+
+### C. Robustness
+
+| Test | phone | tv | Notes |
+|---|---|---|---|
+@@ROBUST@@
+
+### D. The package
+
+| Test | Result | Notes |
+|---|---|---|
+@@PACKAGE@@
+
+## Defects found and fixed
+
+High: loses data or access, or a main flow does not work. Medium: a flow works badly. Low: a blemish.
+
+| Severity | Defect | Fix | Regression test |
+|---|---|---|---|
+| High | A library showed its first 500 titles and no more: the app asked for the whole list again each time and the server sends 500 at most. The same for shows, playlists and collections of more than 500 | Lists are read page by page | `aLibraryOfFiveThousandIsReadToItsEnd`, `b2_libraryToTheEnd` |
+| High | A server that sends http on to https: the token is left out after a redirect, so the account was signed out right after the sign-in | The account is made for the https address; a refusal after a redirect does not end an account | `aRedirectToHttpsBecomesTheAddress` |
+| High | After the server signed out one account, the app looked like new: the accounts on other servers were still stored but could not be reached | The sign-in page offers them, and has the address of the lost one filled in | `f7_aRevokedSession` |
+| High | "Connection lost" ended the film: only Back was offered | Six tries over 15 s, then "Try again", which goes on at the same place | `f2`, `f3`, `f4` |
+| High | A film in several parts ended after the first | The other parts follow by themselves | `c7_aFilmInTwoParts` |
+| Medium | When Android ended the app in the background, it came back at Home, and a film was gone | The pages, the place in the film and whether it was running are kept | `c2`, `e4` |
+| Medium | A changed font size while a film was open started it again at the old resume point | As above | `e3_theScreenIsBuiltAgainWhilePlaying` |
+| Medium | A refused token in the player or behind a button said "Wrong name or password" or "File not available" and left a dead account | Signs that account out like everywhere else | `f8_revokedWhilePlaying` |
+| Medium | The live connection stayed open in the background and tried again every 30 s | Closed with the screen, opened again with it, and what may have changed is loaded | `g1_quietInTheBackground` |
+| Medium | Offline, a page that was loaded before gave no sign of it; a new page span for up to 30 s on a connection of the lost network | A banner with "Try again", which also heals by itself; lost connections are dropped | `f1_noNetworkWhileBrowsing` |
+| Medium | A server that has just read its library can give a season two ids; its page then showed no or only some episodes | Seasons go by their number | `aSeasonHasItsEpisodesWhateverTheirIds`, `b5` |
+| Medium | Television: a held OK paused and played again at once, and a held Back could close two pages | A held key acts once | `c2_heldKeys` |
+| Medium | Television: a remote that is not a built-in D-pad (a phone as a remote) could not leave a text field | The field lets go in every direction | `d2`, `b3_theFocusIsNeverLost` |
+| Medium | The server keeps three open Quick Connect codes at most; a fourth visit to the form showed no code and never asked again | The form shows the code it has when it is opened again, and keeps asking | `a4_quickConnect` |
+| Medium | A list with the same entry twice, or two chapters at the same time, would have ended the app; so would a damaged settings file | Entries are shown once; damaged settings start fresh | contract tests for the lists; the settings file by reading the code |
+| Medium | A pause report could overtake the stop report and leave the film running on the server; a stop report was lost when the network was gone | Reports go in order, the last one is tried four times | `c6_reports` |
+| Low | A file larger than the decoder promises to handle was refused without trying | It is tried | by reading the code |
+| Low | An untrusted certificate said "No server found"; a bare IPv6 address was refused; Back from the sign-in form lost the typed address; two servers of the same name looked the same in Settings; the "+10 s" note lay under the pause button; one row the server could not make emptied Home | fixed | `a1`, `a4`, `ipv6AndPorts` |
+
+## Known issues
+
+| Severity | Issue |
+|---|---|
+| Medium | A server with a certificate of its own making cannot be used over https: the app refuses it and says so, and there is no switch to trust it. Use http on the home network, or a certificate from a public authority |
+| Low | A film in several parts resumes at its first part, because the server keeps a position for each part by itself |
+| Low | The place in a film can be lost by up to 10 s when the app or the device is switched off hard, and entirely if the network is also gone for more than about 15 s when the player closes |
+| Low | The app is English only, and not mirrored for right-to-left languages |
+| Low | Music libraries are not shown, and there are no trickplay pictures or picture-in-picture |
+| Low | On a television the keyboard opens as soon as a text field gets the focus; Back closes it |
+| Low (server) | For the first minutes after a library is added, `GET /Shows/{id}/Episodes` gives other `SeasonId`s than `GET /Shows/{id}/Seasons` gives as `Id`. The app no longer minds; other clients may show empty seasons |
+| Low (server) | Three open Quick Connect codes are the limit for all devices together, for five minutes each, and the 429 for a fourth has no `Retry-After` |
+| Low (server) | A film file called `Reel HEVC (2010).mkv` with an `.nfo` did not appear in its library; under another name it did |
+
+## Not tested here
+
+Real phones, tablets and televisions; arm64-v8a and armeabi-v7a builds (inspected only); hardware decoders, 4K, HDR, Dolby and DTS passthrough; Bluetooth and CEC remotes and the key codes of real sets; Chromecast; headphone and call interruptions; discovery of servers on a real network (the JVM test covers the messages); public https with a trusted certificate from a device (the JVM test covers it); an Android TV launcher showing the banner (its presence in the package is checked); the maintainer's signature and an update from one signed version to the next; battery use over hours.
+
+## How to repeat it
+
+One at a time, on the build server (`scripts/remote-ci.sh '<command>'`):
+
+```sh
+cargo build -p nocturne-server --locked
+scripts/android-gradle.sh :core:test :app:testDebugUnitTest
+scripts/android-gradle.sh :app:lintRelease                              # by itself: "Release" in a task name switches the ABI splits on
+android/scripts/licenses.sh --check
+scripts/android-gradle.sh :app:assembleRelease && scripts/android-inspect.sh && scripts/android-qa.sh sign
+scripts/android-gradle.sh :app:assembleDebug :qa:assembleDebug
+scripts/android-qa.sh test phone ~/nocturne-android/qa/release-universal.apk PhoneTest    # or tablet; tv with release-x86.apk and TvTest
+scripts/android-qa.sh up phone; scripts/android-qa.sh monkey <apk> 1 2 3; scripts/android-qa.sh measure <apk>; scripts/android-qa.sh down
+```
+
+- `android/qa` is an app of its own with the tests in it. It runs in another process than the app, so it can end the app, watch it from outside and drive the minified release APK, whatever key signed it.
+- `scripts/android-qa-proxy.py` stands between the app and the server and plays a network or a server that fails: down, slow, cut off, 401, 429, 500, 503, a web page instead of an answer, a self-signed certificate. It also notes the tokens the app uses, and each run then looks for them and for the passwords in the device's log and in the app's files.
+- `scripts/android-qa-media.sh` makes the test films. A second server has a library of 1,300 films.
+- Logs and screenshots stay in `~/nocturne-android/qa/out` on the build server; none are committed.

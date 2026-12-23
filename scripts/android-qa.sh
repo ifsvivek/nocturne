@@ -76,18 +76,19 @@ monkey() {
   rm -f "$out/monkey-logcat.txt"
   local apk=$1 sys=(--pct-syskeys 0 --pct-appswitch 0) kind=(--pct-touch 45 --pct-motion 20 --pct-nav 5 --pct-majornav 5) bad=0; shift
   [ "${*: -1}" != --system ] || { sys=(--pct-syskeys 8 --pct-appswitch 4); set -- "${@:1:$#-1}"; }
-  if [ "$(a shell getprop ro.build.characteristics | tr -d '\r' | grep -c tv)" = 1 ]; then kind=(--pct-touch 0 --pct-motion 0 --pct-trackball 0 --pct-pinchzoom 0 --pct-rotation 0 --pct-nav 55 --pct-majornav 40); fi
+  if a shell pm has-feature android.software.leanback | grep -q true; then kind=(--pct-touch 0 --pct-motion 0 --pct-trackball 0 --pct-pinchzoom 0 --pct-rotation 0 --pct-nav 50 --pct-majornav 30); fi
+  app=$("$bt/aapt2" dump packagename "$apk")
   run "$apk" $SIGN_IN | tail -2
   a shell cmd statusbar send-disable-flag statusbar-expansion >/dev/null 2>&1 || true
   a logcat -c
   for seed in "$@"; do
     for part in 1 2 3 4; do
       a shell monkey -p "$app" -s "$seed$part" --throttle 50 "${kind[@]}" "${sys[@]}" --pct-anyevent 0 -v 5000 >"$out/monkey-$seed$part.txt" 2>&1 || true
-      if ! grep -q "Monkey finished" "$out/monkey-$seed$part.txt"; then echo "seed $seed part $part: STOPPED"; grep -A12 "CRASH\|NOT RESPONDING" "$out/monkey-$seed$part.txt" | head -30; bad=1; fi
+      if ! grep -q "Monkey finished" "$out/monkey-$seed$part.txt"; then echo "seed $seed part $part: STOPPED"; grep -A12 "CRASH\|NOT RESPONDING" "$out/monkey-$seed$part.txt" | head -30 || true; bad=1; fi
       a logcat -d >>"$out/monkey-logcat.txt"; a logcat -c
       # It may have signed itself out, which would leave the rest of the run on one page.
-      a shell am start -n "$app/io.github.ifsvivek.nocturne.MainActivity" >/dev/null; sleep 4
-      state=$(a shell "uiautomator dump /sdcard/m.xml >/dev/null 2>&1; grep -c 'resource-id=.address' /sdcard/m.xml" | tr -d '\r')
+      a shell am start -n "$app/io.github.ifsvivek.nocturne.MainActivity" >/dev/null 2>&1; sleep 4
+      state=$(a shell "uiautomator dump /sdcard/m.xml >/dev/null 2>&1; grep -c 'resource-id=.address' /sdcard/m.xml; true" | tr -d '\r')
       echo "seed $seed part $part: $(grep -c "^:Sending\|^    //" "$out/monkey-$seed$part.txt" || true) lines, $(grep "Events injected" "$out/monkey-$seed$part.txt" || true)$([ "$state" = 0 ] || echo ", signed out: signing in again")"
       if [ "$state" != 0 ]; then a shell cmd statusbar send-disable-flag none >/dev/null 2>&1 || true; run "$apk" $SIGN_IN | tail -1; a shell cmd statusbar send-disable-flag statusbar-expansion >/dev/null 2>&1 || true; a logcat -c; fi
     done
@@ -98,6 +99,7 @@ monkey() {
   return $bad
 }
 measure() {
+  app=$("$bt/aapt2" dump packagename "$1")
   run "$1" $SIGN_IN | tail -2
   for i in $(seq 10); do a shell am force-stop "$app"; sleep 2; a shell am start -W -n "$app/io.github.ifsvivek.nocturne.MainActivity" | sed -n 's/TotalTime: //p' | tr -d '\r'; sleep 2; done | sort -n >"$out/start.txt"
   echo "cold start ms: median $(sed -n 5p "$out/start.txt"), p95 $(tail -1 "$out/start.txt") ($(paste -sd' ' "$out/start.txt"))"
