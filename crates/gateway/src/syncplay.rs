@@ -38,11 +38,12 @@ const MAX_PULL_BACK: i64 = 10 * 1000 * TICKS_PER_MS;
 const TICKS_PER_MS: i64 = 10_000;
 const NAME_MAX: usize = 100;
 
-fn utc(ms: i64) -> String {
-    format_utc(ms as f64)
+/// Milliseconds with the seven fraction digits Jellyfin clients are used to (as [`crate::auth::iso`]).
+pub(crate) fn utc(ms: i64) -> String {
+    format_utc(ms as f64).replace('Z', "0000Z")
 }
 
-fn now() -> i64 {
+pub(crate) fn now() -> i64 {
     now_ms() as i64
 }
 
@@ -495,6 +496,11 @@ impl Group {
         self.enter(Phase::Idle, reason, now);
     }
 
+    /// The same item again: clients load an entry only when its id is new to them.
+    fn renew(&mut self, i: usize) {
+        self.queue[i].id = random_hex::<16>();
+    }
+
     /// Next or previous, once per entry however many members ask.
     fn step(&mut self, from: &str, forward: bool, reason: &str, now: i64) {
         if self.queue.is_empty() || from != self.current_id() {
@@ -511,8 +517,7 @@ impl Group {
             (_, false) => i - 1,
         };
         if to == i {
-            // The same item again: clients load an entry only when its id is new to them.
-            self.queue[i].id = random_hex::<16>();
+            self.renew(i);
         }
         let q = if forward { "NextItem" } else { "PreviousItem" };
         self.load(to, 0, q, reason, now);
@@ -651,6 +656,9 @@ impl Group {
             }
             Op::SetItem(id) => {
                 if let Some(i) = self.queue.iter().position(|e| e.id == id) {
+                    if i == self.current {
+                        self.renew(i);
+                    }
                     self.load(i, 0, "SetCurrentItem", reason, now);
                 }
             }
@@ -1544,6 +1552,19 @@ mod tests {
                 assert!(g.take_out().is_empty(), "{mode}");
             }
         }
+    }
+
+    #[test]
+    fn choosing_the_playing_entry_again_restarts_it_as_a_new_entry() {
+        let mut g = playing(2);
+        let id = g.current_id();
+        g.apply("a", Op::SetItem(id.clone()), T + 9_000);
+        assert_eq!(
+            show(g.take_out()),
+            ["ab queue SetCurrentItem 0/2", "ab =Waiting"]
+        );
+        assert_ne!(g.current_id(), id);
+        assert_eq!(utc(T), "2027-01-15T08:00:00.0000000Z");
     }
 
     #[test]

@@ -26,8 +26,7 @@ fn empty_result() -> Value {
 /// `GET /GetUtcTime`: clients use it to measure the clock offset.
 /// In milliseconds: SyncPlay clients align their players by it.
 async fn utc_time() -> Json<Value> {
-    use nocturne_jellyfin_user::syncplay::{format_utc, now_ms};
-    let now = format_utc(now_ms());
+    let now = crate::syncplay::utc(crate::syncplay::now());
     Json(json!({"RequestReceptionTime": now, "ResponseTransmissionTime": now}))
 }
 

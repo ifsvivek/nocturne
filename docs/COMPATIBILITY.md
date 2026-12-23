@@ -30,7 +30,7 @@ NOCTURNE's server (`nocturne-server`, gateway module, port 8099) answers the Jel
 - Direct play with seeking, audio track switching done by the client, and text subtitles delivered as files (SRT, ASS, WebVTT).
 - Playlists and collections created in an app (kept by the gateway), live updates when a library folder changes, and remote control of your own devices.
 
-- Watch together (SyncPlay) between accounts of the same NOCTURNE server, with Jellyfin apps and the NOCTURNE desktop app in one group: create, join, queue, play, pause, seek, next and previous, repeat and shuffle. Everyone needs an account that may see what is played, and a guest cannot take part. Tested with protocol clients and NOCTURNE's own client, not yet with every official app. A group on a Jellyfin server behind the gateway stays on that server. Details in [syncplay.md](syncplay.md#groups-hosted-by-the-gateway).
+- Watch together (SyncPlay) between accounts of the same NOCTURNE server, with Jellyfin apps and the NOCTURNE desktop app in one group: create, join, queue, play, pause, seek, next and previous, repeat and shuffle. Everyone needs an account that may see what is played, and a guest cannot take part. Tested with protocol clients and NOCTURNE's own client, not yet with the official apps. A group on a Jellyfin server behind the gateway stays on that server. Details in [syncplay.md](syncplay.md#groups-hosted-by-the-gateway).
 
 ## What does not work, by decision
 

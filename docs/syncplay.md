@@ -93,7 +93,7 @@ A NOCTURNE server's gateway hosts groups itself (`crates/gateway/src/syncplay.rs
 - **Waiting**: a new item or a seek waits for every member's `Ready`, for at most 10 s, then starts for everyone with one `Unpause`, 0.5 to 3 s ahead (twice the slowest member's `Ping`). A member that was too late, or joined while the group plays, gets that same `Unpause` again when it reports `Ready` and catches up. Members with `IgnoreWait` and members without a socket are not waited for.
 - **Stalls**: `Buffering` pauses the others at the stalled member's position (at most 10 s back) until it is `Ready`.
 - **End of the queue**: `NextItem` on the last entry stops the group unless a repeat mode is on. A repeated entry gets a new `PlaylistItemId`, so clients load it again.
-- **Sockets**: a member without a socket for 30 s leaves the group; a group without members is gone.
+- **Sockets**: a member without a socket for 30 s leaves the group; one that comes back earlier is waited for again from its next request on; a group without members is gone.
 - **Limits**: 50 groups, 20 members, 500 queue entries, 20 requests per second and device.
 
 Tests: the state machine in `syncplay.rs`; `crates/gateway/tests/syncplay.rs` runs raw WebSocket clients and NOCTURNE's own client and engine against a gateway.

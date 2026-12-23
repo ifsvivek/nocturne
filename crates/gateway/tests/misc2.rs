@@ -196,7 +196,7 @@ async fn small_routes_names_and_session_fields() {
     for k in ["RequestReceptionTime", "ResponseTransmissionTime"] {
         let t = v[k].as_str().unwrap();
         assert!(
-            t.len() >= 24 && t.as_bytes()[19] == b'.' && t.ends_with('Z'),
+            t.len() == 28 && t.as_bytes()[19] == b'.' && t.ends_with('Z'),
             "{t}"
         );
     }
