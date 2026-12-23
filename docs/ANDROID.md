@@ -20,7 +20,7 @@ One APK for phones, tablets and Android TV, in `android/`. It is a client of a N
 
 ## Build and test
 
-Everything runs on the build server through `scripts/remote-ci.sh`; the toolchain, caches, emulators and build output live below `~/nocturne-android` there (about 10 GB). adb uses its own server port 5039 and its own `HOME`, so a developer's adb is not touched.
+Everything runs on the build server through `scripts/remote-ci.sh`; the toolchain, caches, emulators and build output live below `~/nocturne-android` there (about 10 GB). Run one of these at a time: each run replaces the tree on the server. adb uses its own server port 5039 and its own `HOME`, so a developer's adb is not touched.
 
 ```sh
 scripts/remote-ci.sh 'scripts/android-env.sh setup'                                  # once: JDK 21, SDK, emulators
