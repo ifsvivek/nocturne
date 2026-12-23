@@ -1,5 +1,5 @@
 import { artBanner } from "../metabanner.js";
-import { h, clear, KINDS, kindLabel, table, art, dialog, field, select, sw, dateOnly, act, toast, posterCard, chips, menu, empty } from "../ui.js";
+import { h, clear, KINDS, kindLabel, table, art, dialog, field, select, sw, dateOnly, act, toast, posterCard, chips, menu, empty, scanResult } from "../ui.js";
 import { get, getPage, post, onEvent } from "../api.js";
 import { icon } from "../icons.js";
 
@@ -12,7 +12,11 @@ const SORTS = { name: "Name", added: "Newest first", year: "Year" };
 const PAGE = 96;
 
 /** What is missing of a title of GET /library/titles, or nothing when it is complete. */
-const lack = (t) => (!t.monitored ? "not monitored" : !t.on_disk ? "missing" : t.on_disk < t.units ? `${t.on_disk} of ${t.units}` : null);
+const lack = (t) => {
+  if (!t.monitored) return "not monitored";
+  const have = t.on_disk + (t.owned || 0);
+  return !have ? "missing" : have < t.units ? `${t.on_disk} / ${t.units} on disk` : null;
+};
 
 /** Pick the right title for an unmatched folder: search the provider, pick a hit, or give name and year by hand. Resolves to the title id or null. */
 async function matchDialog(u, kind) {
@@ -148,7 +152,18 @@ export async function render(view) {
   const scan = h("button", { type: "button", title: "Look for files already in the library folders" }, "Scan folders");
   const refreshArt = h("button", { type: "button", title: "Fetch posters and details again, including for titles that found nothing before" }, "Refresh artwork");
   const unmatchedBtn = h("button.btn", { type: "button", hidden: true });
-  view.actions.append(unmatchedBtn, menu("More", [scan, refreshArt]), add);
+  const moreMenu = menu("More", [scan, refreshArt]);
+  view.actions.append(unmatchedBtn, moreMenu, add);
+  /** One "Rescan <library>" per library folder: the scan route of that library (it also drops the records of imported files that were deleted by hand). */
+  const rescans = () => {
+    const list = moreMenu.querySelector(".menu-list");
+    list.querySelectorAll("[data-rescan]").forEach((b) => b.remove());
+    for (const l of libs) {
+      const b = h("button", { type: "button", "data-rescan": "", title: `Look for changes in ${l.root}` }, `Rescan ${l.name}`);
+      b.addEventListener("click", () => act(b, () => post(`/library/libraries/${l.id}/scan`), `Scanning ${l.name}`));
+      list.append(b);
+    }
+  };
   refreshArt.addEventListener("click", () => act(refreshArt, () => post("/library/refresh"), "Refreshing artwork in the background"));
   scan.addEventListener("click", () => act(scan, () => post("/library/jobs/library_scan/run"), "Scanning the library folders"));
   unmatchedBtn.addEventListener("click", async () => { await unmatchedDialog(); reload(); });
@@ -194,7 +209,7 @@ export async function render(view) {
       h("td", h("a.row.nowrap", { href: `/library/${t.id}`, "data-link": true }, art(t.id, t.name, "thumb"), t.name)),
       h("td", kindLabel(t.kind)),
       h("td.num", t.year || ""),
-      h("td", t.units ? h("span.badge", { class: t.on_disk === t.units ? "ok" : "" }, `${t.on_disk} of ${t.units}`) : ""),
+      h("td", t.units ? h("span.badge", { class: t.on_disk + (t.owned || 0) === t.units ? "ok" : "" }, `${t.on_disk} of ${t.units}`, t.owned ? ` (+${t.owned} on another device)` : "") : ""),
       h("td.muted.hide-narrow", dateOnly(t.added)),
       h("td", t.monitored ? h("span.badge.ok", "Yes") : h("span.badge", "No")));
     [...tr.cells].forEach((c, i) => c.setAttribute("data-label", names[i]));
@@ -229,6 +244,7 @@ export async function render(view) {
     if (mine !== epoch) return;
     const [page, folders, unmatched] = got;
     libs = folders;
+    rescans();
     unmatchedBtn.hidden = !unmatched.length;
     unmatchedBtn.textContent = `${unmatched.length} unmatched`;
     ({ total } = page);
@@ -290,7 +306,7 @@ export async function render(view) {
     if (m?.module === "library" && m.kind === "library.changed") soon();
     if (m?.module !== "library" || m.kind !== "scan" || m.data?.phase !== "done" || !m.data.summary) return;
     const s = m.data.summary;
-    toast(`Scan: ${s.files} files, ${s.titles_added} new titles, ${s.unmatched} unmatched`);
+    toast(`Scan: ${scanResult(s)}`);
     soon();
   });
   return () => { offTitle(); offScan(); near?.disconnect(); clearTimeout(later); clearTimeout(wait); };

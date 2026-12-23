@@ -4,6 +4,16 @@ Changes to `nocturne-server`, released under tags `server-vX.Y.Z`. The desktop a
 
 ## [Unreleased]
 
+### Added
+- "Mark as already on my device": a unit can be flagged `owned_elsewhere` (`PUT /library/titles/{id}/units/{unit}/owned`, bulk `PUT /library/titles/{id}/owned` with `owned`, `units`, `season`). It is never searched or grabbed, is not counted as missing, needs no monitoring, skips the calendar and the Missing shelf, and the flag clears by itself when a file for it appears in the library folder. The title page shows "12 on disk, 8 on another device, 5 missing" and per-season buttons.
+- `POST /library/titles/{id}/rescan` (forced scan of the title's library) and a Rescan button on the title page, a "Rescan <library>" entry per library in the Library menu, with a result line ("3 files gone, 2 found").
+- Master switch "Find and download media" in Settings: sets `[downloads] enabled` and the new `[library] auto_search` together. Off, the jobs `rss_sync`, `missing_search` and `upgrade_search` do nothing, requests are not approved by themselves (`requests.auto_approve` keeps its value), and a title's Search buttons say "Downloads are off". The Queue and Requests pages show a note while it is off.
+- `/status` has `without_file` and `auto_search`.
+
+### Fixed
+- Files NOCTURNE imported that were later deleted by hand: a scan (and the change check) now drops the unit's record when the library folder is readable (never for an unmounted, unreadable or empty folder), so the unit is missing again, "Imported" badges and "N of M on disk" are right, and the activity log says "File gone from disk: ...". The grab history stays, nothing on disk is touched.
+- `/status` `missing` and the Missing shelf count wanted units only (title and unit monitored, released, not owned elsewhere); units of titles that are turned off no longer count. The old figure is `without_file`.
+
 ### Changed
 - Dashboard title page: an episode that is already on disk no longer shows the Search button and the Monitor switch (they only make sense for a missing episode).
 

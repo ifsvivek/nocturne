@@ -86,7 +86,7 @@ export async function render(view) {
   async function show(i, focus) {
     const { t, kicker } = stage[i];
     const d = await get(`/library/titles/${t.id}`).catch(() => ({ title: t, units: [] }));
-    const missing = d.units.filter((u) => u.monitored && !u.file).length;
+    const missing = d.title.monitored === false ? 0 : d.units.filter((u) => u.monitored && !u.file && !u.owned_elsewhere).length;
     const find = missing ? h("button.btn.big.glass", { type: "button" }, `Find ${missing} missing`) : null;
     if (find) find.addEventListener("click", () => act(find, () => post(`/library/titles/${t.id}/search`, { units: [] }), "Search started"));
     const dots = stage.length > 1 ? h("div.hero-foot", { role: "group", "aria-label": "Featured titles" }, stage.map((x, n) => h("button.pager", { type: "button", "aria-pressed": String(n === i), "aria-label": x.t.name, on: { click: () => n !== i && show(n, true) } }))) : null;
@@ -120,12 +120,12 @@ export async function render(view) {
       seen = await watching(every).catch(() => seen);
     }
     const names = new Map(every.map((t) => [t.id, t.name]));
-    const missing = due.filter((e) => e.unit.monitored && !e.unit.file).reverse().slice(0, 24);
+    const missing = due.filter((e) => e.unit.monitored && !e.unit.file && !e.unit.owned_elsewhere).reverse().slice(0, 24);
     const loading = queue.filter((q) => q.grab.state === "downloading").slice(0, 24);
     const waiting = asks.filter((r) => r.status === "pending");
     const added = recent().slice(0, 24);
     // Then the monitored titles that lack something without a date of the last year (films, older episodes).
-    const wanted = titles.filter((t) => t.monitored && t.on_disk < Math.max(t.units, 1) && !missing.some((e) => e.title === t.id)).slice(0, 24 - missing.length);
+    const wanted = titles.filter((t) => t.monitored && t.on_disk + (t.owned || 0) < Math.max(t.units, 1) && !missing.some((e) => e.title === t.id)).slice(0, 24 - missing.length);
 
     clear(shelves,
       seen.length ? shelf("Continue", seen.slice(0, 12).map(({ t, episode, at }) => wideCard({ id: t.id, name: t.name, sub: [episode, when(at)].filter(Boolean).join(" · ") })), { wide: true }) : null,
@@ -143,7 +143,7 @@ export async function render(view) {
       }), { wide: true, href: "/requests", more: "Requests" }) : null,
       missing.length || wanted.length ? shelf("Missing", [
         ...missing.map((e) => wideCard({ id: e.title, name: e.title_name, sub: [episodeCode(e.unit), e.unit.name, e.unit.air_date].filter(Boolean).join(" · ") })),
-        ...wanted.map((t) => wideCard({ id: t.id, name: t.name, sub: t.on_disk ? `${t.on_disk} of ${t.units} on disk` : [kindLabel(t.kind), t.year].filter(Boolean).join(" · ") })),
+        ...wanted.map((t) => wideCard({ id: t.id, name: t.name, sub: t.on_disk ? `${t.on_disk} / ${t.units} on disk` : [kindLabel(t.kind), t.year].filter(Boolean).join(" · ") })),
       ], { wide: true, href: "/library?show=missing" }) : null);
 
     const stat = (v, k) => h("div.stat", h("div.v", v), h("div.k", k));

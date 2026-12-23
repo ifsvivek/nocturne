@@ -1,5 +1,6 @@
 import { h, clear, art, empty, chips, KINDS, kindLabel, when, act, confirm, dialog, field, select } from "../ui.js";
 import { getOr, post, del, onEvent, can } from "../api.js";
+import { offBanner } from "../metabanner.js";
 
 const STATUS = { pending: ["Pending", "warn"], approved: ["Approved", "ok"], downloading: ["Downloading", "accent"], available: ["Available", "ok"], declined: ["Declined", "danger"] };
 
@@ -35,7 +36,13 @@ export async function render(view) {
 
   let show = "";
   const box = h("div");
+  /** The page, then the note while finding media is switched off. */
   async function load() {
+    await draw();
+    const note = await offBanner();
+    if (note) view.body.prepend(note);
+  }
+  async function draw() {
     const list = await getOr("/requests", null);
     if (list === null) {
       clear(view.body, empty("The requests module is switched off.", can("server.settings") ? h("a.btn.primary", { href: "/settings", "data-link": true }, "Open Settings") : null));
