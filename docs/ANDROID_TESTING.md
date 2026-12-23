@@ -2,7 +2,7 @@
 
 The QA pass before the first signed release, 0.2.0 (version codes 30 to 34). It ran on 2026-12-23 against `nocturne-server` built from the same tree. What the tests are and how to repeat them is at the end.
 
-**Recommendation: @@REC@@**
+**Recommendation: ship with caveats.** Everything that was run passes on the final code, and no known issue loses data or access. The caveats: no real phone or television has run it, so hardware decoders, real remotes and the arm builds are unproven; tablet and 1 GB runs are deferred; and the signed APK still needs one install on a real device.
 
 ## Where it ran
 
@@ -19,7 +19,14 @@ The QA pass before the first signed release, 0.2.0 (version codes 30 to 34). It 
 
 | Section | Pass | Fail | Not tested |
 |---|---|---|---|
-@@SUMMARY@@
+| A. Client (JVM) | 37 | 0 | |
+| B. Phone, `PhoneTest` | 37 | 0 | tablet and 1 GB deferred |
+| B. Television, `TvTest` | 13 | 0 | |
+| B. End-to-end tests of the debug build, phone and television | 16 | 0 | |
+| C. Robustness | all rows below | 0 | |
+| D. Package | all rows below | 0 | the maintainer's signature |
+
+The counts of A, B and D are from the final app code. In C, the final code had one more storm of 20,000 events on the phone; the other storms and the measurements ran on builds of the same day, before the player learnt to survive a lost decoder.
 
 ### A. The client against the server's answers (JVM)
 
@@ -46,11 +53,59 @@ Files: `android/qa/src/main/kotlin/.../PhoneTest.kt` and `TvTest.kt` (the names 
 
 | Area | Test | phone | Notes |
 |---|---|---|---|
-@@PHONE@@
+| Sign-in | `a1_addressErrors` | pass | wrong addresses, a site that is no server, an untrusted certificate, http to https |
+|  | `a2_noNetwork` | pass | signing in under airplane mode |
+|  | `a3_wrongPasswordThenTheLimit` | pass | wrong password, then the server's 429 |
+|  | `a4_quickConnect` | pass | code shown, approved, kept when the form opens again |
+|  | `a5_twoServers` | pass | a second server added, switched and signed out |
+| Browsing | `b1_homeRows` | pass | the rows of Home, against the server |
+|  | `b2_libraryToTheEnd` | pass | 1,300 films, to the last |
+|  | `b3_sortAndFilter` | pass | sort and filter |
+|  | `b4_versions` | pass | a film in two versions |
+|  | `b5_showSpecialsExtrasChapters` | pass | seasons, specials, extras, chapters |
+|  | `b6_search` | pass | search |
+| Playback | `c1_controls` | pass | play, pause, seek, back |
+|  | `c2_resumeAfterTheProcessEnds` | pass | Android ends the app during a film |
+|  | `c3_tracks` | pass | sound and subtitle tracks |
+|  | `c4_introAndNextEpisode` | pass | skip intro, countdown, stay, next episode |
+|  | `c5_theEndReturns` | pass | the end returns to the page |
+|  | `c6_reports` | pass | start, position, pause and stop reach the server |
+|  | `c7_aFilmInTwoParts` | pass | a film in two parts |
+|  | `c8_formats` | pass | seven formats, see below |
+|  | `c9_theDecoderDies` | pass | Android's decoder service is killed twice; needs adb as root |
+| Marks | `d1_marks` | pass | watched and favourite, against the server |
+|  | `d2_playlists` | pass | create, add, open |
+| Android | `e1_rotation` | pass | rotation |
+|  | `e2_backgroundAndScreenOff` | pass | background and screen off during a film |
+|  | `e3_theScreenIsBuiltAgainWhilePlaying` | pass | font size changed during a film |
+|  | `e4_theBackStackSurvivesTheProcess` | pass | the open pages after the process ended |
+|  | `e5_looks` | pass | dark, light, accents, glass off, large font and display |
+|  | `e6_otherLocales` | pass | pseudolocale, Arabic, German |
+| Bad network | `f1_noNetworkWhileBrowsing` | pass | airplane mode while browsing |
+|  | `f2_noNetworkWhilePlaying` | pass | airplane mode during a film |
+|  | `f3_theServerRestartsWhilePlaying` | pass | the server restarts during a film |
+|  | `f4_aConnectionThatBreaksOff` | pass | a connection that breaks off again and again |
+|  | `f5_aSlowNetwork` | pass | a slow network |
+|  | `f6_errorsOfTheServer` | pass | 429, 500, 503, a web page instead of an answer |
+|  | `f7_aRevokedSession` | pass | the server signs the account out |
+|  | `f8_revokedWhilePlaying` | pass | the same during a film |
+| Idle | `g1_quietInTheBackground` | pass | no traffic and no wake lock in the background |
 
 | Area (television, keys only) | Test | tv | Notes |
 |---|---|---|---|
-@@TV@@
+| Sign-in | `a1_quickConnectAndTheCode` | pass | the code and its size on the screen |
+|  | `a2_passwordByRemote` | pass | name and password typed |
+| Browsing | `b1_everyScreenAndBack` | pass | every page, and Back from it |
+|  | `b2_rowsRemember` | pass | rows and pages remember the focus |
+|  | `b3_theFocusIsNeverLost` | pass | 720 random directions on six pages |
+|  | `b4_searchRemembers` | pass | Back to the search results |
+| Playback | `c1_mediaKeys` | pass | media keys |
+|  | `c2_heldKeys` | pass | held keys act once |
+|  | `c3_tracksByRemote` | pass | track panel |
+|  | `c4_introAndNextEpisode` | pass | skip intro, next episode |
+| Errors | `d1_errorsHaveTheFocus` | pass | every error page can be left |
+|  | `d2_revokedAndRestored` | pass | signed out by the server, signed in again |
+| Launcher | `e1_theLauncherHasIt` | pass | banner and leanback activity in the package |
 
 Formats, as the emulator's software decoders see them (a real device has its own list): H.264, VP9 and AV1 with AAC or Opus play; a file with sound only plays; AC-3 5.1 plays its picture and says that the sound is not supported; HEVC Main 10 and FFV1 say "This format is not supported on this device"; a file cut off in the middle says "File not available". None of them crashes.
 
@@ -62,7 +117,7 @@ Looked at by eye, from the screenshots of the runs: dark, light, following the s
 |---|---|---|---|
 | Monkey, 3 seeds of 20,000 events, 50 ms apart | pass | pass | debug build with StrictMode; no crash, no hang. On the television mostly directions and OK |
 | Monkey with system keys, 20,000 events | pass | pass | the same |
-| StrictMode over all runs | pass | pass | the findings are Android's own: `SurfaceControl` finalizers, and file reads inside system libraries on the phone |
+| StrictMode | none on the final code | 8 or 9 per storm | on the television all are Android's own `SurfaceControl` finalizers. An earlier phone storm had 13 in the log of the whole device, some in obfuscated code that is not the app's; they were not traced to a process and did not come back |
 | Cold start of the release, 10 times | median 244 ms, p95 1,017 ms | median 268 ms, p95 297 ms | `am start -W`; two of the ten on the phone took about a second on a busy build server |
 | 40 more detail pages opened and closed | 67.5 to 68.4 MB | 52.3 to 51.9 MB | PSS after 5 and after 45 pages; one activity throughout |
 | 12 more films opened and closed | 85.1 to 86.6 MB | 99.7 to 88.4 MB | PSS after 3 and after 15 films |
@@ -130,7 +185,7 @@ High: loses data or access, or a main flow does not work. Medium: a flow works b
 
 ## Not tested here
 
-A tablet and a phone with 1 GB of memory: not run (deferred by the maintainer). A trial of seven playback tests with 1 GB on an earlier build passed, but it does not count for the released one.
+A tablet and a phone with 1 GB of memory: not run (deferred by the maintainer). Before that decision seven playback tests had run with 1 GB: all passed on an earlier build; on the final one six passed and `e2` failed on a race in the test, which is corrected but was not repeated with 1 GB.
 
 Real phones, tablets and televisions; arm64-v8a and armeabi-v7a builds (inspected only); hardware decoders, 4K, HDR, Dolby and DTS passthrough; Bluetooth and CEC remotes and the key codes of real sets; Chromecast; headphone and call interruptions; discovery of servers on a real network (the JVM test covers the messages); public https with a trusted certificate from a device (the JVM test covers it); an Android TV launcher showing the banner (its presence in the package is checked); the maintainer's signature and an update from one signed version to the next; battery use over hours.
 
