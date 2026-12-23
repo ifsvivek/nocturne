@@ -22,7 +22,7 @@ The QA pass before the first signed release, 0.2.0 (version codes 30 to 34). It 
 | A. Client (JVM) | 37 | 0 | |
 | B. Phone, `PhoneTest` | 37 | 0 | tablet and 1 GB deferred |
 | B. Television, `TvTest` | 13 | 0 | |
-| B. End-to-end tests of the debug build, phone and television | 16 | 0 | |
+| B. End-to-end tests of the debug build | 8 on the phone, 6 on the television | 0 | 2 are for touch only |
 | C. Robustness | all rows below | 0 | |
 | D. Package | all rows below | 0 | the maintainer's signature |
 
