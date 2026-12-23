@@ -4,6 +4,8 @@ package io.github.ifsvivek.nocturne
 import android.app.UiModeManager
 import android.content.Intent
 import android.content.res.Configuration
+import android.os.Build
+import android.os.SystemClock
 import android.view.KeyEvent
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -19,7 +21,6 @@ import io.github.ifsvivek.nocturne.core.Client
 import io.github.ifsvivek.nocturne.core.Device
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
@@ -51,7 +52,23 @@ class EndToEndTest {
     }
 
     private fun tag(t: String): BySelector = By.res(t)
-    private fun find(s: BySelector, ms: Long = 15_000): UiObject2 = d.wait(Until.findObject(s), ms) ?: run {
+
+    /** The system hands out remembered nodes that can be several changes old; without this a changed label is not seen. */
+    private fun look(s: BySelector): UiObject2? {
+        if (Build.VERSION.SDK_INT >= 34) ins.uiAutomation.clearCache()
+        return d.findObject(s)
+    }
+
+    private fun wait(s: BySelector, ms: Long): UiObject2? {
+        val end = SystemClock.uptimeMillis() + ms
+        while (true) {
+            look(s)?.let { return it }
+            if (SystemClock.uptimeMillis() > end) return null
+            Thread.sleep(150)
+        }
+    }
+
+    private fun find(s: BySelector, ms: Long = 15_000): UiObject2 = wait(s, ms) ?: run {
         shot("failure")
         throw AssertionError("not on screen: $s")
     }
@@ -76,7 +93,7 @@ class EndToEndTest {
     private fun shot(n: String) {
         Thread.sleep(300)
         val dir = File(ctx.getExternalFilesDir(null), "shots").apply { mkdirs() }
-        d.takeScreenshot(File(dir, "${if (tv) "tv" else "phone"}-$n.png"))
+        d.takeScreenshot(File(dir, "${if (tv) "tv" else "phone"}-${if (n == "failure") "failure-${System.currentTimeMillis() / 1000 % 10000}" else n}.png"))
     }
 
     private fun keys(vararg codes: Int) = codes.forEach {
@@ -88,14 +105,15 @@ class EndToEndTest {
 
     /** Shows the controls and reads the position. */
     private fun position(): Long {
+        var seen = ""
         for (i in 0..5) {
-            d.findObject(tag("position"))?.let { o -> runCatching { return millis(o.text) } }
+            look(tag("position"))?.let { o -> runCatching { return millis(o.text) }.onFailure { e -> seen += " $e" } }
             if (tv) keys(KeyEvent.KEYCODE_DPAD_UP) else d.click(d.displayWidth / 2, d.displayHeight / 4)
-            d.wait(Until.hasObject(tag("position")), 2_500)
+            wait(tag("position"), 2_500)
             if (i == 0) shot("position-look")
         }
         shot("failure")
-        throw AssertionError("no position")
+        throw AssertionError("no position$seen")
     }
 
     private fun movie(name: String) = runBlocking { other.search(name).first { it.name == name } }
@@ -103,7 +121,7 @@ class EndToEndTest {
     /** Moves the focus until [s] holds it. */
     private fun walk(s: BySelector, key: Int, most: Int = 12) {
         repeat(most) {
-            if (d.findObject(s)?.let { it.isFocused || it.hasObject(By.focused(true)) || it.parent?.isFocused == true } == true) return
+            if (look(s)?.let { it.isFocused || it.hasObject(By.focused(true)) || it.parent?.isFocused == true } == true) return
             keys(key)
         }
         shot("failure")
@@ -123,9 +141,16 @@ class EndToEndTest {
 
     @Test
     fun a_signIn() {
+        // The emulator's network comes up a little after the system says it has booted.
+        for (i in 0..30) if (runBlocking { Client.probe(url, Device("e2e", "e2e", "1")) } != null) break else Thread.sleep(1_000)
         find(tag("address")).text = url
         shot("01-address")
-        tap(tag("connect"))
+        if (tv) {
+            walk(tag("connect"), KeyEvent.KEYCODE_DPAD_DOWN)
+            keys(KeyEvent.KEYCODE_DPAD_CENTER)
+        } else {
+            tap(tag("connect"))
+        }
         val code = find(tag("code"))
         shot("02-sign-in")
         if (tv) {
@@ -231,13 +256,14 @@ class EndToEndTest {
 
         // The subtitle file beside the film.
         if (tv) {
-            keys(KeyEvent.KEYCODE_DPAD_UP)
+            // Down to the row of buttons, wherever the focus was; on the bar left and right would seek.
+            keys(KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_DOWN)
             find(tag("playpause"))
-            walk(By.desc("Subtitles"), KeyEvent.KEYCODE_DPAD_RIGHT)
+            walk(tag("subtitles"), KeyEvent.KEYCODE_DPAD_RIGHT)
             keys(KeyEvent.KEYCODE_DPAD_CENTER)
         } else {
             position()
-            tap(By.desc("Subtitles"))
+            tap(tag("subtitles"))
         }
         find(By.textContains("ng")) // "English ..." in the list
         shot("11-subtitle-panel")
@@ -247,7 +273,7 @@ class EndToEndTest {
 
         // Past the intro, then leave: the server has the position, and the page offers to resume.
         if (tv) {
-            d.wait(Until.gone(tag("position")), 8_000)
+            while (look(tag("position")) != null) Thread.sleep(300)
             keys(KeyEvent.KEYCODE_DPAD_CENTER)
         } else {
             tap(tag("prompt"))
@@ -256,7 +282,7 @@ class EndToEndTest {
         assertTrue("skipped to the end of the intro", position() >= 30_000)
         shot("13-player-controls")
         d.pressBack()
-        if (d.wait(Until.hasObject(tag("detail")), 2_000) != true) d.pressBack()
+        if (wait(tag("detail"), 2_000) == null) d.pressBack()
         find(By.textContains("Resume"))
         val ticks = runBlocking { other.item(m.id) }.userData.positionTicks
         assertTrue("$ticks", ticks > 300_000_000)
@@ -278,16 +304,16 @@ class EndToEndTest {
         } else {
             tap(tag("watched"))
         }
-        assertNotNull(d.wait(Until.findObject(By.desc("Mark as unwatched")), 8_000))
+        find(By.desc("Mark as unwatched"))
         if (tv) {
             walk(tag("favourite"), KeyEvent.KEYCODE_DPAD_RIGHT)
             keys(KeyEvent.KEYCODE_DPAD_CENTER)
         } else {
             tap(tag("favourite"))
         }
-        assertNotNull(d.wait(Until.findObject(By.desc("Remove from favourites")), 8_000))
+        find(By.desc("Remove from favourites"))
         val u = runBlocking { other.item(m.id) }.userData
-        assertTrue(u.played && u.favourite)
+        assertTrue("$u", u.played && u.favourite)
         shot("15-marked")
     }
 
@@ -296,8 +322,10 @@ class EndToEndTest {
         openMovie("Unplayable Reel")
         if (tv) keys(KeyEvent.KEYCODE_DPAD_CENTER) else tap(tag("play"))
         find(By.text("This format is not supported on this device"))
+        Thread.sleep(1_000)
         shot("16-unsupported")
-        d.pressBack()
+        if (tv) assertEquals("the button holds the focus", true, look(By.focused(true))?.let { f -> f.text == "Back" || f.hasObject(By.text("Back")) })
+        if (tv) keys(KeyEvent.KEYCODE_DPAD_CENTER) else d.pressBack()
         find(tag("detail"))
     }
 
@@ -322,7 +350,7 @@ class EndToEndTest {
         val eps = runBlocking { other.episodes(show.id) }
         Thread.sleep(9_000)
         position()
-        assertTrue(d.hasObject(By.textContains(eps[1].name)) || d.hasObject(By.textContains(eps[2].name)))
+        assertTrue(look(By.textContains(eps[1].name)) != null || look(By.textContains(eps[2].name)) != null)
         d.pressBack()
         find(tag("detail"))
         Thread.sleep(1_000)
@@ -335,7 +363,7 @@ class EndToEndTest {
         openMovie("Quiet Orbit")
         tap(By.desc("Add to playlist"))
         find(By.text("New playlist"))
-        d.findObject(By.clazz("android.widget.EditText")).text = "Late nights"
+        find(By.clazz("android.widget.EditText")).text = "Late nights"
         shot("20-playlist-panel")
         tap(By.text("Create"))
         find(By.text("Added to Late nights"))

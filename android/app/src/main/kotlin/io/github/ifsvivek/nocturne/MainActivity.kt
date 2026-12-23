@@ -46,6 +46,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.geometry.Offset
@@ -198,15 +199,17 @@ fun Modifier.glass(behind: GraphicsLayer): Modifier {
 @Composable
 private fun Rail(vm: Model) {
     val look = LocalLook.current
+    val here = remember { FocusRequester() }
     Column(
-        Modifier.fillMaxHeight().padding(start = 28.dp, top = 28.dp, bottom = 28.dp).focusGroup(), Arrangement.spacedBy(12.dp), Alignment.CenterHorizontally,
+        // Coming from the page, the focus goes to the open tab, not to whichever icon is level with it.
+        Modifier.fillMaxHeight().padding(start = 28.dp, end = 8.dp, top = 28.dp, bottom = 28.dp).focusProperties { onEnter = { here.requestFocus() } }.focusGroup(), Arrangement.spacedBy(12.dp), Alignment.CenterHorizontally,
     ) {
         Mark(36.dp)
         Gap(12)
         for (t in TABS) {
             val (icon, label) = t.tab
             val on = vm.stack.last { it in TABS } == t
-            IconBtn(icon, label, Modifier.testTag("rail-$label").background(if (on) look.selected else androidx.compose.ui.graphics.Color.Transparent, androidx.compose.foundation.shape.CircleShape), on) { vm.open(t) }
+            IconBtn(icon, label, Modifier.testTag("rail-$label").then(if (on) Modifier.focusRequester(here) else Modifier).background(if (on) look.selected else androidx.compose.ui.graphics.Color.Transparent, androidx.compose.foundation.shape.CircleShape), on) { vm.open(t) }
         }
     }
 }

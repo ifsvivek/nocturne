@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -61,8 +60,7 @@ fun DetailScreen(vm: Model, id: String) = Loaded(vm, load(vm, "item/$id") { it.i
     val chosen = i.sources.firstOrNull { it.id == source } ?: i.sources.firstOrNull()
 
     Box(Modifier.fillMaxSize()) {
-        LazyColumn(Modifier.fillMaxSize().testTag("detail"), contentPadding = PaddingValues(bottom = LocalPagePadding.current.calculateBottomPadding()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            item(key = "head") {
+        PicturePage("detail", PaddingValues(bottom = LocalPagePadding.current.calculateBottomPadding()), 16.dp, head = {
                 PictureHead(vm, i, if (tv) 380 else 420) {
                     Column(Modifier.widthIn(max = 620.dp), Arrangement.spacedBy(12.dp)) {
                         if (i.type == "Episode") Line(listOfNotNull(i.seriesName, i.episodeCode).joinToString("  "), Type.bodyStrong)
@@ -72,7 +70,7 @@ fun DetailScreen(vm: Model, id: String) = Loaded(vm, load(vm, "item/$id") { it.i
                         Actions(vm, i, upNext, chosen?.id) { panel = true }
                     }
                 }
-            }
+        }) {
             item(key = "about") {
                 Column(Modifier.padding(horizontal = pagePad).widthIn(max = 760.dp), Arrangement.spacedBy(12.dp)) {
                     if (!tv) i.overview?.let { Line(it, max = if (whole) Int.MAX_VALUE else 3, modifier = Modifier.clickable { whole = !whole }) }

@@ -82,8 +82,7 @@ fun HomeScreen(vm: Model) = Loaded(vm, load(vm, "home", ::home), Modifier.fillMa
     if (d.hero == null && d.latest.all { it.second.isEmpty() } && d.resume.isEmpty()) {
         Note("Nothing here yet", Modifier.padding(top = 120.dp), "Refresh", vm::refresh)
     } else {
-        LazyColumn(Modifier.fillMaxSize().testTag("home"), contentPadding = PaddingValues(top = if (d.hero == null) pad.calculateTopPadding() else 0.dp, bottom = pad.calculateBottomPadding()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            d.hero?.let { item(key = "hero") { Hero(vm, it) } }
+        PicturePage("home", PaddingValues(top = if (d.hero == null) pad.calculateTopPadding() else 0.dp, bottom = pad.calculateBottomPadding()), 12.dp, d.hero?.let { h -> { Hero(vm, h) } }) {
             item(key = "resume") { Shelf("Continue watching", d.resume, Item::id) { WideCard(vm, it, Modifier.width(wideWidth)) } }
             item(key = "next") { Shelf("Next up", d.nextUp, Item::id) { WideCard(vm, it, Modifier.width(wideWidth)) } }
             items(d.latest, key = { it.first.id }) { (view, all) ->

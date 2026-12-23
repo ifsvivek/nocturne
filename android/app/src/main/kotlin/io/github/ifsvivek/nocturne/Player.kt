@@ -2,10 +2,12 @@
 package io.github.ifsvivek.nocturne
 
 import android.app.Activity
+import android.graphics.Color as AColor
 import android.content.pm.ActivityInfo
 import android.media.AudioManager
 import android.net.Uri
 import android.view.KeyEvent
+import android.view.accessibility.CaptioningManager
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
@@ -77,6 +79,7 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
+import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import io.github.ifsvivek.nocturne.core.Chapter
 import io.github.ifsvivek.nocturne.core.Client
@@ -145,7 +148,11 @@ private fun tracks(t: Tracks, kind: Int, named: List<Stream>): List<Track> {
     return groups.map { g ->
         val f = g.getTrackFormat(0)
         val s = external(g)?.let { i -> named.firstOrNull { it.index == i } } ?: if (names.size == inside.size) names[inside.indexOf(g)] else null
-        Track(s?.label ?: f.label ?: f.language?.let(::languageName) ?: "Track ${groups.indexOf(g) + 1}", g)
+        val language = (s?.language ?: f.language)?.takeIf { it.isNotBlank() && it != "und" }?.let(::languageName)
+        Triple(language, s?.label ?: f.label, g)
+    }.let { all ->
+        // The language says enough, unless two tracks share it.
+        all.mapIndexed { i, (language, full, g) -> Track(language?.takeIf { l -> all.count { it.first == l } == 1 } ?: full ?: language ?: "Track ${i + 1}", g) }
     }
 }
 
@@ -169,10 +176,8 @@ fun PlayerScreen(vm: Model, s: Screen.Player) = OnPicture(vm) {
         val failed = error
         when {
             failed != null -> Column(Modifier.align(Alignment.Center).testTag("player-error"), Arrangement.spacedBy(16.dp), Alignment.CenterHorizontally) {
-                val fr = remember { FocusRequester() }
                 Text(failed, color = LocalLook.current.text, style = Type.heading)
-                Btn("Back", Icons.Back, Modifier.focusRequester(fr), onClick = vm::back)
-                LaunchedEffect(Unit) { runCatching { fr.requestFocus() } }
+                Btn("Back", Icons.Back, Modifier.startFocus(), onClick = vm::back)
             }
             now == null -> CircularProgressIndicator(Modifier.align(Alignment.Center), LocalLook.current.accent)
             else -> Playing(vm, c, s, now) { error = it }
@@ -313,13 +318,12 @@ private fun BoxScope.Playing(vm: Model, c: Client, s: Screen.Player, session: Se
         else -> null
     }
 
-    BackHandler {
-        when {
-            controls && tv -> controls = false
-            countdown != null && tv -> stay = true
-            else -> vm.back()
-        }
+    fun leave() = when {
+        controls && tv -> controls = false
+        countdown != null && tv -> stay = true
+        else -> vm.back()
     }
+    BackHandler { leave() }
 
     val root = remember(s) { FocusRequester() }
     val first = remember(s) { FocusRequester() }
@@ -338,6 +342,8 @@ private fun BoxScope.Playing(vm: Model, c: Client, s: Screen.Player, session: Se
                 KeyEvent.KEYCODE_MEDIA_PLAY -> ({ player.play(); wake() })
                 KeyEvent.KEYCODE_MEDIA_PAUSE -> ({ player.pause(); wake() })
                 KeyEvent.KEYCODE_MEDIA_STOP -> vm::back
+                // Compose would first use it to move the focus out of the row of buttons.
+                KeyEvent.KEYCODE_BACK -> ::leave.takeIf { tv }
                 KeyEvent.KEYCODE_MEDIA_REWIND -> ({ seek(player.currentPosition - SEEK_MS) })
                 KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> ({ seek(player.currentPosition + SEEK_MS) })
                 KeyEvent.KEYCODE_MEDIA_NEXT -> session.next?.let { n -> { vm.replace(Screen.Player(n, fromStart = true)) } }
@@ -353,7 +359,14 @@ private fun BoxScope.Playing(vm: Model, c: Client, s: Screen.Player, session: Se
             act != null
         }.focusable(),
     ) {
-        AndroidView({ PlayerView(it).apply { useController = false; setKeepContentOnPlayerReset(true); isFocusable = false } }, Modifier.fillMaxSize(), update = { it.player = player })
+        AndroidView({ PlayerView(it).apply { useController = false; setKeepContentOnPlayerReset(true); isFocusable = false } }, Modifier.fillMaxSize(), update = {
+            it.player = player
+            // Above the controls while they show; outlined text without a box, unless the user set captions up in the system.
+            it.subtitleView?.setPadding(0, 0, 0, if (controls) (112 * ctx.resources.displayMetrics.density).toInt() else 0)
+            if (ctx.getSystemService(CaptioningManager::class.java)?.isEnabled != true) {
+                it.subtitleView?.setStyle(CaptionStyleCompat(AColor.WHITE, AColor.TRANSPARENT, AColor.TRANSPARENT, CaptionStyleCompat.EDGE_TYPE_OUTLINE, AColor.BLACK, null))
+            }
+        })
         if (!tv) Gestures({ controls = !controls; touched = System.nanoTime() }, { d -> seek(player.currentPosition + d); hint = if (d < 0) "−10 s" else "+10 s" }, ::toggle) { hint = it }
         if (buffering) CircularProgressIndicator(Modifier.align(Alignment.Center), LocalLook.current.accent)
         hint?.let { Text(it, Modifier.align(Alignment.Center).background(LocalLook.current.glassFill, PillShape).padding(20.dp, 10.dp), LocalLook.current.text, style = Type.bodyStrong) }
@@ -406,7 +419,7 @@ private fun BoxScope.Controls(vm: Model, item: Item, tv: Boolean, playing: Boole
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             if (tv) IconBtn(if (playing) Icons.Pause else Icons.Play, if (playing) "Pause" else "Play", Modifier.focusRequester(first).testTag("playpause"), onClick = toggle)
             IconBtn(Icons.Audio, "Audio") { panel(C.TRACK_TYPE_AUDIO) }
-            IconBtn(Icons.Tracks, "Subtitles") { panel(C.TRACK_TYPE_TEXT) }
+            IconBtn(Icons.Tracks, "Subtitles", Modifier.testTag("subtitles")) { panel(C.TRACK_TYPE_TEXT) }
             if (chapters) IconBtn(Icons.Chapters, "Chapters") { panel(PANEL_CHAPTERS) }
             next?.let { IconBtn(Icons.Next, "Next episode", onClick = it) }
         }

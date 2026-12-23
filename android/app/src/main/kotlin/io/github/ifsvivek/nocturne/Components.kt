@@ -2,11 +2,14 @@
 package io.github.ifsvivek.nocturne
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -22,8 +25,11 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -31,18 +37,28 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -57,6 +73,8 @@ import coil3.compose.AsyncImage
 import io.github.ifsvivek.nocturne.core.Client
 import io.github.ifsvivek.nocturne.core.Item
 import io.github.ifsvivek.nocturne.core.blurhash
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /** Page margins: on a television 5 % of the screen may be cut off by the set. */
 val pagePad: Dp @Composable get() = if (LocalTv.current) 56.dp else 20.dp
@@ -210,6 +228,37 @@ fun WideCardPicture(vm: Model, i: Item, modifier: Modifier) = Box(modifier.clip(
     Marks(i)
 }
 
+/**
+ * A page that starts with a big picture. Android TV by itself pulls the focused thing to a fixed height, which pushes the picture off the screen: here the page moves only as far as needed, and back to its top when the focus returns to [head].
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun PicturePage(tag: String, padding: PaddingValues, gap: Dp, head: (@Composable () -> Unit)?, rows: LazyListScope.() -> Unit) {
+    val state = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    val tv = LocalTv.current
+    val outer = LocalBringIntoViewSpec.current
+    val gentle = remember {
+        object : BringIntoViewSpec {
+            override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
+                val top = containerSize * 0.15f
+                val bottom = containerSize * 0.88f
+                return if (offset < top) offset - top else if (offset + size > bottom) minOf(offset + size - bottom, offset - top) else 0f
+            }
+        }
+    }
+    CompositionLocalProvider(LocalBringIntoViewSpec provides if (tv) gentle else outer) {
+        LazyColumn(Modifier.fillMaxSize().testTag(tag), state, padding, verticalArrangement = Arrangement.spacedBy(gap)) {
+            head?.let {
+                item(key = "head") {
+                    Box(Modifier.onFocusChanged { f -> if (tv && f.hasFocus) scope.launch { state.animateScrollToItem(0) } }) { it() }
+                }
+            }
+            rows()
+        }
+    }
+}
+
 /** A titled, sideways list. Focus that comes back to it lands on the card it left. */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
@@ -253,6 +302,27 @@ fun <T : Any> Loaded(vm: Model, l: Load<T>, modifier: Modifier = Modifier, conte
 @Composable
 fun Line(text: String, style: TextStyle = Type.body, color: Color = LocalLook.current.text2, modifier: Modifier = Modifier, max: Int = Int.MAX_VALUE, align: TextAlign? = null) =
     Text(text, modifier, color, style = style, textAlign = align, maxLines = max, overflow = TextOverflow.Ellipsis)
+
+/** Where a television's focus starts on this page; nothing on a phone. It asks until the focus has stayed for a moment, because what had it before can take it along when it leaves. */
+@Composable
+fun Modifier.startFocus(): Modifier {
+    if (!LocalTv.current) return this
+    val fr = remember { FocusRequester() }
+    var on by remember { mutableStateOf(false) }
+    val focus = LocalFocusManager.current
+    LaunchedEffect(Unit) {
+        // A page that replaces the focused one gets the focus before its button listens, and then draws no ring: take it once more.
+        delay(100)
+        focus.clearFocus(force = true)
+        var held = 0
+        repeat(30) {
+            if (on) held++ else runCatching { fr.requestFocus() }
+            if (held > 4) return@LaunchedEffect
+            delay(60)
+        }
+    }
+    return focusRequester(fr).onFocusChanged { on = it.isFocused }
+}
 
 @Composable
 fun Gap(h: Int) = Spacer(Modifier.height(h.dp).width(h.dp))

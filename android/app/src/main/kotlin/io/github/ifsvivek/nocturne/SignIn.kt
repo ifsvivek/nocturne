@@ -29,8 +29,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.autofill.ContentType
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentType
 import androidx.compose.ui.semantics.semantics
@@ -93,10 +91,10 @@ private fun Address(vm: Model, found: (Pair<Client, PublicInfo>) -> Unit) {
             if (r != null) found(r) else error = "No server found"
         }
     }
-    for (f in near) Btn("${f.name.ifBlank { "Server" }}  ${f.address.substringAfter("://")}", Icons.Library, Modifier.fillMaxWidth()) { go(f.address) }
+    for (f in near) Btn(f.address.substringAfter("://"), Icons.Library, Modifier.fillMaxWidth().then(if (f === near[0]) Modifier.startFocus() else Modifier)) { go(f.address) }
     Field(text, { text = it }, "Server address", "192.168.1.10", Modifier.testTag("address"), KeyboardType.Uri, ImeAction.Go) { go(text) }
     error?.let { Line(it, color = LocalLook.current.danger) }
-    Btn(if (busy) "Connecting…" else "Connect", primary = true, modifier = Modifier.testTag("connect")) { go(text) }
+    Btn(if (busy) "Connecting…" else "Connect", primary = true, modifier = Modifier.testTag("connect").startFocus()) { go(text) }
 }
 
 @Composable
@@ -160,9 +158,7 @@ private fun Credentials(vm: Model, c: Client, info: PublicInfo) {
     }
     if (LocalTv.current) {
         // Something has to hold the focus, and it must not be a text field: that would open the keyboard over the code.
-        val fr = remember { FocusRequester() }
-        Btn("New code", modifier = Modifier.focusRequester(fr)) { round++ }
-        LaunchedEffect(Unit) { runCatching { fr.requestFocus() } }
+        Btn("New code", modifier = Modifier.startFocus()) { round++ }
     }
 }
 
