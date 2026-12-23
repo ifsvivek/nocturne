@@ -17,38 +17,27 @@
 <img src="https://img.shields.io/badge/platform-Linux%20%7C%20Windows%20%7C%20macOS-informational" alt="Platforms: Linux, with Windows and macOS previews">
 </p>
 
-![Home: continue watching and latest rows over local and server media](docs/screenshots/home.webp)
+![Home: a hero for a film and a row of the latest movies](docs/screenshots/app-home.webp)
 
 <!--
-Screenshots to capture for each release, from the generated demo library (scripts/make-demo-library.sh):
-docs/screenshots/home.webp       Home with the hero, Continue Watching and a latest row
-docs/screenshots/detail.webp     A movie page with the versions and sources picker open
-docs/screenshots/player.webp     In-window playback with the controls shown
-docs/screenshots/calendar.webp   Calendar, week view, with entries marked On your server, Airing soon and Not on your servers (make-demo-library.sh build --upcoming)
-docs/screenshots/requests.webp   The Requests page (throwaway Seerr, scripts/test-seerr.sh)
-docs/screenshots/gateway.webp    Settings > Gateway with the gateway on (loopback address, demo data)
-docs/screenshots/discover.webp   Requests > Discover (scripts/mock-requests.py)
-docs/screenshots/dashboard.webp  The server's web dashboard, Dashboard page (debug nocturne-server with NOCTURNE_SERVER_FAKE=1, temp XDG dirs, headless Chromium)
-docs/screenshots/queue.webp      The dashboard's Queue with a download in progress (same run)
-docs/screenshots/app-servers.webp  The app's Settings > NOCTURNE Servers with this computer's server (scripts/run-isolated.sh, headless sway)
-docs/screenshots/app-downloads.webp  The app's Server > Downloads page (same run)
-docs/screenshots/users.webp      The dashboard's Users page with invented users and roles (debug nocturne-server, NOCTURNE_SERVER_FAKE=1, temp XDG dirs, headless Chrome)
-docs/screenshots/roles.webp      The dashboard's role editor of a custom role (same run)
-docs/screenshots/server-library.webp  The dashboard's Library after a scan of the demo folders (same run)
-docs/screenshots/web-play.webp   jellyfin-web playing a demo film through the server's gateway, no Jellyfin server (same run)
-docs/screenshots/app-home-server.webp  The app's Home browsing that server (scripts/headless-session.sh)
-docs/screenshots/first-run-server.webp  First run, Where is your media? with A NOCTURNE server focused
+Screenshots come from a generated demo library (invented titles, art drawn in code); how to redo them: scripts/capture-screenshots.md. Files in docs/screenshots/ are named <area>-<scene>.webp:
+app-home, app-home-light, app-home-rows, app-movies, app-shows, app-detail, app-show, app-search, app-mystuff   the app (debug build, private kwin_wayland, scripts/capture/scenes.sh)
+app-player, app-player-video, app-player-controls   in-window playback (compositor frame; the controls are cut out for the website)
+app-appearance, app-general   Settings, Appearance and Sources (the server-changes switch, off)
+app-discover, app-server-library, app-server-queue   Requests > Discover (scripts/mock-requests.py) and the app's server pages (throwaway debug server)
+dash-home, dash-home-light, dash-home-phone, dash-library, dash-title, dash-queue, dash-calendar, dash-requests, dash-users, dash-roles, dash-settings, dash-palette   the server dashboard (debug nocturne-server with NOCTURNE_SERVER_FAKE=1, local headless Chromium; Queue, Calendar and Requests answers are invented, see scripts/capture/dash.mjs)
 -->
 
 | | |
 |---|---|
-| ![Movie page with the versions and sources picker](docs/screenshots/detail.webp) | ![Playback inside the app window](docs/screenshots/player.webp) |
-| ![Settings > Gateway with the address, QR code and devices](docs/screenshots/gateway.webp) | ![Requests > Discover with trending titles](docs/screenshots/discover.webp) |
-| ![The server's web dashboard](docs/screenshots/dashboard.webp) | ![The dashboard's download queue](docs/screenshots/queue.webp) |
-| ![Settings > NOCTURNE Servers in the app](docs/screenshots/app-servers.webp) | |
-| ![The Jellyfin web client playing from the NOCTURNE server, no Jellyfin installed](docs/screenshots/web-play.webp) | ![The app's Home browsing a NOCTURNE server](docs/screenshots/app-home-server.webp) |
-| ![The dashboard's Users page with roles and age limits](docs/screenshots/users.webp) | ![The dashboard's role editor](docs/screenshots/roles.webp) |
-| ![The dashboard's Library after a scan of existing folders](docs/screenshots/server-library.webp) | ![First run: Where is your media? with A NOCTURNE server](docs/screenshots/first-run-server.webp) |
+| ![A film page with Play, Mark watched and Favourite](docs/screenshots/app-detail.webp) | ![Playback inside the app window with the controls shown](docs/screenshots/app-player.webp) |
+| ![Search over every source with chips for shows and episodes](docs/screenshots/app-search.webp) | ![A show page with its episodes and thumbnails](docs/screenshots/app-show.webp) |
+| ![Requests, Discover with trending titles](docs/screenshots/app-discover.webp) | ![Settings, Appearance: mode, accent and glass](docs/screenshots/app-appearance.webp) |
+| ![The app's server pages: Library](docs/screenshots/app-server-library.webp) | ![The app's server pages: Downloads in progress](docs/screenshots/app-server-queue.webp) |
+| ![The server's web dashboard, Home](docs/screenshots/dash-home.webp) | ![The dashboard's Library as a poster wall](docs/screenshots/dash-library.webp) |
+| ![The dashboard's Queue with downloads in progress](docs/screenshots/dash-queue.webp) | ![The dashboard's Calendar](docs/screenshots/dash-calendar.webp) |
+| ![The dashboard's Users with roles and age limits](docs/screenshots/dash-users.webp) | ![The dashboard's command palette](docs/screenshots/dash-palette.webp) |
+| ![NOCTURNE in light mode](docs/screenshots/app-home-light.webp) | ![The dashboard on a phone](docs/screenshots/dash-home-phone.webp) |
 
 Screenshots show a generated demo library, not personal media.
 
