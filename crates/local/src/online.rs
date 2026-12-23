@@ -162,6 +162,8 @@ impl Library {
     }
 
     fn save_online(&mut self) -> Result<(), crate::Error> {
+        // Every writer of the online details ends here, after changing them: the views that show them are stale.
+        self.changed();
         self.online.version = 1;
         store::save(&self.dir.join("online.json"), &self.online)
     }

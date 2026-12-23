@@ -68,6 +68,7 @@ impl Library {
     /// Re-derive the grouping. Called whenever the items, their probes or the user's edits change.
     pub(crate) fn derive(&mut self) {
         self.index.sequels.clear();
+        self.changed();
         self.groups = Groups::default();
         for (n, s) in self.index.shows.iter().enumerate() {
             self.groups.show_idx.entry(s.dir.clone()).or_insert(n);

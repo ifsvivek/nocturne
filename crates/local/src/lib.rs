@@ -9,6 +9,7 @@
 //! (opt-in, see [`online`]) > file name. `ffprobe`
 //! (only when the caller asks via [`Library::probe`]) fills the runtime when nothing else has it.
 
+mod cache;
 pub mod chapters;
 mod extras;
 mod group;
@@ -544,6 +545,11 @@ pub struct Library {
     thumbs: std::collections::HashSet<String>,
     /// Which files make up one title (see [`group`]), derived from the items.
     groups: group::Groups,
+    /// See [`Library::generation`] and [`Library::state_generation`].
+    generation: u64,
+    state_gen: u64,
+    /// Answers about the whole library, until `generation` moves (see [`cache`]).
+    cache: cache::Cache,
 }
 
 impl Library {
@@ -559,6 +565,9 @@ impl Library {
             dir,
             index,
             groups: Default::default(),
+            generation: 0,
+            state_gen: 0,
+            cache: Default::default(),
         };
         lib.bump_next_id();
         lib.derive();
@@ -993,69 +1002,9 @@ impl Library {
 
     // ---- queries -----------------------------------------------------------------------------------------
 
-    /// One library per configured root, typed by the majority of its items.
-    pub fn libraries(&self) -> Vec<LibraryInfo> {
-        self.index
-            .roots
-            .iter()
-            .map(|r| {
-                let mut n = [0usize; 3];
-                let mut items = 0;
-                for i in
-                    self.index.items.iter().filter(|i| {
-                        i.root == r.path && i.missing_since.is_none() && self.is_title(i)
-                    })
-                {
-                    items += 1;
-                    match self.make_view(i).kind {
-                        Kind::Movie => n[0] += 1,
-                        Kind::Episode => n[1] += 1,
-                        Kind::Track => n[2] += 1,
-                        Kind::Unmatched => {}
-                    }
-                }
-                let kind = [LibraryKind::Movies, LibraryKind::Shows, LibraryKind::Music]
-                    .into_iter()
-                    .zip(n)
-                    .find(|(_, c)| *c * 2 > items)
-                    .map_or(LibraryKind::Mixed, |(k, _)| k);
-                LibraryInfo {
-                    name: r.path.file_name().map_or_else(
-                        || r.path.display().to_string(),
-                        |n| n.to_string_lossy().into(),
-                    ),
-                    root: r.path.clone(),
-                    kind,
-                    items,
-                    available: r.available,
-                }
-            })
-            .collect()
-    }
-
     /// Any item, including missing ones (so a detail page can say why it cannot play).
     pub fn view(&self, id: LocalId) -> Option<View> {
         self.item(id).map(|i| self.make_view(i))
-    }
-
-    /// Items of one kind, sorted by title. `Kind::Unmatched` is the list for manual sorting.
-    pub fn items(&self, kind: Kind) -> Vec<View> {
-        let mut v: Vec<View> = self.views().filter(|v| v.kind == kind).collect();
-        v.sort_by_cached_key(|v| (fold(&v.title), v.id));
-        v
-    }
-
-    /// The ids of every browsable title of these kinds, in one pass.
-    pub fn ids_of(&self, kinds: &[Kind]) -> Vec<LocalId> {
-        self.live()
-            .into_iter()
-            .filter(|(v, _)| kinds.contains(&v.kind))
-            .map(|(v, _)| v.id)
-            .collect()
-    }
-
-    pub fn series(&self) -> Vec<Series> {
-        self.series_parts().into_iter().map(|(s, _)| s).collect()
     }
 
     /// Every series with all its episodes that have a season, in season and episode order: one pass over the library, where asking [`Library::episodes`] per show and season walks it each time.
@@ -1209,8 +1158,8 @@ impl Library {
             .find_map(|d| self.show_at(d)?.season_posters.get(&season).cloned())
     }
 
-    /// Every season of every show in one pass: `seasons`, `episodes`, `season_poster` and `season_nfo` each walk the library, so a list of all seasons asks this once. Keyed by the folded show name and the season number.
-    pub fn season_rows(&self) -> HashMap<(String, u32), SeasonRow> {
+    /// Every season of every show in one pass (see [`Library::season_rows`]): `seasons`, `episodes`, `season_poster` and `season_nfo` each walk the library, so a list of all seasons asks this once. Keyed by the folded show name and the season number.
+    fn build_season_rows(&self) -> HashMap<(String, u32), SeasonRow> {
         let mut out: HashMap<(String, u32), SeasonRow> = HashMap::new();
         let mut done: std::collections::HashSet<(String, &Path)> = Default::default();
         for (v, it) in self.live() {
@@ -1240,43 +1189,6 @@ impl Library {
             }
         }
         out
-    }
-
-    /// Case- and diacritic-insensitive substring match on title, show, artist and album.
-    pub fn search(&self, query: &str) -> Vec<View> {
-        let q = fold(query.trim());
-        if q.is_empty() {
-            return vec![];
-        }
-        let hit = |s: &Option<String>| s.as_deref().is_some_and(|s| fold(s).contains(&q));
-        let mut v: Vec<View> = self
-            .views()
-            .filter(|v| {
-                fold(&v.title).contains(&q) || hit(&v.show) || hit(&v.artist) || hit(&v.album)
-            })
-            .collect();
-        v.sort_by_cached_key(|v| (fold(&v.title), v.id));
-        v
-    }
-
-    pub fn recently_added(&self, n: usize) -> Vec<View> {
-        let mut v: Vec<View> = self.views().collect();
-        v.sort_by_key(|v| std::cmp::Reverse((v.added, v.id)));
-        v.truncate(n);
-        v
-    }
-
-    /// Partly watched items, most recent first.
-    pub fn continue_watching(&self, n: usize) -> Vec<View> {
-        let mut v: Vec<(u64, View)> = self
-            .views()
-            .filter_map(|v| {
-                let s = self.state(v.id);
-                (s.resume_secs > 0 && !s.played).then_some((s.last_played, v))
-            })
-            .collect();
-        v.sort_by_key(|(t, v)| std::cmp::Reverse((*t, v.id)));
-        v.into_iter().map(|(_, v)| v).take(n).collect()
     }
 
     /// Absolute path of the media file, or why it cannot be played right now.
@@ -1360,6 +1272,7 @@ impl Library {
             self.state.items.insert(i, s);
         }
         self.state.version = 1;
+        self.state_gen += 1;
         self.save_state()
     }
 
