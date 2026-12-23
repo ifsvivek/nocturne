@@ -807,7 +807,7 @@ pub fn user_dto_of(st: &State, a: &Account) -> Value {
             "BlockedMediaFolders": [], "BlockedChannels": [], "RemoteClientBitrateLimit": 0,
             "AuthenticationProviderId": "Jellyfin.Server.Implementations.Users.DefaultAuthenticationProvider",
             "PasswordResetProviderId": "Jellyfin.Server.Implementations.Users.DefaultPasswordResetProvider",
-            "SyncPlayAccess": "None"
+            "SyncPlayAccess": crate::syncplay::access(a)
         }
     });
     // What the client saved on its settings pages goes over the defaults (kept by the gateway, never on a server).

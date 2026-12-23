@@ -192,7 +192,14 @@ async fn small_routes_names_and_session_fields() {
     assert_eq!((s, v["TotalRecordCount"].as_u64()), (200, Some(0)));
     let (s, v) = gw.call("GET", &t, "/GetUtcTime", None).await;
     assert_eq!(s, 200);
-    assert!(v["RequestReceptionTime"].as_str().unwrap().ends_with('Z'));
+    // Milliseconds: a clock in whole seconds would put SyncPlay players up to a second apart.
+    for k in ["RequestReceptionTime", "ResponseTransmissionTime"] {
+        let t = v[k].as_str().unwrap();
+        assert!(
+            t.len() == 28 && t.as_bytes()[19] == b'.' && t.ends_with('Z'),
+            "{t}"
+        );
+    }
     let (s, v) = gw.call("GET", &t, "/Library/MediaFolders", None).await;
     assert_eq!(s, 200);
     assert!(v["TotalRecordCount"].as_u64().unwrap() >= 1, "{v}");

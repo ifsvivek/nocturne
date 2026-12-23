@@ -59,7 +59,9 @@ Client key: W = jellyfin-web / jellyfin-androidtv / jellyfin-android class of fu
 | GET | `/Playback/BitrateTest` | network test before playback | W | G (random bytes of the requested size, capped) |
 | UDP | port 7359 `"Who is JellyfinServer?"` | LAN discovery used by the Android and TV apps | W | G (optional, LAN mode only) |
 
-Not in v1 (404): SyncPlay (it is per server and stays in NOCTURNE), Live TV and DVR (0.9), playlists and collections writes, admin, user management, library and plugin routes, image upload, subtitle search and download, lyrics.
+SyncPlay was left out of v1 and is served since track G6 of [PARITY.md](PARITY.md): `syncplay.rs` hosts the groups of this gateway's own accounts, in memory, on all 22 routes, and sends `SyncPlayCommand` and `SyncPlayGroupUpdate` over `/socket`. Groups of a Jellyfin server behind the gateway are that server's and are not forwarded. Design and limits: [syncplay.md](../syncplay.md#groups-hosted-by-the-gateway).
+
+Not in v1 (404): Live TV and DVR (0.9), playlists and collections writes, admin, user management, library and plugin routes, image upload, subtitle search and download, lyrics.
 
 Sources to cite in code comments and tests: the 12.4.0 OpenAPI document above (store a copy of the route list, not the 1.9 MB file, in `crates/gateway/tests/fixtures/`), the Jellyfin server source (`Jellyfin.Api/Controllers/SessionController.cs`, `ItemsController.cs`, `DynamicHlsController.cs`, `MediaInfoController.cs`; `Emby.Server.Implementations/Session/SessionManager.cs`, `SessionWebSocketListener.cs`; `MediaBrowser.Model/Session/*` for `PlayRequest`, `PlaystateRequest`, `GeneralCommand`, `SessionInfoDto`), and the existing `crates/core/src/remote.rs`, which already encodes the same `Play`, `Playstate` and `GeneralCommand` shapes from the server source.
 

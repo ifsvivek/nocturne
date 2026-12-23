@@ -92,7 +92,6 @@ Direction (maintainer, 2026-12): NOCTURNE is a media server that Jellyfin's own 
 
 ## Not planned for 2.0 and 1.0
 
-- **SyncPlay through the gateway.** The app still joins SyncPlay groups on Jellyfin servers ([syncplay.md](syncplay.md)); the gateway does not host groups.
 - **Live TV and DVR, DLNA (browse and renderer), being a cast target, Jellyfin plugins.** Explicitly out of scope for these releases.
 - **Transcoding of any kind, including hardware transcoding.** Direct play only.
 - **The server on Windows and macOS.** Only the Linux server is built; the Windows and macOS previews are the app.

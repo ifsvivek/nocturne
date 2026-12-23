@@ -88,12 +88,6 @@ pub fn routes(r: Routes) -> Routes {
             Access::Auth,
             get(|| async { Json(json!({"IsLocal": false, "IsInNetwork": false})) }),
         )
-        // SyncPlay stays in NOCTURNE (plan section 1): no groups.
-        .add(
-            "/SyncPlay/List",
-            Access::Auth,
-            get(|| async { Json(json!([])) }),
-        )
         // No Live TV: jellyfin-web's Home still asks for programs and throws on a 404.
         .add(
             "/LiveTv/Programs",

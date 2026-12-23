@@ -66,7 +66,7 @@ What NOCTURNE does today. Items marked (partial) work with the limits stated; it
 - Tokens are stored in the system keyring, one per server account, and restored on launch.
 - Switch between remembered accounts of a server without a password. A "Who's watching?" picker appears at launch when a server has two or more, and a default profile can skip it.
 - Own profile image, display language, add account, forget account.
-- Watch together (SyncPlay): create, join and leave groups; play, pause, seek, stop and next stay in step across members. Press `g`. Needs server changes on ([syncplay.md](syncplay.md)).
+- Watch together (SyncPlay): create, join and leave groups; play, pause, seek, stop and next stay in step across members. Press `g`. Needs server changes on ([syncplay.md](syncplay.md)). A NOCTURNE server hosts such groups too, for its own accounts and for Jellyfin apps signed in to its gateway.
 - Playlists you own: create, add items or albums, remove, reorder, rename and delete; "Add to playlist" is also on every card (the "+" chip), on episode rows and on the `p` key. Collections are read only.
 - Live refresh: a server's library, watched-state and scan messages (a WebSocket per signed-in server, listen only) refresh Home, the library page at its top and the detail page in place; the header shows "Scanning 42 %" while a server scans.
 - Search narrows by type, genre and decade.

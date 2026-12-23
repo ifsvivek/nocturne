@@ -30,10 +30,11 @@ NOCTURNE's server (`nocturne-server`, gateway module, port 8099) answers the Jel
 - Direct play with seeking, audio track switching done by the client, and text subtitles delivered as files (SRT, ASS, WebVTT).
 - Playlists and collections created in an app (kept by the gateway), live updates when a library folder changes, and remote control of your own devices.
 
+- Watch together (SyncPlay) between accounts of the same NOCTURNE server, with Jellyfin apps and the NOCTURNE desktop app in one group: create, join, queue, play, pause, seek, next and previous, repeat and shuffle. Everyone needs an account that may see what is played, and a guest cannot take part. Tested with protocol clients and NOCTURNE's own client, not yet with the official apps. A group on a Jellyfin server behind the gateway stays on that server. Details in [syncplay.md](syncplay.md#groups-hosted-by-the-gateway).
+
 ## What does not work, by decision
 
 - **Transcoding.** NOCTURNE plays every file directly: no transcoding, no remuxing, no burned-in subtitles. A device that cannot decode a file cannot play it, and the HLS addresses answer 404. This is the most common reason for a failed playback on a phone or TV: re-encode the file or use a player that decodes it. Image-based subtitles (PGS, VobSub, DVB) are shown only by players that decode them from the video.
-- **SyncPlay through the gateway** (the apps' watch-together groups). The NOCTURNE desktop app can join SyncPlay groups on Jellyfin servers.
 - **Live TV and DVR, DLNA, plugins, remote administration of a Jellyfin server from an app.** Not part of the gateway.
 - Administration screens of the Jellyfin apps (metadata editor, plugin catalog, scheduled tasks and so on) answer 404; use the NOCTURNE dashboard. To keep the apps from showing those entries, the gateway reports every account as a non-administrator (`IsAdministrator: false`) to apps; the trade-off is that an app's own admin-only buttons stay hidden even for an owner, while what the account may do on the NOCTURNE server is unchanged.
 
@@ -41,7 +42,7 @@ NOCTURNE's server (`nocturne-server`, gateway module, port 8099) answers the Jel
 
 From the conformance rig at the time of writing (see [dev/PARITY.md](dev/PARITY.md) for the current numbers and the full lists):
 
-- 31 of the 184 operations that real clients use are still not served (most of them are the SyncPlay routes; lyrics, user images, live streams and a few legacy forms are others); a few more answer an error for a library that has nothing to show.
+- 11 of the 184 operations that real clients use are still not served (lyrics, user images, live streams and a few legacy forms); a few more answer an error for a library that has nothing to show.
 - 67 of the 155 fields of an item are never mentioned in the gateway's code, so no item carries them; the list by group is in [dev/PARITY.md](dev/PARITY.md).
 - Trickplay thumbnails and chapter pictures are served only for titles that come from a Jellyfin server behind the gateway, not for local files.
 - Strict clients (Android, Android TV, Swiftfin, Findroid) fail a whole screen on one wrongly typed field. The rig found none in the answers it can produce, but it cannot produce every answer, so a screen of such an app may still fail where this page says nothing.

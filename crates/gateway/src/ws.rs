@@ -1,6 +1,6 @@
 //! The `/socket` WebSocket (plan section 4). One task per socket and nothing running while nobody listens: no `Sessions` polling until a client sends `SessionsStart`, no timer beyond the 30 s housekeeping tick.
 //!
-//! Frames the gateway sends: `ForceKeepAlive` (Data 60) on connect, `KeepAlive` in answer to the client's, `Sessions` (the merged table, only when it changed) after `SessionsStart`, `Play` / `Playstate` / `GeneralCommand` for commands aimed at this client ([`crate::sessions`]), and `LibraryChanged` / `UserDataChanged` (coalesced over 5 s; `LibraryChanged` lists the ids that were added or removed, at most 200 per frame) and `RefreshProgress` (a library scan's percentage, the latest per library every second). Frames it accepts: `KeepAlive`, `SessionsStart`, `SessionsStop`; anything else is ignored.
+//! Frames the gateway sends: `ForceKeepAlive` (Data 60) on connect, `KeepAlive` in answer to the client's, `Sessions` (the merged table, only when it changed) after `SessionsStart`, `Play` / `Playstate` / `GeneralCommand` for commands aimed at this client ([`crate::sessions`]), `SyncPlayCommand` / `SyncPlayGroupUpdate` for members of a group ([`crate::syncplay`]), and `LibraryChanged` / `UserDataChanged` (coalesced over 5 s; `LibraryChanged` lists the ids that were added or removed, at most 200 per frame) and `RefreshProgress` (a library scan's percentage, the latest per library every second). Frames it accepts: `KeepAlive`, `SessionsStart`, `SessionsStop`; anything else is ignored.
 use crate::auth::{AuthCtx, random_hex, status_json};
 use crate::server::{Access, Routes};
 use crate::sessions::{self, Event, Hub};
@@ -262,6 +262,7 @@ async fn run(st: State, ctx: AuthCtx, mut s: WebSocket) {
         }
     }
     hub.detach(&ctx.token_id, conn);
+    crate::syncplay::socket_closed(&st, &ctx.token_id);
     let _ = s.send(Message::Close(None)).await;
 }
 
