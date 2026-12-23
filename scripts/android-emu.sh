@@ -25,6 +25,8 @@ case "${1:-}" in
   stop) stop ;;
   start)
     stop
+    # The adb key must exist before the emulator boots: it hands the public key to the image, and a user-build image (the television) otherwise asks to allow debugging.
+    [ -f "$HOME/.android/adbkey" ] || { mkdir -p "$HOME/.android"; adb keygen "$HOME/.android/adbkey"; }
     setsid nohup emulator -avd "$2" -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics -gpu swiftshader_indirect -memory 3072 -cores 4 -partition-size 3072 -port 5584 </dev/null >"$NA/run/emulator.log" 2>&1 &
     echo $! >"$pidfile"
     timeout 300 bash -c 'until [ "$(adb shell getprop sys.boot_completed </dev/null 2>/dev/null | tr -d "\r")" = 1 ]; do sleep 2; done' || { tail -20 "$NA/run/emulator.log" >&2; stop; exit 1; }

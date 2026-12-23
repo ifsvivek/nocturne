@@ -20,6 +20,8 @@ export PATH="$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:
 na_setup() (
   set -euo pipefail
   mkdir -p "$HOME" "$ANDROID_HOME" "$ANDROID_USER_HOME" "$ANDROID_AVD_HOME" "$GRADLE_USER_HOME" "$NA/run"
+  # Google's tools report usage data by default: opt out before the first run of sdkmanager or the emulator.
+  for d in "$ANDROID_USER_HOME" "$HOME/.android"; do mkdir -p "$d"; [ -f "$d/analytics.settings" ] || echo '{"hasOptedIn":false}' >"$d/analytics.settings"; done
   if [ ! -x "$JAVA_HOME/bin/java" ]; then
     d=$(mktemp -d "$NA/dl.XXXX")
     curl -fsSL -o "$d/jdk.tgz" "$JDK_URL"
