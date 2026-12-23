@@ -44,6 +44,7 @@ import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -179,29 +180,27 @@ private fun BoxScope.Marks(i: Item) {
     }
 }
 
-@Composable
-private fun Caption(title: String, sub: String?) {
-    val look = LocalLook.current
-    Text(title, Modifier.padding(top = 8.dp), look.text, style = Type.control, maxLines = 1, overflow = TextOverflow.Ellipsis)
-    Text(sub ?: "", color = look.text2, style = Type.caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
-}
-
+/** Posters carry their title in the picture, so the card has no words of its own; one without a poster shows its name in it. */
 @Composable
 fun PosterCard(vm: Model, i: Item, modifier: Modifier = Modifier, onClick: () -> Unit = { vm.open(i) }) {
-    Column(modifier) {
-        Tap(onClick, Modifier.fillMaxWidth()) {
-            Art(vm.client?.poster(i), i.name, Modifier.fillMaxWidth().aspectRatio(2 / 3f))
-            Marks(i)
-        }
-        Caption(if (i.type == "Episode") i.seriesName ?: i.name else i.name, i.episodeCode ?: i.year?.toString())
+    Tap(onClick, modifier.fillMaxWidth().semantics { contentDescription = i.name }) {
+        Art(vm.client?.poster(i), i.name, Modifier.fillMaxWidth().aspectRatio(2 / 3f))
+        Marks(i)
     }
 }
 
+/** A frame with one line below it. */
 @Composable
-fun WideCard(vm: Model, i: Item, modifier: Modifier = Modifier, title: String = if (i.type == "Episode") i.seriesName ?: i.name else i.name, sub: String? = if (i.type == "Episode") listOfNotNull(i.episodeCode, i.name).joinToString("  ") else i.year?.toString(), onClick: () -> Unit = { vm.open(i) }) {
-    Column(modifier) {
+fun WideCard(vm: Model, i: Item, modifier: Modifier = Modifier, title: String = if (i.type == "Episode") listOfNotNull(i.seriesName, i.episodeCode).joinToString("  ") else i.name, onClick: () -> Unit = { vm.open(i) }) {
+    val caption = @Composable { Text(title, Modifier.padding(top = 8.dp), LocalLook.current.text, style = Type.control, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+    if (LocalTv.current) Column(modifier) {
         Tap(onClick, Modifier.fillMaxWidth()) { WideCardPicture(vm, i, Modifier.fillMaxWidth()) }
-        Caption(title, sub)
+        caption()
+    } else Tap(onClick, modifier) {
+        Column {
+            WideCardPicture(vm, i, Modifier.fillMaxWidth())
+            caption()
+        }
     }
 }
 
@@ -252,8 +251,8 @@ fun <T : Any> Loaded(vm: Model, l: Load<T>, modifier: Modifier = Modifier, conte
 }
 
 @Composable
-fun Line(text: String, style: TextStyle = Type.body, color: Color = LocalLook.current.text2, modifier: Modifier = Modifier, max: Int = Int.MAX_VALUE) =
-    Text(text, modifier, color, style = style, maxLines = max, overflow = TextOverflow.Ellipsis)
+fun Line(text: String, style: TextStyle = Type.body, color: Color = LocalLook.current.text2, modifier: Modifier = Modifier, max: Int = Int.MAX_VALUE, align: TextAlign? = null) =
+    Text(text, modifier, color, style = style, textAlign = align, maxLines = max, overflow = TextOverflow.Ellipsis)
 
 @Composable
 fun Gap(h: Int) = Spacer(Modifier.height(h.dp).width(h.dp))

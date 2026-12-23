@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -27,6 +28,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -38,6 +40,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -65,21 +70,24 @@ private suspend fun home(c: Client): HomeData = coroutineScope {
     val next = async { c.nextUp() }
     val views = c.views().filter { it.collectionType in setOf("movies", "tvshows", "homevideos", null) }
     val latest = views.map { v -> async { v to c.latest(v.id) } }.awaitAll()
-    HomeData(resume.await(), next.await(), latest)
+    // A show has one place: what is already under way is not also next.
+    val started = resume.await()
+    val busy = started.mapNotNull { it.seriesId }.toSet()
+    HomeData(started, next.await().filter { it.seriesId !in busy }, latest)
 }
 
 @Composable
 fun HomeScreen(vm: Model) = Loaded(vm, load(vm, "home", ::home), Modifier.fillMaxSize().padding(top = 80.dp)) { d ->
     val pad = LocalPagePadding.current
     if (d.hero == null && d.latest.all { it.second.isEmpty() } && d.resume.isEmpty()) {
-        Note("Nothing here yet. Add a library on the server and its films and shows appear here.", Modifier.padding(top = 120.dp), "Refresh", vm::refresh)
+        Note("Nothing here yet", Modifier.padding(top = 120.dp), "Refresh", vm::refresh)
     } else {
         LazyColumn(Modifier.fillMaxSize().testTag("home"), contentPadding = PaddingValues(top = if (d.hero == null) pad.calculateTopPadding() else 0.dp, bottom = pad.calculateBottomPadding()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             d.hero?.let { item(key = "hero") { Hero(vm, it) } }
             item(key = "resume") { Shelf("Continue watching", d.resume, Item::id) { WideCard(vm, it, Modifier.width(wideWidth)) } }
             item(key = "next") { Shelf("Next up", d.nextUp, Item::id) { WideCard(vm, it, Modifier.width(wideWidth)) } }
             items(d.latest, key = { it.first.id }) { (view, all) ->
-                Shelf("Latest in ${view.name}", all, Item::id) { PosterCard(vm, it, Modifier.width(posterWidth)) }
+                Shelf(view.name, all, Item::id) { PosterCard(vm, it, Modifier.width(posterWidth)) }
             }
         }
     }
@@ -96,7 +104,9 @@ fun OnPicture(vm: Model, content: @Composable () -> Unit) {
 @Composable
 fun PictureHead(vm: Model, i: Item, height: Int, content: @Composable () -> Unit) = OnPicture(vm) {
     val look = LocalLook.current
-    Box(Modifier.fillMaxWidth().height(height.dp).background(look.frame)) {
+    val bar = with(LocalDensity.current) { LocalPagePadding.current.calculateTopPadding().toPx() }
+    DisposableEffect(Unit) { onDispose { vm.underBar = false } }
+    Box(Modifier.fillMaxWidth().height(height.dp).onGloballyPositioned { vm.underBar = it.positionInRoot().y + it.size.height > bar }.background(look.frame)) {
         Art(vm.client?.backdrop(i), "", Modifier.fillMaxSize())
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to look.frame.copy(alpha = 0.45f), 0.3f to Color.Transparent, 0.55f to look.frame.copy(alpha = 0.35f), 1f to look.frame)))
         if (LocalTv.current) Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to look.frame.copy(alpha = 0.85f), 0.6f to Color.Transparent)))
@@ -109,13 +119,11 @@ private fun Hero(vm: Model, i: Item) {
     val tv = LocalTv.current
     PictureHead(vm, i, if (tv) 400 else 460) {
         Column(Modifier.widthIn(max = 560.dp), Arrangement.spacedBy(12.dp)) {
-            if (!tv) Mark(32.dp)
             Title(i.name)
             Facts(i)
-            i.overview?.let { Line(it, max = if (tv) 2 else 3, color = Color(Tokens.dark.text)) }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (i.isPlayable) Btn(if (i.progress > 0) "Resume" else "Play", Icons.Play, primary = true) { vm.open(Screen.Player(i)) }
-                Btn("Details") { vm.open(i) }
+                IconBtn(Icons.Info, "Details") { vm.open(i) }
             }
         }
     }
@@ -139,7 +147,6 @@ fun Facts(i: Item) {
             }
         }
         for (f in listOfNotNull(i.year?.toString(), i.runTimeTicks?.takeIf { it > 0 && i.isPlayable }?.let(::formatRuntime), i.officialRating)) Text(f, color = look.text2, style = Type.control, maxLines = 1)
-        i.genres.take(2).joinToString(", ").takeIf { it.isNotEmpty() }?.let { Text(it, color = look.text2, style = Type.control, maxLines = 1, overflow = TextOverflow.Ellipsis) }
     }
 }
 
@@ -178,14 +185,24 @@ private fun Modifier.bleed(by: Dp) = layout { m, c ->
 fun LibrariesScreen(vm: Model) {
     val views = load(vm, "views") { it.views() }
     val lists = load(vm, "playlists") { it.playlists() }
-    Grid(vm, 220, Modifier.testTag("libraries"), head = { PageHead(vm, "Libraries") }) {
+    Grid(vm, if (LocalTv.current) 220 else 150, Modifier.testTag("libraries"), head = { PageHead(vm, "Libraries") }) {
         if (views.data == null) item(span = { GridItemSpan(maxLineSpan) }) { Loaded(vm, views) {} }
-        items(views.data.orEmpty().filter { it.collectionType !in setOf("music", "playlists") }, key = { it.id }) { WideCard(vm, it, sub = "") }
+        items(views.data.orEmpty().filter { it.collectionType !in setOf("music", "playlists") }, key = { it.id }) { Tile(vm, it) }
         if (!lists.data.isNullOrEmpty()) {
             item(span = { GridItemSpan(maxLineSpan) }) { Box(Modifier.bleed(pagePad)) { RailTitle("Playlists") } }
-            items(lists.data, key = { it.id }) { p -> WideCard(vm, p, sub = p.childCount?.let { if (it == 1) "1 title" else "$it titles" } ?: "") }
+            items(lists.data, key = { it.id }) { Tile(vm, it) }
         }
     }
+}
+
+/** A library or a playlist: its name on its picture, or on a plain surface. */
+@Composable
+private fun Tile(vm: Model, i: Item) = Tap({ vm.open(i) }, Modifier.fillMaxWidth()) {
+    val p = vm.client?.wide(i)
+    val name = @Composable { Text(i.name, Modifier.padding(12.dp), LocalLook.current.text, style = Type.bodyStrong, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+    Art(p, "", Modifier.fillMaxWidth().aspectRatio(16 / 9f))
+    if (p == null) Box(Modifier.align(Alignment.BottomStart)) { name() }
+    else OnPicture(vm) { Box(Modifier.matchParentSize().background(Brush.verticalGradient(0.4f to Color.Transparent, 1f to LocalLook.current.frame)), Alignment.BottomStart) { name() } }
 }
 
 private fun types(v: Item) = when (v.collectionType) {
@@ -215,7 +232,7 @@ fun LibraryScreen(vm: Model, view: Item) {
         Column {
             PageHead(vm, view.name)
             Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = pagePad, vertical = 4.dp), Arrangement.spacedBy(8.dp)) {
-                Chip("Sort: ${sort.label}", false) { pick = "sort" }
+                Chip(sort.label, false) { pick = "sort" }
                 Chip(genre ?: "Genre", genre != null) { pick = "genre" }
                 Chip("Unwatched", unwatched) { unwatched = !unwatched }
                 Chip("Favourites", favourites) { favourites = !favourites }
@@ -224,7 +241,7 @@ fun LibraryScreen(vm: Model, view: Item) {
     }) {
         when {
             all == null -> item(span = { GridItemSpan(maxLineSpan) }) { Loaded(vm, l) {} }
-            all.items.isEmpty() -> item(span = { GridItemSpan(maxLineSpan) }) { Note("No title matches.") }
+            all.items.isEmpty() -> item(span = { GridItemSpan(maxLineSpan) }) { Note("No matches") }
             else -> items(all.items, key = { it.id }) { PosterCard(vm, it) }
         }
     }
@@ -267,11 +284,11 @@ fun ListingScreen(vm: Model, i: Item) {
             i.overview?.let { Line(it, modifier = Modifier.padding(horizontal = pagePad)) }
         }
     }) {
-        if (l.data.isNullOrEmpty()) item(span = { GridItemSpan(maxLineSpan) }) { Loaded(vm, l) { Note("This list is empty.") } }
+        if (l.data.isNullOrEmpty()) item(span = { GridItemSpan(maxLineSpan) }) { Loaded(vm, l) { Note("Empty") } }
         items(l.data.orEmpty(), key = { it.playlistItemId ?: it.id }) { x ->
             if (playlist) Column {
                 WideCard(vm, x)
-                x.playlistItemId?.let { e -> Btn("Remove", Icons.Close) { vm.act("Removed from ${i.name}") { it.removeFromPlaylist(i.id, e) } } }
+                x.playlistItemId?.let { e -> IconBtn(Icons.Close, "Remove") { vm.act("Removed from ${i.name}") { it.removeFromPlaylist(i.id, e) } } }
             } else PosterCard(vm, x)
         }
     }
@@ -281,7 +298,7 @@ fun ListingScreen(vm: Model, i: Item) {
 fun CastScreen(vm: Model, s: Screen.Cast) {
     val l = load(vm, "cast/${s.id}") { it.byPerson(s.id) }
     Grid(vm, if (LocalTv.current) 132 else 104, head = { PageHead(vm, s.name) }) {
-        if (l.data.isNullOrEmpty()) item(span = { GridItemSpan(maxLineSpan) }) { Loaded(vm, l) { Note("Nothing else with ${s.name}.") } }
+        if (l.data.isNullOrEmpty()) item(span = { GridItemSpan(maxLineSpan) }) { Loaded(vm, l) { Note("Nothing else") } }
         items(l.data.orEmpty(), key = { it.id }) { PosterCard(vm, it) }
     }
 }
@@ -299,13 +316,12 @@ fun SearchScreen(vm: Model) {
     val l = if (term.length < 2) null else load(vm, "search/$term") { it.search(term) }
     LazyColumn(Modifier.fillMaxSize().testTag("search"), contentPadding = LocalPagePadding.current, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item(key = "field") {
-            PageHead(vm, "Search")
-            Box(Modifier.padding(horizontal = pagePad)) { Field(text, { text = it }, "Films, shows, episodes", "", Modifier.testTag("query"), action = ImeAction.Search) { term = text.trim() } }
+            Box(Modifier.padding(horizontal = pagePad, vertical = 8.dp)) { Field(text, { text = it }, "Search", "", Modifier.testTag("query"), action = ImeAction.Search) { term = text.trim() } }
         }
         if (l != null) {
             val d = l.data
-            if (d.isNullOrEmpty()) item { Loaded(vm, l) { Note("Nothing found for “$term”.") } }
-            else for ((title, type) in listOf("Films" to "Movie", "Shows" to "Series", "Collections" to "BoxSet")) {
+            if (d.isNullOrEmpty()) item { Loaded(vm, l) { Note("No matches") } }
+            else for ((title, type) in listOf("Movies" to "Movie", "Shows" to "Series", "Collections" to "BoxSet")) {
                 item(key = type) { Shelf(title, d.filter { it.type == type }, Item::id) { PosterCard(vm, it, Modifier.width(posterWidth)) } }
             }
             d?.filter { it.type == "Episode" }?.let { e -> item(key = "Episode") { Shelf("Episodes", e, Item::id) { WideCard(vm, it, Modifier.width(wideWidth)) } } }

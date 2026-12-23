@@ -49,6 +49,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.translate
@@ -82,10 +83,10 @@ class MainActivity : ComponentActivity() {
         setContent {
             NocturneTheme(vm.settings, tv) {
                 val look = LocalLook.current
-                LaunchedEffect(look.isDark) {
+                LaunchedEffect(look.isDark, vm.underBar) {
                     window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(look.frame.toArgb()))
                     WindowCompat.getInsetsController(window, window.decorView).run {
-                        isAppearanceLightStatusBars = !look.isDark
+                        isAppearanceLightStatusBars = !look.isDark && !vm.underBar
                         isAppearanceLightNavigationBars = !look.isDark
                     }
                 }
@@ -158,6 +159,8 @@ private fun Shell(vm: Model) {
                 }.background(look.frame),
             ) { pages() }
         }
+        // What scrolls under the clock fades out, except a picture, which is meant to be there.
+        if (!vm.underBar) Box(Modifier.fillMaxWidth().height(top + 8.dp).background(Brush.verticalGradient(0.6f to look.frame, 1f to look.frame.copy(alpha = 0f))))
         Row(
             Modifier.align(Alignment.BottomCenter).fillMaxWidth().glass(layer).drawBehind { drawLine(look.glassEdge, Offset.Zero, Offset(size.width, 0f), 1.dp.toPx()) }
                 .navigationBarsPadding().height(NAV_HEIGHT.dp),
@@ -167,17 +170,14 @@ private fun Shell(vm: Model) {
                 val on = vm.stack.last { it in TABS } == t
                 val (icon, label) = t.tab
                 Tap({ vm.open(t) }, Modifier.weight(1f).fillMaxHeight().semantics { role = Role.Tab; selected = on }, contentColor = if (on) look.accentText else look.text2) {
-                    Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(icon, null, Modifier.size(24.dp))
-                        Text(label, style = Type.caption)
-                    }
+                    Icon(icon, label, Modifier.align(Alignment.Center).size(26.dp))
                 }
             }
         }
     }
 }
 
-private const val NAV_HEIGHT = 60
+private const val NAV_HEIGHT = 56
 
 /** The glass surface: the token fill over what is behind it, blurred. Solid where [Look.glass] is off. */
 @Composable

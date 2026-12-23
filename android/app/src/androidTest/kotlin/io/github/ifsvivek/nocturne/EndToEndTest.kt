@@ -9,7 +9,9 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.BySelector
+import androidx.test.uiautomator.Configurator
 import androidx.test.uiautomator.Direction
+import androidx.test.uiautomator.StaleObjectException
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
@@ -54,8 +56,25 @@ class EndToEndTest {
         throw AssertionError("not on screen: $s")
     }
 
+    /** A list that loads again swaps its nodes, so a click may need a second look. */
+    private fun tap(s: BySelector) {
+        repeat(4) {
+            try {
+                return find(s).click()
+            } catch (_: StaleObjectException) {
+                Thread.sleep(300)
+            }
+        }
+        throw AssertionError("cannot click $s")
+    }
+
+    private fun type(s: BySelector, text: String) {
+        find(s).text = text
+        find(s.text(text))
+    }
+
     private fun shot(n: String) {
-        d.waitForIdle(2_000)
+        Thread.sleep(300)
         val dir = File(ctx.getExternalFilesDir(null), "shots").apply { mkdirs() }
         d.takeScreenshot(File(dir, "${if (tv) "tv" else "phone"}-$n.png"))
     }
@@ -72,7 +91,8 @@ class EndToEndTest {
         for (i in 0..5) {
             d.findObject(tag("position"))?.let { o -> runCatching { return millis(o.text) } }
             if (tv) keys(KeyEvent.KEYCODE_DPAD_UP) else d.click(d.displayWidth / 2, d.displayHeight / 4)
-            Thread.sleep(500)
+            d.wait(Until.hasObject(tag("position")), 2_500)
+            if (i == 0) shot("position-look")
         }
         shot("failure")
         throw AssertionError("no position")
@@ -93,6 +113,8 @@ class EndToEndTest {
     @Before
     fun launch() {
         assumeTrue("needs -e url", url.isNotEmpty())
+        // The player's clock changes the screen all the time, so waiting for silence only costs time.
+        Configurator.getInstance().waitForIdleTimeout = 300
         d.pressHome()
         ctx.startActivity(ctx.packageManager.run { getLaunchIntentForPackage(ctx.packageName) ?: getLeanbackLaunchIntentForPackage(ctx.packageName) }!!.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
         d.wait(Until.hasObject(By.pkg(ctx.packageName)), 10_000)
@@ -103,7 +125,7 @@ class EndToEndTest {
     fun a_signIn() {
         find(tag("address")).text = url
         shot("01-address")
-        find(tag("connect")).click()
+        tap(tag("connect"))
         val code = find(tag("code"))
         shot("02-sign-in")
         if (tv) {
@@ -112,11 +134,10 @@ class EndToEndTest {
         } else {
             find(tag("user")).text = name
             find(tag("pass")).text = "wrong"
-            d.pressBack()
-            find(tag("signin")).click()
+            tap(tag("signin"))
             find(By.textContains("Wrong name"))
             find(tag("pass")).text = pass
-            find(tag("signin")).click()
+            tap(tag("signin"))
         }
         find(tag("home"), 25_000)
         find(tag("title"))
@@ -141,21 +162,21 @@ class EndToEndTest {
             find(tag("home")).scroll(Direction.DOWN, 0.8f)
             Thread.sleep(1_000)
             shot("04-home-rows")
-            find(By.text("Libraries")).click()
+            tap(By.desc("Libraries"))
             find(tag("libraries"))
             Thread.sleep(1_000)
             shot("05-libraries")
-            find(By.text("Movies")).parent.click()
+            tap(By.text("Movies"))
         }
         find(tag("library"))
-        find(By.text("Ember Tide"))
+        find(By.desc("Ember Tide"))
         Thread.sleep(1_500)
         shot("06-library")
         if (!tv) {
-            find(By.text("Sort: Name")).click()
-            find(By.text("Release date")).click()
-            find(By.text("Sort: Release date"))
-            find(By.text("Harbour Signal"))
+            tap(By.text("Name"))
+            tap(By.text("Release date"))
+            find(By.text("Release date"))
+            find(By.desc("Static Bloom"))
             shot("07-library-sorted")
         }
     }
@@ -171,7 +192,7 @@ class EndToEndTest {
             Thread.sleep(700)
             keys(KeyEvent.KEYCODE_DPAD_CENTER)
             find(tag("library"))
-            find(By.text("Ember Tide"))
+            find(By.desc("Ember Tide"))
             Thread.sleep(700)
             keys(KeyEvent.KEYCODE_DPAD_DOWN)
             val all = runBlocking { other.views().first { it.collectionType == "movies" }.let { v -> other.library(v.id, "Movie", io.github.ifsvivek.nocturne.core.LibraryQuery(), 0, 100) } }.items.map { it.name }
@@ -181,12 +202,12 @@ class EndToEndTest {
             repeat(at % columns) { keys(KeyEvent.KEYCODE_DPAD_RIGHT) }
             keys(KeyEvent.KEYCODE_DPAD_CENTER)
         } else {
-            find(By.text("Search")).click()
+            tap(By.desc("Search"))
             find(tag("query")).text = name
-            find(By.text(name).clazz("android.widget.TextView"))
+            find(By.desc(name))
             Thread.sleep(700)
             shot("08-search")
-            find(By.text(name).clazz("android.widget.TextView")).parent.click()
+            tap(By.desc(name))
         }
         find(tag("detail"))
         assertEquals(name.uppercase(), find(tag("title")).text)
@@ -199,7 +220,7 @@ class EndToEndTest {
         openMovie("Harbour Signal")
         Thread.sleep(1_500)
         shot("09-detail")
-        if (tv) keys(KeyEvent.KEYCODE_DPAD_CENTER) else find(tag("play")).click()
+        if (tv) keys(KeyEvent.KEYCODE_DPAD_CENTER) else tap(tag("play"))
         find(tag("player"))
         find(tag("prompt"), 20_000)
         shot("10-player-intro")
@@ -212,11 +233,11 @@ class EndToEndTest {
         if (tv) {
             keys(KeyEvent.KEYCODE_DPAD_UP)
             find(tag("playpause"))
-            walk(By.text("Subtitles"), KeyEvent.KEYCODE_DPAD_RIGHT)
+            walk(By.desc("Subtitles"), KeyEvent.KEYCODE_DPAD_RIGHT)
             keys(KeyEvent.KEYCODE_DPAD_CENTER)
         } else {
             position()
-            find(By.text("Subtitles")).click()
+            tap(By.desc("Subtitles"))
         }
         find(By.textContains("ng")) // "English ..." in the list
         shot("11-subtitle-panel")
@@ -229,7 +250,7 @@ class EndToEndTest {
             d.wait(Until.gone(tag("position")), 8_000)
             keys(KeyEvent.KEYCODE_DPAD_CENTER)
         } else {
-            find(tag("prompt")).click()
+            tap(tag("prompt"))
         }
         Thread.sleep(3_000)
         assertTrue("skipped to the end of the intro", position() >= 30_000)
@@ -240,7 +261,7 @@ class EndToEndTest {
         val ticks = runBlocking { other.item(m.id) }.userData.positionTicks
         assertTrue("$ticks", ticks > 300_000_000)
         shot("14-resume")
-        if (tv) keys(KeyEvent.KEYCODE_DPAD_CENTER) else find(tag("play")).click()
+        if (tv) keys(KeyEvent.KEYCODE_DPAD_CENTER) else tap(tag("play"))
         find(tag("player"))
         Thread.sleep(3_000)
         assertTrue("resumed", position() >= 30_000)
@@ -255,14 +276,14 @@ class EndToEndTest {
             walk(tag("watched"), KeyEvent.KEYCODE_DPAD_RIGHT)
             keys(KeyEvent.KEYCODE_DPAD_CENTER)
         } else {
-            find(tag("watched")).click()
+            tap(tag("watched"))
         }
         assertNotNull(d.wait(Until.findObject(By.desc("Mark as unwatched")), 8_000))
         if (tv) {
             walk(tag("favourite"), KeyEvent.KEYCODE_DPAD_RIGHT)
             keys(KeyEvent.KEYCODE_DPAD_CENTER)
         } else {
-            find(tag("favourite")).click()
+            tap(tag("favourite"))
         }
         assertNotNull(d.wait(Until.findObject(By.desc("Remove from favourites")), 8_000))
         val u = runBlocking { other.item(m.id) }.userData
@@ -273,7 +294,7 @@ class EndToEndTest {
     @Test
     fun e_unsupportedFormat() {
         openMovie("Unplayable Reel")
-        if (tv) keys(KeyEvent.KEYCODE_DPAD_CENTER) else find(tag("play")).click()
+        if (tv) keys(KeyEvent.KEYCODE_DPAD_CENTER) else tap(tag("play"))
         find(By.text("This format is not supported on this device"))
         shot("16-unsupported")
         d.pressBack()
@@ -293,10 +314,10 @@ class EndToEndTest {
         Thread.sleep(1_000)
         shot("18-episodes")
         find(tag("detail")).scroll(Direction.UP, 1f)
-        find(By.text("Play S1 E1")).click()
+        tap(By.text("Play S1 E1"))
         find(tag("player"))
         // The clips are some ten seconds long: the prompt comes for the last quarter, then the next one starts by itself.
-        find(By.textStartsWith("Next episode in"), 20_000)
+        find(By.textStartsWith("Next in"), 20_000)
         shot("19-next-episode")
         val eps = runBlocking { other.episodes(show.id) }
         Thread.sleep(9_000)
@@ -312,18 +333,18 @@ class EndToEndTest {
     fun g_playlist() {
         assumeTrue(!tv)
         openMovie("Quiet Orbit")
-        find(By.desc("Add to playlist")).click()
+        tap(By.desc("Add to playlist"))
         find(By.text("New playlist"))
         d.findObject(By.clazz("android.widget.EditText")).text = "Late nights"
         shot("20-playlist-panel")
-        find(By.text("Create")).click()
+        tap(By.text("Create"))
         find(By.text("Added to Late nights"))
         val p = runBlocking { other.playlists() }.first { it.name == "Late nights" }
         assertEquals(listOf("Quiet Orbit"), runBlocking { other.playlistItems(p.id) }.map { it.name })
-        find(By.text("Libraries")).click()
-        find(By.text("Late nights")).parent.click()
-        find(By.text("Remove")).click()
-        find(By.text("This list is empty."))
+        tap(By.desc("Libraries"))
+        tap(By.text("Late nights"))
+        tap(By.desc("Remove"))
+        find(By.text("Empty"))
         assertTrue(runBlocking { other.playlistItems(p.id) }.isEmpty())
     }
 
@@ -339,10 +360,10 @@ class EndToEndTest {
             walk(tag("mode-light"), KeyEvent.KEYCODE_DPAD_RIGHT)
             keys(KeyEvent.KEYCODE_DPAD_CENTER)
         } else {
-            find(By.text("Settings")).click()
+            tap(By.desc("Settings"))
             find(tag("settings"))
             shot("21-settings")
-            find(tag("mode-light")).click()
+            tap(tag("mode-light"))
         }
         Thread.sleep(1_000)
         shot("22-light-settings")

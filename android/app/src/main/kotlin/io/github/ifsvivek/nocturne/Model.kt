@@ -75,6 +75,8 @@ class Model(app: Application) : AndroidViewModel(app) {
     var client by mutableStateOf<Client?>(null)
         private set
     val stack = mutableStateListOf<Screen>(Screen.Home)
+    /** A picture reaches under the status bar right now. */
+    var underBar by mutableStateOf(false)
     var message by mutableStateOf<String?>(null)
 
     /** Goes up when something on the server changed; every visible screen loads again. */
@@ -206,7 +208,7 @@ class Model(app: Application) : AndroidViewModel(app) {
     /** A refused token: this account signs in again, the others stay. */
     fun expired(c: Client) {
         if (c !== client) return
-        message = "The server signed this device out. Sign in again."
+        message = "Signed out by the server"
         viewModelScope.launch {
             update { s -> s.copy(accounts = s.accounts.filter { it.key != s.active }, active = "") }
             activate(saved!!)
@@ -236,12 +238,12 @@ class Model(app: Application) : AndroidViewModel(app) {
 }
 
 fun explain(e: Throwable): String = when {
-    e is HttpError && e.code == 401 -> "Wrong name or password."
-    e is HttpError && e.code == 403 -> "This account may not do that."
-    e is HttpError && e.code == 404 -> "The server no longer has this."
-    e is HttpError && e.code == 429 -> "Too many attempts. Wait a moment and try again."
-    e is HttpError -> "The server answered with an error (${e.code})."
-    else -> "The server cannot be reached."
+    e is HttpError && e.code == 401 -> "Wrong name or password"
+    e is HttpError && e.code == 403 -> "Not allowed"
+    e is HttpError && e.code == 404 -> "No longer on the server"
+    e is HttpError && e.code == 429 -> "Too many attempts, wait a moment"
+    e is HttpError -> "Server error ${e.code}"
+    else -> "Server not reachable"
 }
 
 @Composable

@@ -141,9 +141,9 @@ class Client(val base: String, val device: Device, val token: String? = null, va
 
     // ---- live updates
 
-    /** `onChange` when the library or watched state changed on the server; `onClosed` once when the socket is gone. */
+    /** `onChange` when the library or watched state changed on the server; `onClosed` once when the socket is gone. OkHttp runs no network interceptor for a socket, so the token is added here. */
     fun listen(onChange: () -> Unit, onClosed: () -> Unit): WebSocket =
-        http.newBuilder().pingInterval(30, TimeUnit.SECONDS).build().newWebSocket(Request.Builder().url(url("socket", "deviceId" to device.id)).build(), object : WebSocketListener() {
+        http.newBuilder().pingInterval(30, TimeUnit.SECONDS).build().newWebSocket(Request.Builder().url(url("socket", "deviceId" to device.id)).header("Authorization", authorization(device, token)).build(), object : WebSocketListener() {
             override fun onMessage(webSocket: WebSocket, text: String) {
                 when (Regex("\"MessageType\"\\s*:\\s*\"(\\w+)\"").find(text)?.groupValues?.get(1)) {
                     "ForceKeepAlive", "KeepAlive" -> keepAlive(webSocket)

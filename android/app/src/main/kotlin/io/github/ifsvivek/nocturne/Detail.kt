@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package io.github.ifsvivek.nocturne
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -54,6 +56,7 @@ fun DetailScreen(vm: Model, id: String) = Loaded(vm, load(vm, "item/$id") { it.i
     val upNext = episodes.filter { it.parentIndex != 0 }.let { e -> e.firstOrNull { it.progress > 0 } ?: e.firstOrNull { !it.userData.played } ?: e.firstOrNull() }
     var source by rememberSaveable(id) { mutableStateOf<String?>(null) }
     var season by rememberSaveable(id) { mutableStateOf<String?>(null) }
+    var whole by rememberSaveable(id) { mutableStateOf(false) }
     var panel by remember { mutableStateOf(false) }
     val chosen = i.sources.firstOrNull { it.id == source } ?: i.sources.firstOrNull()
 
@@ -65,15 +68,14 @@ fun DetailScreen(vm: Model, id: String) = Loaded(vm, load(vm, "item/$id") { it.i
                         if (i.type == "Episode") Line(listOfNotNull(i.seriesName, i.episodeCode).joinToString("  "), Type.bodyStrong)
                         Title(i.name)
                         Facts(i)
-                        if (tv) i.overview?.let { Line(it, max = 3, color = LocalLook.current.text) }
-                        Actions(vm, i, upNext, trailers.firstOrNull(), chosen?.id) { panel = true }
+                        if (tv) i.overview?.let { Line(it, max = 2, color = LocalLook.current.text) }
+                        Actions(vm, i, upNext, chosen?.id) { panel = true }
                     }
                 }
             }
             item(key = "about") {
                 Column(Modifier.padding(horizontal = pagePad).widthIn(max = 760.dp), Arrangement.spacedBy(12.dp)) {
-                    i.taglines.firstOrNull()?.takeIf { it.isNotBlank() }?.let { Line(it, Type.bodyStrong, LocalLook.current.text) }
-                    if (!tv) i.overview?.let { Line(it) }
+                    if (!tv) i.overview?.let { Line(it, max = if (whole) Int.MAX_VALUE else 3, modifier = Modifier.clickable { whole = !whole }) }
                     if (i.sources.size > 1) {
                         Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
                             i.sources.forEachIndexed { n, s -> Chip(s.name?.ifBlank { null } ?: "Version ${n + 1}", s.id == chosen?.id) { source = s.id } }
@@ -94,7 +96,7 @@ fun DetailScreen(vm: Model, id: String) = Loaded(vm, load(vm, "item/$id") { it.i
                     }
                 }
                 val shown = episodes.filter { now == null || it.seasonId == now }
-                if (tv) item(key = "episodes") { Shelf(null, shown, Item::id) { e -> WideCard(vm, e, Modifier.width(wideWidth), e.name, e.episodeCode) } }
+                if (tv) item(key = "episodes") { Shelf(null, shown, Item::id) { e -> WideCard(vm, e, Modifier.width(wideWidth), "${e.index ?: ""}  ${e.name}".trim()) } }
                 else items(shown, key = { it.id }) { EpisodeRow(vm, it) }
             }
             item(key = "chapters") {
@@ -108,7 +110,7 @@ fun DetailScreen(vm: Model, id: String) = Loaded(vm, load(vm, "item/$id") { it.i
                 }
             }
             item(key = "cast") {
-                Shelf("Cast and crew", i.people.distinctBy { it.id }, { it.id }) { p ->
+                Shelf("Cast", i.people.distinctBy { it.id }, { it.id }) { p ->
                     Tap({ vm.open(Screen.Cast(p.id, p.name)) }) {
                         Column(Modifier.width(104.dp).padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                             Box(Modifier.size(80.dp)) {
@@ -117,15 +119,14 @@ fun DetailScreen(vm: Model, id: String) = Loaded(vm, load(vm, "item/$id") { it.i
                                 }
                             }
                             Text(p.name, Modifier.padding(top = 8.dp), style = Type.caption, maxLines = 1, textAlign = TextAlign.Center)
-                            Line(p.role?.ifBlank { null } ?: p.type, Type.caption, max = 1)
                         }
                     }
                 }
             }
-            item(key = "extras") { Shelf("Trailers and extras", trailers + extras, Item::id) { x -> WideCard(vm, x, Modifier.width(wideWidth), sub = x.runTimeTicks?.let(::formatRuntime)) { vm.open(Screen.Player(x)) } } }
-            item(key = "similar") { Shelf("More like this", similar, Item::id) { PosterCard(vm, it, Modifier.width(posterWidth)) } }
+            item(key = "extras") { Shelf("Extras", trailers + extras, Item::id) { x -> WideCard(vm, x, Modifier.width(wideWidth)) { vm.open(Screen.Player(x)) } } }
+            item(key = "similar") { Shelf("Similar", similar, Item::id) { PosterCard(vm, it, Modifier.width(posterWidth)) } }
         }
-        if (!tv) OnPicture(vm) { IconBtn(Icons.Back, "Back", Modifier.padding(start = 8.dp, top = LocalPagePadding.current.calculateTopPadding()), onClick = vm::back) }
+        if (!tv) OnPicture(vm) { IconBtn(Icons.Back, "Back", Modifier.padding(start = 12.dp, top = LocalPagePadding.current.calculateTopPadding()).background(LocalLook.current.glassFill, CircleShape), onClick = vm::back) }
     }
     if (panel) PlaylistPanel(vm, i) { panel = false }
 }
@@ -134,27 +135,22 @@ fun DetailScreen(vm: Model, id: String) = Loaded(vm, load(vm, "item/$id") { it.i
 private fun at(i: Item, ticks: Long) = i.copy(userData = i.userData.copy(positionTicks = ticks, played = false))
 
 private fun describe(s: MediaSource): String = listOfNotNull(
-    s.container?.substringBefore(',')?.uppercase(),
-    s.video?.let { v -> listOfNotNull(v.codec?.uppercase(), v.height?.let { "${v.width}x$it" }).joinToString(" ") },
-    s.audio.firstOrNull()?.let { a -> listOfNotNull(a.codec?.uppercase(), a.channels?.let { "$it ch" }).joinToString(" ") },
-    s.size?.let { if (it >= 1_000_000_000) "%.1f GB".format(it / 1e9) else "%.0f MB".format(it / 1e6) },
-    s.subtitles.size.takeIf { it > 0 }?.let { if (it == 1) "1 subtitle" else "$it subtitles" },
-).joinToString("  ·  ")
+    s.video?.height?.let { "${it}p" }, s.video?.codec?.uppercase(), s.audio.firstOrNull()?.codec?.uppercase(), "CC".takeIf { s.subtitles.isNotEmpty() },
+).joinToString("  ")
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Actions(vm: Model, i: Item, upNext: Item?, trailer: Item?, source: String?, playlist: () -> Unit) {
+private fun Actions(vm: Model, i: Item, upNext: Item?, source: String?, playlist: () -> Unit) {
     val target = if (i.type == "Series") upNext else i.takeIf { it.isPlayable }
     val resume = target != null && resumeMs(target) > 0
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (target != null) {
             val code = if (i.type == "Series") target.episodeCode?.let { " $it" }.orEmpty() else ""
             Btn((if (resume) "Resume" else "Play") + code, Icons.Play, Modifier.testTag("play"), primary = true) { vm.open(Screen.Player(target, source.takeIf { target === i })) }
-            if (resume) Btn("From the start") { vm.open(Screen.Player(target, source.takeIf { target === i }, fromStart = true)) }
+            if (resume) IconBtn(Icons.Restart, "From the start") { vm.open(Screen.Player(target, source.takeIf { target === i }, fromStart = true)) }
         }
-        trailer?.let { t -> Btn("Trailer") { vm.open(Screen.Player(t)) } }
         val u = i.userData
-        IconBtn(Icons.Check, if (u.played) "Mark as unwatched" else "Mark as watched", Modifier.testTag("watched"), u.played) { vm.act(if (u.played) "Marked as unwatched" else "Marked as watched") { it.setPlayed(i.id, !u.played) } }
+        IconBtn(Icons.Check, if (u.played) "Mark as unwatched" else "Mark as watched", Modifier.testTag("watched"), u.played) { vm.act(if (u.played) "Unwatched" else "Watched") { it.setPlayed(i.id, !u.played) } }
         IconBtn(if (u.favourite) Icons.Heart else Icons.HeartLine, if (u.favourite) "Remove from favourites" else "Add to favourites", Modifier.testTag("favourite"), u.favourite) { vm.act { it.setFavourite(i.id, !u.favourite) } }
         if (i.isPlayable) IconBtn(Icons.Add, "Add to playlist", onClick = playlist)
     }
@@ -167,7 +163,6 @@ private fun EpisodeRow(vm: Model, e: Item) = Tap({ vm.open(e) }, Modifier.paddin
         Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
             Text("${e.index ?: ""}  ${e.name}".trim(), style = Type.bodyStrong, maxLines = 1)
             e.runTimeTicks?.let { Line(formatRuntime(it), Type.caption) }
-            e.overview?.let { Line(it, Type.caption, max = 2) }
         }
     }
 }

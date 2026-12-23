@@ -15,6 +15,7 @@ apk="$NOCTURNE_ANDROID_BUILD/app/outputs/apk" app=io.github.ifsvivek.nocturne.de
 adb install -r -g "$apk/debug/app-debug.apk" </dev/null >/dev/null
 adb install -r -g "$apk/androidTest/debug/app-debug-androidTest.apk" </dev/null >/dev/null
 adb shell pm clear $app </dev/null >/dev/null
+adb shell cmd uimode night yes </dev/null >/dev/null
 adb logcat -c </dev/null
 timeout 1200 adb shell am instrument -w ${2:+-e class "io.github.ifsvivek.nocturne.EndToEndTest#$2"} -e url "$NOCTURNE_TEST_URL" -e user "$NOCTURNE_TEST_USER" -e pass "$NOCTURNE_TEST_PASS" $app.test/androidx.test.runner.AndroidJUnitRunner </dev/null | tee "$NA/run/e2e.log" || true
 mkdir -p "$tree/android-shots"

@@ -96,6 +96,13 @@ Direction (maintainer, 2026-12): NOCTURNE is a media server that Jellyfin's own 
 - **Transcoding of any kind, including hardware transcoding.** Direct play only.
 - **The server on Windows and macOS.** Only the Linux server is built; the Windows and macOS previews are the app.
 
+## Next: Android
+
+One app for phones, tablets and Android TV against a NOCTURNE server, in `android/` ([ANDROID.md](ANDROID.md)). The first version browses, searches and plays directly, keeps marks and positions, and signs in with Quick Connect. It is not published yet.
+
+- Milestone 2: requests from the app, and watch together (SyncPlay).
+- Then: scrub previews, music, picture-in-picture and casting.
+
 ## Then: add-ons
 
 Add-ons speaking a subset of the Stremio add-on protocol (maintainer, 2026-11-27): an add-on is a web address that answers a few JSON requests (manifest, catalogs, item details, streams, subtitles). No add-on code runs inside NOCTURNE; it only reads data, as it reads a Jellyfin server.

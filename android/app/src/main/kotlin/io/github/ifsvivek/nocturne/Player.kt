@@ -160,7 +160,7 @@ fun PlayerScreen(vm: Model, s: Screen.Player) = OnPicture(vm) {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            error = if (e is NoSuchElementException) "The server has no file for this title." else explain(e)
+            error = if (e is NoSuchElementException) "No file" else explain(e)
         }
     }
     FullScreen()
@@ -171,7 +171,6 @@ fun PlayerScreen(vm: Model, s: Screen.Player) = OnPicture(vm) {
             failed != null -> Column(Modifier.align(Alignment.Center).testTag("player-error"), Arrangement.spacedBy(16.dp), Alignment.CenterHorizontally) {
                 val fr = remember { FocusRequester() }
                 Text(failed, color = LocalLook.current.text, style = Type.heading)
-                now?.source?.let { Line(listOfNotNull(it.container, it.video?.codec, it.audio.firstOrNull()?.codec).joinToString("  ·  ").uppercase(), Type.caption) }
                 Btn("Back", Icons.Back, Modifier.focusRequester(fr), onClick = vm::back)
                 LaunchedEffect(Unit) { runCatching { fr.requestFocus() } }
             }
@@ -256,9 +255,9 @@ private fun BoxScope.Playing(vm: Model, c: Client, s: Screen.Player, session: Se
             override fun onPlayerError(e: PlaybackException) = fail(
                 when (e.errorCode) {
                     in 3000..4999 -> UNSUPPORTED
-                    PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS, PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND -> "The server did not send the file."
-                    in 2000..2999 -> "The connection to the server was lost."
-                    else -> "Playback stopped with an error (${e.errorCodeName})."
+                    PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS, PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND -> "File not available"
+                    in 2000..2999 -> "Connection lost"
+                    else -> "Playback failed"
                 },
             )
         })
@@ -309,7 +308,7 @@ private fun BoxScope.Playing(vm: Model, c: Client, s: Screen.Player, session: Se
     val countdown = session.next?.let { nextCountdown(position, duration, session.segments) }?.takeIf { !stay }
     val prompt: Pair<String, () -> Unit>? = when {
         intro != null -> "Skip intro" to { seek(intro.endTicks / TICKS_PER_MS) }
-        countdown != null -> (if (vm.settings.autoNext) "Next episode in $countdown s" else "Next episode") to { vm.replace(Screen.Player(session.next, fromStart = true)) }
+        countdown != null -> (if (vm.settings.autoNext) "Next in $countdown s" else "Next episode") to { vm.replace(Screen.Player(session.next, fromStart = true)) }
         outro != null && session.next == null -> "Skip credits" to { seek(outro.endTicks / TICKS_PER_MS) }
         else -> null
     }
@@ -406,16 +405,13 @@ private fun BoxScope.Controls(vm: Model, item: Item, tv: Boolean, playing: Boole
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             if (tv) IconBtn(if (playing) Icons.Pause else Icons.Play, if (playing) "Pause" else "Play", Modifier.focusRequester(first).testTag("playpause"), onClick = toggle)
-            Ghost("Audio") { panel(C.TRACK_TYPE_AUDIO) }
-            Ghost("Subtitles") { panel(C.TRACK_TYPE_TEXT) }
-            if (chapters) Ghost("Chapters") { panel(PANEL_CHAPTERS) }
-            next?.let { Ghost("Next episode", it) }
+            IconBtn(Icons.Audio, "Audio") { panel(C.TRACK_TYPE_AUDIO) }
+            IconBtn(Icons.Tracks, "Subtitles") { panel(C.TRACK_TYPE_TEXT) }
+            if (chapters) IconBtn(Icons.Chapters, "Chapters") { panel(PANEL_CHAPTERS) }
+            next?.let { IconBtn(Icons.Next, "Next episode", onClick = it) }
         }
     }
 }
-
-@Composable
-private fun Ghost(label: String, onClick: () -> Unit) = Tap(onClick, shape = PillShape) { Text(label, Modifier.align(Alignment.Center).padding(16.dp, 14.dp), style = Type.control, maxLines = 1) }
 
 @kotlin.OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable

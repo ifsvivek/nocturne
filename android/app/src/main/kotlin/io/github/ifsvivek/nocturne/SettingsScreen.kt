@@ -38,19 +38,18 @@ private val LANGUAGES = listOf("en", "de", "fr", "es", "it", "pt", "nl", "sv", "
 const val SUBTITLES_OFF = "off"
 
 fun languageName(code: String) = when (code) {
-    "" -> "As the file says"
+    "" -> "Default"
     SUBTITLES_OFF -> "Off"
     else -> Locale.forLanguageTag(code).displayLanguage.replaceFirstChar(Char::uppercase)
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Section(title: String, note: String? = null, content: @Composable () -> Unit) {
+private fun Section(title: String, content: @Composable () -> Unit) {
     Column {
         RailTitle(title)
         Column(Modifier.padding(horizontal = pagePad, vertical = 12.dp).widthIn(max = 720.dp), Arrangement.spacedBy(12.dp)) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { content() }
-            note?.let { Line(it, Type.caption) }
         }
     }
 }
@@ -77,20 +76,23 @@ fun SettingsScreen(vm: Model) {
                 }
             }
         }
-        item { Section("Glass", if (android.os.Build.VERSION.SDK_INT < 31) "Android before version 12 shows solid surfaces." else null) { Chip(if (s.glass) "On" else "Off", s.glass) { vm.set { it.copy(glass = !it.glass) } } } }
+        item { Section("Glass") { Chip(if (s.glass) "On" else "Off", s.glass) { vm.set { it.copy(glass = !it.glass) } } } }
         item {
-            Section("Playback", "Languages apply when a file has them.") {
+            Section("Playback") {
                 Chip("Audio: ${languageName(s.audio)}", s.audio.isNotEmpty()) { pick = "audio" }
                 Chip("Subtitles: ${languageName(s.subtitles)}", s.subtitles.isNotEmpty()) { pick = "subtitles" }
-                Chip("Play the next episode by itself", s.autoNext) { vm.set { it.copy(autoNext = !it.autoNext) } }
+                Chip("Autoplay next", s.autoNext) { vm.set { it.copy(autoNext = !it.autoNext) } }
             }
         }
         item { RailTitle("Servers") }
         items(vm.saved?.accounts.orEmpty(), key = { it.key }) { a ->
             val on = a.key == vm.saved?.active
             Column(Modifier.padding(horizontal = pagePad).widthIn(max = 720.dp), Arrangement.spacedBy(8.dp)) {
-                Text(a.serverName, color = look.text, style = Type.bodyStrong)
-                Line("${a.userName}  ·  ${a.base.substringAfter("://")}${if (on) "  ·  in use" else ""}", Type.caption)
+                androidx.compose.foundation.layout.Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(a.serverName, color = look.text, style = Type.bodyStrong)
+                    if (on) Icon(Icons.Check, "In use", Modifier.size(16.dp), tint = look.accentText)
+                }
+                Line(a.userName, Type.caption)
                 androidx.compose.foundation.layout.Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (!on) Btn("Use") { vm.use(a) }
                     Btn("Sign out") { vm.signOut(a) }
@@ -99,16 +101,16 @@ fun SettingsScreen(vm: Model) {
         }
         item { Box(Modifier.padding(horizontal = pagePad)) { Btn("Add a server", Icons.Add) { vm.open(Screen.AddServer) } } }
         item {
-            Section("Sign in another device", "Enter the code that a television or another app shows. It signs in as ${vm.saved?.account?.userName ?: "you"}.") {
-                Field(code, { code = it.filter(Char::isLetterOrDigit).take(12) }, "Quick Connect code", "", Modifier.widthIn(max = 260.dp), KeyboardType.Number)
+            Section("Link a device") {
+                Field(code, { code = it.filter(Char::isLetterOrDigit).take(12) }, "Code", "", Modifier.widthIn(max = 260.dp), KeyboardType.Number)
                 Btn("Approve") {
                     val c = code
-                    if (c.isNotBlank()) vm.act { vm.message = if (it.quickConnectApprove(c)) "The device is signed in." else "This code is not known. Check it and try again." }
+                    if (c.isNotBlank()) vm.act { vm.message = if (it.quickConnectApprove(c)) "Linked" else "Unknown code" }
                     code = ""
                 }
             }
         }
-        item { Line("NOCTURNE for Android ${BuildConfig.VERSION_NAME}. Free software, GPL-3.0-or-later. Plays files directly, collects nothing. Typeface: Inter (SIL OFL 1.1).", Type.caption, modifier = Modifier.padding(horizontal = pagePad, vertical = 16.dp)) }
+        item { Line("${BuildConfig.VERSION_NAME}  ·  GPL-3.0", Type.caption, modifier = Modifier.padding(horizontal = pagePad, vertical = 16.dp)) }
     }
     when (pick) {
         "audio" -> Pick("Preferred audio", listOf("") + LANGUAGES, s.audio, ::languageName, { pick = null }) { l -> vm.set { it.copy(audio = l) } }

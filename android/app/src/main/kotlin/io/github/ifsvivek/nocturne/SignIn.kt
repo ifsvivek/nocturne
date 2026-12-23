@@ -39,6 +39,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
@@ -89,13 +90,11 @@ private fun Address(vm: Model, found: (Pair<Client, PublicInfo>) -> Unit) {
         scope.launch {
             val r = Client.probe(address, vm.device)
             busy = false
-            if (r != null) found(r) else error = "No server answers at this address."
+            if (r != null) found(r) else error = "No server found"
         }
     }
-    Text("Add your server", color = LocalLook.current.text, style = Type.heading)
     for (f in near) Btn("${f.name.ifBlank { "Server" }}  ${f.address.substringAfter("://")}", Icons.Library, Modifier.fillMaxWidth()) { go(f.address) }
-    Field(text, { text = it }, "Address", "192.168.1.10", Modifier.testTag("address"), KeyboardType.Uri, ImeAction.Go) { go(text) }
-    Line("The address and port of the gateway, as the NOCTURNE dashboard shows them. Port 8099 is tried by itself.", Type.caption)
+    Field(text, { text = it }, "Server address", "192.168.1.10", Modifier.testTag("address"), KeyboardType.Uri, ImeAction.Go) { go(text) }
     error?.let { Line(it, color = LocalLook.current.danger) }
     Btn(if (busy) "Connecting…" else "Connect", primary = true, modifier = Modifier.testTag("connect")) { go(text) }
 }
@@ -149,12 +148,9 @@ private fun Credentials(vm: Model, c: Client, info: PublicInfo) {
             busy = false
         }
     }
-    Text("Sign in to ${info.name.ifBlank { "your server" }}", color = look.text, style = Type.heading)
-    Line(c.base, Type.caption)
     code?.let {
-        Line("Quick Connect: approve this code in the NOCTURNE dashboard or in an app that is signed in.")
+        Line("Quick Connect code", align = TextAlign.Center)
         Text(it.code, Modifier.testTag("code"), look.accentText, style = Type.hero.copy(letterSpacing = 0.12.em, fontSize = 40.sp))
-        Line("Or use a password:")
     }
     Field(name, { name = it }, "User name", "", Modifier.testTag("user").semantics { contentType = ContentType.Username }, KeyboardType.Text, ImeAction.Next)
     Field(pass, { pass = it }, "Password", "", Modifier.testTag("pass").semantics { contentType = ContentType.Password }, KeyboardType.Password, ImeAction.Go) { go() }
