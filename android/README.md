@@ -6,6 +6,7 @@ The Android app for phones, tablets and Android TV: one APK, written in Kotlin w
 |---|---|
 | `core/` | The client library: API client, models, playback rules. Plain Kotlin, no Android, tested on the JVM |
 | `app/` | The app: screens, player, settings |
-| `scripts/` | Generators for the brand tokens, the icons and the font |
+| `qa/` | The QA tests, an app of its own that is never shipped |
+| `scripts/` | Generators for the brand tokens, the icons and the font, and the licence check |
 
 Build with `./gradlew :app:assembleDebug` (JDK 21, Android SDK 35); the release build and its signing are described in [docs/ANDROID.md](../docs/ANDROID.md). How it works, how it is tested and what is still missing: [docs/ANDROID.md](../docs/ANDROID.md).

@@ -480,6 +480,28 @@ class PhoneTest : Qa() {
 
     // ---- marks and lists
 
+    /** Android's decoder crashes: the film goes on by itself, and a second crash at once offers to try again. */
+    @Test
+    fun c9_theDecoderDies() {
+        ask { setPlayed(movie("Reel Endless").id, false) }
+        signedIn()
+        open("Reel Endless")
+        play()
+        running()
+        Thread.sleep(6_000)
+        val p = position()
+        killDecoder()
+        Thread.sleep(3_000)
+        running()
+        check(position() in p..p + 30_000) { "went from $p to ${position()}" }
+        killDecoder()
+        find(By.text("Playback failed"))
+        tap(By.text("Try again"))
+        find(tag("player"))
+        running()
+        check(position() >= p) { "started again at ${position()}, was at $p" }
+    }
+
     @Test
     fun d1_marks() {
         val m = movie("Saltglass")

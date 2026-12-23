@@ -82,6 +82,7 @@ import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.ExoPlaybackException
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
@@ -116,6 +117,10 @@ private class Session(val source: MediaSource, val id: String?, val segments: Li
 
 /** Why nothing plays; [again]: trying once more may help. */
 private class Failure(val text: String, val again: Boolean)
+
+/** The decoder failed although the device handles the format, so the film is not to blame. */
+private fun decoderLost(e: PlaybackException) = e is ExoPlaybackException && e.type == ExoPlaybackException.TYPE_RENDERER && e.rendererFormatSupport == C.FORMAT_HANDLED &&
+    e.errorCode in setOf(PlaybackException.ERROR_CODE_DECODER_INIT_FAILED, PlaybackException.ERROR_CODE_DECODING_FAILED, PlaybackException.ERROR_CODE_DECODING_RESOURCES_RECLAIMED)
 
 /** Six tries over some 15 s ride out a server that restarts or a Wi-Fi that changes; an answer that will not change is not asked for again. */
 @OptIn(UnstableApi::class)
@@ -267,8 +272,17 @@ private fun BoxScope.Playing(vm: Model, c: Client, s: Screen.Player, session: Se
         wake()
     }
 
+    // Android can lose a decoder in the middle of a film: its service crashes, or another app takes the decoder. A moment later there is a new one.
+    var revivals by remember(player) { mutableIntStateOf(0) }
+    LaunchedEffect(revivals) {
+        if (revivals > 0) {
+            delay(1_000)
+            player.prepare()
+        }
+    }
     DisposableEffect(s) {
         var started = false
+        var revived = 0L
         val media = MediaSession.Builder(ctx, player).setId(s.item.id + System.nanoTime()).build()
         player.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(on: Boolean) {
@@ -300,8 +314,15 @@ private fun BoxScope.Playing(vm: Model, c: Client, s: Screen.Player, session: Se
             override fun onPlayerError(e: PlaybackException) {
                 position = player.currentPosition
                 if (refusal(e) == 401) vm.expired(c)
+                val lost = decoderLost(e)
+                val t = System.nanoTime() / 1_000_000
+                if (lost && (revived == 0L || t - revived > 30_000)) {
+                    revived = t
+                    revivals++
+                    return
+                }
                 fail(
-                    when (e.errorCode) {
+                    if (lost) Failure("Playback failed", true) else when (e.errorCode) {
                         in 3000..4999 -> Failure(UNSUPPORTED, false)
                         PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS, PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND -> Failure("File not available", true)
                         in 2000..2999 -> Failure("Connection lost", true)

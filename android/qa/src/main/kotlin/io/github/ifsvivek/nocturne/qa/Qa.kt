@@ -268,6 +268,8 @@ abstract class Qa {
         Thread.sleep(500)
         if (tv) {
             closeKeyboard()
+            // With results from before, the focus stays on the tab, and Down would go along the rail.
+            if (inRail()) keys(KeyEvent.KEYCODE_DPAD_RIGHT)
             walk(By.desc(title), KeyEvent.KEYCODE_DPAD_DOWN)
             keys(KeyEvent.KEYCODE_DPAD_CENTER)
         } else tap(By.desc(title))
@@ -280,11 +282,13 @@ abstract class Qa {
         if (Regex("mInputShown=true").containsMatchIn(dumpsys("input_method"))) keys(KeyEvent.KEYCODE_BACK, gap = 500)
     }
 
+    private fun inRail() = look(By.focused(true))?.let { f -> f.resourceName?.startsWith("rail-") == true || f.parent?.resourceName?.startsWith("rail-") == true || f.children.any { it.resourceName?.startsWith("rail-") == true } } == true
+
     /** From anywhere on a page into the rail, then to tab [n]. */
     fun tvTab(n: Int) {
         closeKeyboard()
         for (i in 0..12) {
-            if (look(By.focused(true))?.let { f -> f.resourceName?.startsWith("rail-") == true || f.parent?.resourceName?.startsWith("rail-") == true || f.children.any { it.resourceName?.startsWith("rail-") == true } } == true) break
+            if (inRail()) break
             keys(KeyEvent.KEYCODE_DPAD_LEFT)
         }
         repeat(4) { keys(KeyEvent.KEYCODE_DPAD_UP) }
@@ -298,6 +302,15 @@ abstract class Qa {
             keys(KeyEvent.KEYCODE_DPAD_CENTER)
         } else tap(tag("play"))
         find(tag("player"))
+    }
+
+    /** Ends Android's own decoder service, as a crash of it does. Only an emulator whose adb runs as root allows it. */
+    fun killDecoder() {
+        val all = sh("ps -A -o PID,NAME").lines().map { it.trim().split(Regex("\\s+")) }.filter { it.size == 2 && "media.c2" in it[1] }.map { it[0] }
+        all.forEach { sh("kill -9 $it") }
+        Thread.sleep(300)
+        val left = sh("ps -A -o PID").lines().map { it.trim() }
+        org.junit.Assume.assumeTrue("not root", all.isNotEmpty() && all.none { it in left })
     }
 
     private fun millis(t: String) = t.split(':').fold(0L) { a, s -> a * 60 + s.toLong() } * 1000

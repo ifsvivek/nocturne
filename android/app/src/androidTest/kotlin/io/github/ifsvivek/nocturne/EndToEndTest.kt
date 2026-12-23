@@ -347,7 +347,7 @@ class EndToEndTest {
         // The clips are some ten seconds long: the prompt comes for the last quarter, then the next one starts by itself.
         find(By.textStartsWith("Next in"), 20_000)
         shot("19-next-episode")
-        val eps = runBlocking { other.episodes(show.id) }
+        val eps = runBlocking { other.episodes(show.id) }.filter { it.parentIndex == 1 }
         Thread.sleep(9_000)
         position()
         assertTrue(look(By.textContains(eps[1].name)) != null || look(By.textContains(eps[2].name)) != null)

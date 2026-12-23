@@ -26,6 +26,6 @@ adb shell cmd uimode night yes </dev/null >/dev/null
 adb logcat -c </dev/null
 timeout 1200 adb shell am instrument -w ${2:+-e class "io.github.ifsvivek.nocturne.EndToEndTest#$2"} -e url "$NOCTURNE_TEST_URL" -e user "$NOCTURNE_TEST_USER" -e pass "$NOCTURNE_TEST_PASS" $app.test/androidx.test.runner.AndroidJUnitRunner </dev/null | tee "$NA/run/e2e.log" || true
 mkdir -p "$tree/android-shots"
-adb pull "/sdcard/Android/data/$app/files/shots/." "$tree/android-shots/" </dev/null >/dev/null || true
-adb logcat -d -b crash </dev/null | tail -40
+timeout 60 adb pull "/sdcard/Android/data/$app/files/shots/." "$tree/android-shots/" </dev/null >/dev/null || true
+timeout 60 adb logcat -d -b crash </dev/null | tail -40
 grep -q '^OK (' "$NA/run/e2e.log"

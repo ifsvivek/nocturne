@@ -114,7 +114,7 @@ run() {
   a shell rm -rf /sdcard/Android/data/io.github.ifsvivek.nocturne.qa/files/shots
   a logcat -c
   a shell am instrument -w -r "${f[@]}" -e app "$app" -e pass "$(pw "")" -e pass2 "$(pw 2)" io.github.ifsvivek.nocturne.qa/androidx.test.runner.AndroidJUnitRunner >"$out/run.raw" || true
-  a logcat -d >"$out/logcat.txt"
+  timeout 60 adb logcat -d </dev/null >"$out/logcat.txt" || { echo "THE EMULATOR IS GONE"; return 2; }
   rm -rf "$out/shots"; mkdir -p "$out/shots"
   a pull /sdcard/Android/data/io.github.ifsvivek.nocturne.qa/files/shots/. "$out/shots/" >/dev/null 2>&1 || true
   local bad=0; scan "$app" "$out/logcat.txt" || bad=1
