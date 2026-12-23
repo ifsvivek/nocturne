@@ -992,7 +992,9 @@ pub fn tree_signature(root: &Path) -> Option<u64> {
                 continue;
             }
             let p = e.path();
-            let m = if t.is_dir() {
+            // The times a directory listing carries can lag behind the folder's own on NTFS, so Windows asks the folder (one stat per
+            // folder, never per file); elsewhere the listing's entry is exact.
+            let m = if t.is_dir() && !cfg!(windows) {
                 e.metadata()
             } else {
                 fs::metadata(&p)
