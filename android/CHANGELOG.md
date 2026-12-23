@@ -13,6 +13,7 @@ Not published yet.
 - Libraries, shows, playlists and collections with more than 500 entries are complete.
 - A film in several parts plays all of them.
 - When the connection breaks during a film, the player keeps trying for a while and then offers to go on at the same place. Elsewhere a notice says that the server cannot be reached, and goes away by itself.
+- When Android loses its video decoder during a film, the film goes on by itself.
 - The app comes back to the same page, and to the same place in a film, after Android ended it in the background.
 - When a server signs an account out, the accounts on other servers stay in reach.
 - An address that leads from http to https works; a certificate that is not trusted is named as the reason; IPv6 addresses can be typed without brackets.

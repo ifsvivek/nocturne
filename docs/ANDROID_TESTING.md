@@ -174,6 +174,8 @@ High: loses data or access, or a main flow does not work. Medium: a flow works b
 | Severity | Issue |
 |---|---|
 | Medium | A server with a certificate of its own making cannot be used over https: the app refuses it and says so, and there is no switch to trust it. Use http on the home network, or a certificate from a public authority |
+| Medium | Plain http is allowed, because most home servers have nothing else, and an address typed without `http://` or `https://` falls back to http when https does not answer. Password and token then cross the network in clear; type `https://` for a server on the internet |
+| Low | Collections are reached through the search only |
 | Low | A film in several parts resumes at its first part, because the server keeps a position for each part by itself |
 | Low | The place in a film can be lost by up to 10 s when the app or the device is switched off hard, and entirely if the network is also gone for more than about 15 s when the player closes |
 | Low | The app is English only, and not mirrored for right-to-left languages |
