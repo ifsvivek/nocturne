@@ -99,7 +99,11 @@ async fn start() -> Gw {
     Gw {
         st,
         base: format!("http://127.0.0.1:{}", addrs[0].port()),
-        http: reqwest::Client::new(),
+        // The gateway closes a connection that is idle for 10 s, just as long as a group waits: do not reuse one at that moment.
+        http: reqwest::Client::builder()
+            .pool_idle_timeout(Duration::from_secs(5))
+            .build()
+            .unwrap(),
         _tmp: tmp,
     }
 }
