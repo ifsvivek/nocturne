@@ -476,6 +476,8 @@ fn a_trailer_becomes_an_extra_and_a_new_one_changes_the_signature() {
     assert_eq!(summary(&lib), ["M Heat (1995)", "X Short of Heat"]);
     fs::create_dir(media.join("Heat (1995)/Extras")).unwrap();
     let before = nocturne_local::tree_signature(&media).unwrap();
+    // Folder times tick coarsely on some file systems (about 15 ms on NTFS): let one pass between the two changes.
+    std::thread::sleep(std::time::Duration::from_millis(60));
     fs::write(media.join("Heat (1995)/Extras/New.mkv"), "x").unwrap();
     assert_ne!(before, nocturne_local::tree_signature(&media).unwrap());
 }
