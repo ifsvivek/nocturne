@@ -223,11 +223,11 @@ pub struct JobSlot(pub std::sync::Mutex<Vec<JobInfo>>);
 
 /// Counters a module may fill for `/status` (the library module does).
 #[derive(Default)]
-pub struct Counters(pub std::sync::Mutex<(usize, usize, usize, u64, u64)>);
+pub struct Counters(pub std::sync::Mutex<(usize, usize, usize, u64, u64, usize)>);
 
 /// The overview. Folders (disk) and jobs only for callers who may change settings or run tasks.
 async fn status(State(sh): State<Shared>, Extension(c): Extension<Caller>) -> Json<Status> {
-    let (titles, missing, downloading, down_rate, up_rate) =
+    let (titles, missing, downloading, down_rate, up_rate, without_file) =
         *sh.ext::<Counters>().0.lock().unwrap();
     Json(Status {
         version: crate::VERSION.into(),
@@ -237,6 +237,8 @@ async fn status(State(sh): State<Shared>, Extension(c): Extension<Caller>) -> Js
         modules: sh.modules().status(&sh),
         titles,
         missing,
+        without_file,
+        auto_search: sh.cfg().library.auto_search,
         downloading,
         down_rate,
         up_rate,

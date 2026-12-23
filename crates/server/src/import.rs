@@ -589,6 +589,7 @@ mod tests {
             air_date: None,
             ids: Ids::default(),
             monitored: true,
+            owned_elsewhere: false,
             file: None,
         }
     }

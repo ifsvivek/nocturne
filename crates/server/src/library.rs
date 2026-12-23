@@ -37,6 +37,11 @@ pub fn on_source(sh: &Shared, t: &Title, u: &Unit) -> bool {
         .is_some_and(|c| c.has(t, u))
 }
 
+/// Whether `hay` holds `needle` (a raw record is searched, not parsed).
+fn contains(hay: &[u8], needle: &[u8]) -> bool {
+    hay.windows(needle.len()).any(|w| w == needle)
+}
+
 pub fn today() -> String {
     Day((now() / 86_400) as i64).iso()
 }
@@ -96,6 +101,8 @@ pub struct TitleRow {
     pub title: Title,
     pub units: usize,
     pub on_disk: usize,
+    /// Units without a file that the user marked as owned elsewhere (`Unit::owned_elsewhere`).
+    pub owned: usize,
 }
 
 pub struct Engine {
@@ -241,16 +248,18 @@ impl Engine {
         Ok(out)
     }
 
-    /// Units and units with a file, per title, without parsing the records (`file` is the last field of a unit).
-    pub fn unit_counts(sh: &Shared) -> Res<std::collections::HashMap<u64, (usize, usize)>> {
-        let mut count: std::collections::HashMap<u64, (usize, usize)> = Default::default();
+    /// Units, units with a file and units owned elsewhere, per title, without parsing the records (`file` is the last field of a unit).
+    pub fn unit_counts(sh: &Shared) -> Res<std::collections::HashMap<u64, (usize, usize, usize)>> {
+        let mut count: std::collections::HashMap<u64, (usize, usize, usize)> = Default::default();
         sh.db.each_raw::<Unit>(|b| {
             let t = crate::db::field_u64(b, "title")
                 .or_else(|| serde_json::from_slice::<Unit>(b).ok().map(|u| u.title));
             if let Some(t) = t {
                 let c = count.entry(t).or_default();
                 c.0 += 1;
-                c.1 += usize::from(!b.ends_with(b"\"file\":null}"));
+                let bare = b.ends_with(b"\"file\":null}");
+                c.1 += usize::from(!bare);
+                c.2 += usize::from(bare && contains(b, b"\"owned_elsewhere\":true"));
             }
         })?;
         Ok(count)
@@ -275,16 +284,17 @@ impl Engine {
                     .is_none_or(|n| t.name.to_lowercase().contains(n))
             })
             .map(|t| {
-                let (units, on_disk) = count.get(&t.id).copied().unwrap_or_default();
+                let (units, on_disk, owned) = count.get(&t.id).copied().unwrap_or_default();
                 TitleRow {
                     title: t,
                     units,
                     on_disk,
+                    owned,
                 }
             })
             .filter(|r| match q.show.as_deref() {
-                Some("missing") => r.title.monitored && r.on_disk < r.units.max(1),
-                Some("complete") => r.units > 0 && r.on_disk == r.units,
+                Some("missing") => r.title.monitored && r.on_disk + r.owned < r.units.max(1),
+                Some("complete") => r.units > 0 && r.on_disk + r.owned == r.units,
                 Some("unmonitored") => !r.title.monitored,
                 _ => true,
             })
@@ -334,6 +344,7 @@ impl Engine {
                     air_date: None,
                     ids: t.ids.clone(),
                     monitored: true,
+                    owned_elsewhere: false,
                     file: None,
                 }],
             ));
@@ -492,7 +503,32 @@ impl Engine {
             sh.db.put_all(&mut us)?;
         }
         sh.publish(Event::Title(title));
+        Self::count(sh);
         Ok(())
+    }
+
+    /// "Mark as already on my device": flag (or clear) units as owned elsewhere. `units` empty = every unit without a file (to set) or every flagged unit (to clear), narrowed to `season` when given. A unit with a file is never flagged. Returns how many units changed.
+    pub fn set_owned(
+        sh: &Shared,
+        title: u64,
+        units: &[u64],
+        season: Option<u32>,
+        owned: bool,
+    ) -> Res<usize> {
+        sh.db.get::<Title>(title)?.ok_or("no such title")?;
+        let mut us: Vec<Unit> = Self::units_of(sh, title)?
+            .into_iter()
+            .filter(|u| units.is_empty() || units.contains(&u.id))
+            .filter(|u| season.is_none_or(|s| u.season == Some(s)))
+            .filter(|u| u.owned_elsewhere != owned && (!owned || u.file.is_none()))
+            .collect();
+        for u in &mut us {
+            u.owned_elsewhere = owned;
+        }
+        sh.db.put_all(&mut us)?;
+        sh.publish(Event::Title(title));
+        Self::count(sh);
+        Ok(us.len())
     }
 
     // ------------------------------------------------------------ search and grab
@@ -604,6 +640,9 @@ impl Engine {
 
     /// Automatic search: grab the best acceptable releases. Returns how many were grabbed.
     pub async fn search(&self, sh: &Shared, title: u64, units: Vec<u64>) -> Res<usize> {
+        if !sh.cfg().library.auto_search {
+            return Err("Downloads are off".into());
+        }
         let _one = self.search.lock().await;
         let (t, p, all, wanted) = Self::targets(sh, title, &units)?;
         if wanted.is_empty() {
@@ -885,6 +924,7 @@ impl Engine {
                 imported: now(),
                 found: false,
             });
+            u.owned_elsewhere = false;
             imported += 1;
         }
         sh.db.put_all(&mut units)?;
@@ -1089,8 +1129,11 @@ impl Engine {
             return Ok(());
         }
         let me = self.clone();
+        let searching = sh.cfg().library.auto_search;
         self.track(sh, j, async move {
             match j {
+                // The master switch ("Find and download media") is off: the three search jobs do nothing.
+                Job::RssSync | Job::MissingSearch | Job::UpgradeSearch if !searching => Ok(()),
                 Job::RssSync => me.rss_sync(sh).await,
                 Job::MissingSearch => me.sweep(sh, false).await,
                 Job::UpgradeSearch => me.sweep(sh, true).await,
@@ -1237,14 +1280,19 @@ impl Engine {
         let titles = sh.db.all::<Title>().unwrap_or_default();
         let profiles = sh.db.all::<Profile>().unwrap_or_default();
         let today = today();
-        let by_title: std::collections::HashMap<u64, u64> =
-            titles.iter().map(|t| (t.id, t.profile)).collect();
-        let mut missing = 0;
+        // Profile of each title that is monitored: a title that is off has no wanted units.
+        let by_title: std::collections::HashMap<u64, u64> = titles
+            .iter()
+            .filter(|t| t.monitored)
+            .map(|t| (t.id, t.profile))
+            .collect();
+        let (mut missing, mut without_file) = (0, 0);
         let _ = sh.db.each_raw::<Unit>(|b| {
             // A unit with a file is never missing: skip it without parsing.
             if !b.ends_with(b"\"file\":null}") {
                 return;
             }
+            without_file += 1;
             if let Ok(u) = serde_json::from_slice::<Unit>(b)
                 && u.file.is_none()
                 && by_title
@@ -1257,7 +1305,7 @@ impl Engine {
         });
         let c = sh.ext::<crate::api::Counters>();
         let mut c = c.0.lock().unwrap();
-        (c.0, c.1) = (titles.len(), missing);
+        (c.0, c.1, c.5) = (titles.len(), missing, without_file);
     }
 
     /// The background loops: poll the queue every 2 s while something is active (else sleep until a grab wakes it), run each job when due. End when `stop` turns true or the server stops.
@@ -1383,6 +1431,13 @@ mod tests {
     #[test]
     fn a_stored_unit_keeps_its_title_first_and_its_file_last() {
         let mut u = crate::fake::unit("Chapter 1", Some(1), Some(1), "2020-01-01");
+        // An old record without the flag still reads (migration).
+        let old = br#"{"id":1,"title":2,"name":"x","season":null,"episode":null,"year":null,"air_date":null,"ids":{},"monitored":true,"file":null}"#;
+        assert!(
+            !serde_json::from_slice::<nocturne_core::server::Unit>(old)
+                .unwrap()
+                .owned_elsewhere
+        );
         (u.id, u.title) = (7, 4242);
         let none = serde_json::to_vec(&u).unwrap();
         assert_eq!(crate::db::field_u64(&none, "title"), Some(4242));

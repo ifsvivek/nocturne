@@ -529,3 +529,76 @@ async fn a_manual_match_stores_the_picked_hit_for_the_artwork_fetch() {
     let c = e.chosen.as_ref().unwrap();
     assert_eq!((c.provider.as_str(), c.id.as_str()), ("tvmaze", "42"));
 }
+
+fn imported(paths: Vec<PathBuf>) -> nocturne_core::server::FileRecord {
+    nocturne_core::server::FileRecord {
+        paths,
+        quality: Default::default(),
+        revision: 0,
+        size: 1,
+        release: "imported".into(),
+        imported: 1,
+        found: false,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn imported_files_deleted_by_hand_lose_their_record_but_never_while_offline() {
+    let f = fx();
+    let (lib, root) = f.library("Shows", MediaKind::Series, true);
+    write(&root.join("Show A/Season 01/Show A - S01E01.mkv"), "1");
+    write(&root.join("Show A/Season 01/Show A - S01E02.mkv"), "2");
+    f.scan(lib).await;
+    let a = f.titles().into_iter().find(|t| t.name == "Show A").unwrap();
+    let keep = root.join("Show A/Season 01/Show A - S01E02.mkv");
+    let (gone1, gone2) = (root.join("Show A/gone1.mkv"), root.join("Show A/gone2.mkv"));
+    let mut us = f.units(a.id);
+    let at = |us: &[Unit], n| {
+        us.iter()
+            .position(|u| u.season == Some(1) && u.episode == Some(n))
+            .unwrap()
+    };
+    let (i1, i2) = (at(&us, 1), at(&us, 2));
+    // Episode 1: an imported file that is gone. Episode 2: an imported unit of two files, one still there.
+    us[i1].file = Some(imported(vec![gone1.clone()]));
+    us[i2].file = Some(imported(vec![keep.clone(), gone2.clone()]));
+    f.sh.db.put_all(&mut us).unwrap();
+    // The user deleted episode 1 by hand.
+    std::fs::remove_file(root.join("Show A/Season 01/Show A - S01E01.mkv")).unwrap();
+    let before = snapshot(&f.media);
+    let kept = f.units(a.id);
+
+    // The folder is not mounted (empty): nothing is judged gone, by a scan or by the change check.
+    let moved = f.media.join("away");
+    std::fs::rename(&root, &moved).unwrap();
+    std::fs::create_dir(&root).unwrap();
+    assert!(f.e.scan_library(&f.sh, lib).await.is_err());
+    assert_eq!(f.e.drop_stale(&f.sh, lib).await.unwrap(), 0);
+    assert_eq!(f.units(a.id), kept, "no record changed");
+    std::fs::remove_dir(&root).unwrap();
+    std::fs::rename(&moved, &root).unwrap();
+
+    let sum = f.scan(lib).await;
+    assert_eq!(sum.gone, 1, "{sum:?}");
+    let us = f.units(a.id);
+    let (e1, e2) = (&us[at(&us, 1)], &us[at(&us, 2)]);
+    assert!(e1.file.is_none(), "dropped: the unit is missing again");
+    assert_eq!(
+        e2.file.as_ref().unwrap().paths,
+        [keep],
+        "the file that is left stays"
+    );
+    let log: Vec<String> =
+        f.sh.db
+            .all::<nocturne_server::activity::ActivityRec>()
+            .unwrap()
+            .into_iter()
+            .map(|a| a.text)
+            .collect();
+    assert!(
+        log.iter()
+            .any(|t| t.starts_with("File gone from disk: Show A")),
+        "{log:?}"
+    );
+    assert_eq!(snapshot(&f.media), before, "nothing on disk was touched");
+}

@@ -1233,6 +1233,8 @@ mod tests {
             ],
             titles: 0,
             missing: 0,
+            without_file: 0,
+            auto_search: true,
             downloading: 0,
             down_rate: 0,
             up_rate: 0,

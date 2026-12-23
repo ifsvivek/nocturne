@@ -65,8 +65,10 @@ pub struct ScanSummary {
     pub titles_added: usize,
     /// Units that got (or changed) a found file.
     pub recorded: usize,
-    /// Units whose found file is gone again.
+    /// Titles that lost a found file (its units are missing again).
     pub cleared: usize,
+    /// Units whose file, found or imported, is gone from the folder (their record was dropped; nothing on disk was touched).
+    pub gone: usize,
     pub unmatched: usize,
     /// The folder could not be read (not mounted?): nothing was changed.
     pub unavailable: bool,
@@ -493,6 +495,8 @@ fn assign(e: &Engine, kind: MediaKind, units: &mut [Unit], files: &[ScannedFile]
             r.imported = old.imported;
         }
         u.file = Some(r);
+        // A file for the unit is here: it is not "on another device" any more.
+        u.owned_elsewhere = false;
         changed.push(u.clone());
     }
     changed
@@ -720,6 +724,10 @@ impl Engine {
         self.meta.enrich(&b).await;
         // Probing a big library takes hours: it never holds up the scan (it runs after it, see `probe_later`).
         let (root, kind) = (lib.root.clone(), lib.kind);
+        // Imported files the user deleted by hand: drop their records first, so a file that was moved or renamed is found again below. Not after a partial read.
+        if !partial {
+            sum.gone += Self::clear_stale(sh, &lib)?;
+        }
         let found = b.with(|l| group(l, &root, kind));
         sum.files = found.iter().map(|f| f.files.len()).sum();
         let present: HashSet<PathBuf> = found
@@ -762,8 +770,9 @@ impl Engine {
                 .collect();
             sh.db.delete::<Unmatched>(&old)?;
             sh.db.put_all_lazy(&mut unmatched)?;
-            let gone = Self::clear_gone(sh, id, &present)?;
+            let (gone, units) = Self::clear_gone(sh, id, &present)?;
             sum.cleared = gone.len();
+            sum.gone += units;
             if !partial {
                 sum.removed = self.prune(sh, &gone).await?;
             }
@@ -1048,7 +1057,11 @@ impl Engine {
     }
 
     /// Found files that are no longer in the folder: their units are missing again. Returns the titles that lost a file.
-    fn clear_gone(sh: &Shared, library: u64, present: &HashSet<PathBuf>) -> Res<HashSet<u64>> {
+    fn clear_gone(
+        sh: &Shared,
+        library: u64,
+        present: &HashSet<PathBuf>,
+    ) -> Res<(HashSet<u64>, usize)> {
         let titles: HashSet<u64> = sh
             .db
             .all::<Title>()?
@@ -1072,7 +1085,82 @@ impl Engine {
             sh.publish(Event::Title(u.title));
         }
         sh.db.put_all_lazy(&mut gone)?;
-        Ok(gone.iter().map(|u| u.title).collect())
+        Ok((gone.iter().map(|u| u.title).collect(), gone.len()))
+    }
+
+    /// Imported files (not found ones) that are gone from disk although the library's folder is readable: the user deleted them by hand. The unit's file record is dropped (it is "no file" again, the grab history stays) and an activity line says so; nothing on disk is touched. A path outside the library's folder, or one that cannot be checked, is left alone, and so is everything while the folder itself cannot be read (mount loss). A unit with several files that lost only some keeps the rest. Returns how many units lost their record.
+    pub(crate) fn clear_stale(sh: &Shared, lib: &Library) -> Res<usize> {
+        // An unreadable or empty folder looks like a drive that is not mounted (the scanner decides the same): nothing is judged gone.
+        if !std::fs::read_dir(&lib.root).is_ok_and(|mut d| d.next().is_some()) {
+            return Ok(0);
+        }
+        let titles: HashMap<u64, Title> = sh
+            .db
+            .all::<Title>()?
+            .into_iter()
+            .filter(|t| t.library == lib.id)
+            .map(|t| (t.id, t))
+            .collect();
+        // Only records that say `found: false` are parsed: the folder scan owns the others.
+        let mut stale: Vec<Unit> = vec![];
+        sh.db.each_raw::<Unit>(|b| {
+            if b.windows(13).any(|w| w == b"\"found\":false")
+                && let Ok(u) = serde_json::from_slice::<Unit>(b)
+                && titles.contains_key(&u.title)
+            {
+                stale.push(u);
+            }
+        })?;
+        let (mut cleared, mut changed): (Vec<Unit>, Vec<Unit>) = (vec![], vec![]);
+        for mut u in stale {
+            let Some(f) = u.file.as_mut().filter(|f| !f.found) else {
+                continue;
+            };
+            let gone =
+                |p: &PathBuf| p.starts_with(&lib.root) && matches!(p.try_exists(), Ok(false));
+            if !f.paths.iter().any(gone) {
+                continue;
+            }
+            f.paths.retain(|p| !gone(p));
+            if f.paths.is_empty() {
+                u.file = None;
+                cleared.push(u);
+            } else {
+                changed.push(u);
+            }
+        }
+        for u in &cleared {
+            let t = &titles[&u.title];
+            let code = match (u.season, u.episode) {
+                (Some(s), Some(e)) => format!(" S{s:02}E{e:02}"),
+                _ if t.kind == MediaKind::Movie => String::new(),
+                _ => format!(" {}", u.name),
+            };
+            crate::activity::log(
+                sh,
+                "library",
+                "",
+                format!("File gone from disk: {}{code}", t.name),
+                "",
+            );
+            sh.publish(Event::Title(u.title));
+        }
+        sh.db.put_all(&mut cleared)?;
+        sh.db.put_all(&mut changed)?;
+        if !cleared.is_empty() {
+            Self::count(sh);
+        }
+        Ok(cleared.len())
+    }
+
+    /// The cheap check's share (see `scan_if_needed`): drop stale imported records without a scan.
+    pub async fn drop_stale(self: &Arc<Self>, sh: &Shared, id: u64) -> Res<usize> {
+        let _one = self.scan.lock().await;
+        let lib = sh.db.get::<Library>(id)?.ok_or("no such library")?;
+        if is_offline(sh, id) {
+            return Ok(0);
+        }
+        Self::clear_stale(sh, &lib)
     }
 
     /// Titles that just lost their last file and that nothing monitors are removed (the units, and the gateway items with the next library change). A monitored title stays, its units missing. Never a title with a download running or a file NOCTURNE imported.

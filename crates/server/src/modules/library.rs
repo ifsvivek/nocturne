@@ -86,7 +86,10 @@ impl Module for Library {
                 crate::art::thumb,
             )
             .post("/titles/{id}/refresh", LibraryScan, refresh)
+            .post("/titles/{id}/rescan", LibraryScan, rescan_title)
             .put("/titles/{id}/monitor", LibraryManage, monitor)
+            .put("/titles/{id}/owned", LibraryManage, owned_bulk)
+            .put("/titles/{id}/units/{unit}/owned", LibraryManage, owned_unit)
             .post("/titles/{id}/search", LibraryManage, search)
             .post("/titles/{id}/releases", LibraryManage, releases)
             .post("/titles/{id}/grab", LibraryManage, grab)
@@ -294,12 +297,16 @@ pub(crate) async fn scan_if_needed(
 ) -> Result<(), String> {
     if e.needs_scan(sh, id, asked).await? {
         e.scan_tracked(sh, id).await?;
-    } else if asked {
-        sh.module_event(
-            "library",
-            "scan",
-            serde_json::json!({"phase": "done", "summary": {"library": id, "unchanged": true}}),
-        );
+    } else {
+        // Nothing to scan, but files NOCTURNE imported may have been deleted by hand (the folder's times do not always show it).
+        let n = e.drop_stale(sh, id).await?;
+        if asked {
+            sh.module_event(
+                "library",
+                "scan",
+                serde_json::json!({"phase": "done", "summary": {"library": id, "unchanged": true, "gone": n}}),
+            );
+        }
     }
     Ok(())
 }
@@ -616,6 +623,50 @@ async fn monitor(
     ok()
 }
 
+/// `POST /library/titles/{id}/rescan`: a forced scan of the title's library (not skipped when the folder looks unchanged). Returns once it is queued; the result comes as the `scan` module event.
+async fn rescan_title(State(sh): State<Shared>, Path(id): Path<u64>) -> ApiResult<Value> {
+    let t = sh.db.get::<Title>(id)?.ok_or_else(ApiErr::not_found)?;
+    start_scan(&sh, t.library, false)?;
+    ok()
+}
+
+#[derive(Deserialize)]
+struct OwnedBody {
+    owned: bool,
+    /// Bulk only: these units; empty = every unit without a file (every flagged one when clearing).
+    #[serde(default)]
+    units: Vec<u64>,
+    /// Bulk only: narrow to one season.
+    season: Option<u32>,
+}
+
+async fn owned_unit(
+    State(sh): State<Shared>,
+    Path((id, unit)): Path<(u64, u64)>,
+    Json(b): Json<OwnedBody>,
+) -> ApiResult<Value> {
+    let has_file = Engine::units_of(&sh, id)?
+        .into_iter()
+        .find(|u| u.id == unit)
+        .ok_or_else(ApiErr::not_found)?
+        .file
+        .is_some();
+    if b.owned && has_file {
+        return Err(ApiErr::bad("this unit is on disk already"));
+    }
+    Engine::set_owned(&sh, id, &[unit], None, b.owned)?;
+    ok()
+}
+
+async fn owned_bulk(
+    State(sh): State<Shared>,
+    Path(id): Path<u64>,
+    Json(b): Json<OwnedBody>,
+) -> ApiResult<Value> {
+    let n = Engine::set_owned(&sh, id, &b.units, b.season, b.owned)?;
+    Ok(Json(serde_json::json!({"ok": true, "changed": n})))
+}
+
 #[derive(Deserialize, Default)]
 struct Units {
     #[serde(default)]
@@ -633,6 +684,9 @@ async fn search(
 ) -> ApiResult<Value> {
     let e = eng(&sh)?;
     sh.db.get::<Title>(id)?.ok_or_else(ApiErr::not_found)?;
+    if !sh.cfg().library.auto_search {
+        return Err(ApiErr::bad("Downloads are off"));
+    }
     let (sh2, u) = (sh.clone(), units(b));
     tokio::spawn(async move {
         if let Err(err) = e.search(&sh2, id, u).await {
@@ -764,6 +818,7 @@ async fn calendar(
         .db
         .all::<nocturne_core::server::Unit>()?
         .into_iter()
+        .filter(|u| !u.owned_elsewhere)
         .filter(|u| {
             u.air_date
                 .as_deref()

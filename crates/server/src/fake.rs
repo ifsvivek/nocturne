@@ -438,6 +438,7 @@ pub fn unit(name: &str, season: Option<u32>, episode: Option<u32>, date: &str) -
         air_date: Some(date.into()),
         ids: Ids::default(),
         monitored: true,
+        owned_elsewhere: false,
         file: None,
     }
 }
