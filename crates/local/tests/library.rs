@@ -1047,6 +1047,7 @@ fn rich_nfo_people_dates_ids_and_sidecar_photos_without_touching_media() {
 }
 
 /// A scan that finds nothing new does not rewrite the index (tens of MiB on a big library), and a change does.
+#[cfg(unix)]
 #[test]
 fn an_unchanged_rescan_leaves_the_index_file_alone() {
     use std::os::unix::fs::MetadataExt;

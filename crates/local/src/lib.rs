@@ -1032,7 +1032,9 @@ impl Library {
         }
         let mut out: Vec<(Series, Vec<(View, &Item)>)> = groups
             .into_values()
-            .map(|eps| {
+            .map(|mut eps| {
+                // The name and ids a show shows come from its first file: by path, not by the order a file system lists folders in.
+                eps.sort_by(|a, b| a.1.path.cmp(&b.1.path));
                 let info = eps
                     .iter()
                     .find_map(|(_, it)| self.show_at(naming::show_dir(&it.path)?));
