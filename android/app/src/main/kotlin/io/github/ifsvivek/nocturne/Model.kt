@@ -3,6 +3,8 @@ package io.github.ifsvivek.nocturne
 
 import android.app.Application
 import android.os.Build
+import android.os.Bundle
+import android.os.StrictMode
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -12,6 +14,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import coil3.ImageLoader
 import coil3.PlatformContext
@@ -24,20 +27,38 @@ import io.github.ifsvivek.nocturne.core.Device
 import io.github.ifsvivek.nocturne.core.HttpError
 import io.github.ifsvivek.nocturne.core.Item
 import io.github.ifsvivek.nocturne.core.PublicInfo
+import io.github.ifsvivek.nocturne.core.lenientJson
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
 import okhttp3.OkHttpClient
 import okhttp3.WebSocket
+import java.io.IOException
+import javax.net.ssl.SSLException
 
 /** The process: what outlives a screen (the last playback report) runs in [scope]. */
 class NocturneApp : Application(), SingletonImageLoader.Factory {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, _ -> })
+
+    /** Playback reports go out one after the other: a pause that overtakes the stop would tell the server that the film still runs. */
+    val reports = Channel<suspend () -> Unit>(Channel.UNLIMITED).also { q -> scope.launch { for (r in q) runCatching { r() } } }
+
+    override fun onCreate() {
+        super.onCreate()
+        // Debug builds write what blocks the main thread or leaks to the log (scripts/android-qa.sh reads it); the release has none of this.
+        if (BuildConfig.DEBUG) {
+            StrictMode.setThreadPolicy(StrictMode.ThreadPolicy.Builder().detectAll().penaltyLog().build())
+            StrictMode.setVmPolicy(StrictMode.VmPolicy.Builder().detectActivityLeaks().detectLeakedClosableObjects().detectLeakedRegistrationObjects().detectFileUriExposure().penaltyLog().build())
+        }
+    }
 
     /** The signed-in account's HTTP client, so that pictures carry its token. */
     @Volatile
@@ -48,25 +69,32 @@ class NocturneApp : Application(), SingletonImageLoader.Factory {
             .crossfade(Tokens.MOTION_BASE).build()
 }
 
+@Serializable
 sealed interface Screen {
-    data object Home : Screen
-    data object Search : Screen
-    data object Libraries : Screen
-    data object SettingsPage : Screen
-    data object AddServer : Screen
-    data class Library(val view: Item) : Screen
-    data class Listing(val item: Item) : Screen
-    data class Cast(val id: String, val name: String) : Screen
-    data class Detail(val id: String) : Screen
-    data class Player(val item: Item, val sourceId: String? = null, val fromStart: Boolean = false) : Screen
+    @Serializable data object Home : Screen
+    @Serializable data object Search : Screen
+    @Serializable data object Libraries : Screen
+    @Serializable data object SettingsPage : Screen
+    @Serializable data object AddServer : Screen
+    @Serializable data class Library(val view: Item) : Screen
+    @Serializable data class Listing(val item: Item) : Screen
+    @Serializable data class Cast(val id: String, val name: String) : Screen
+    @Serializable data class Detail(val id: String) : Screen
+
+    /** [rest]: the files that follow of a film split over several; null while it is not known whether there are any. */
+    @Serializable data class Player(val item: Item, val sourceId: String? = null, val fromStart: Boolean = false, val rest: List<Item>? = null) : Screen
 }
+
+/** What the system keeps for the app while its process is gone: whose pages, and which. */
+@Serializable
+private class Pages(val account: String, val stack: List<Screen>)
 
 val TABS = listOf(Screen.Home, Screen.Search, Screen.Libraries, Screen.SettingsPage)
 
 /** What a screen got for its request: the cached answer at once, then the fresh one. */
 class Load<T>(val data: T?, val error: String?)
 
-class Model(app: Application) : AndroidViewModel(app) {
+class Model(app: Application, private val kept: SavedStateHandle) : AndroidViewModel(app) {
     private val nocturne = app as NocturneApp
     private val store = Store(app)
 
@@ -79,17 +107,35 @@ class Model(app: Application) : AndroidViewModel(app) {
     var underBar by mutableStateOf(false)
     var message by mutableStateOf<String?>(null)
 
+    /** The server did not answer although there is something older to show. */
+    var offline by mutableStateOf(false)
+    /** The address of the account the server signed out, offered for the next sign-in. */
+    var lost = ""
+        private set
+    /** The app is on screen. */
+    var shown = false
+        private set
+
     /** Goes up when something on the server changed; every visible screen loads again. */
     var revision by mutableIntStateOf(0)
         private set
     internal val cache = HashMap<String, Any>()
     private var socket: WebSocket? = null
+    private var line = 0
     private var pendingRefresh = false
 
     val device get() = Device(saved?.device ?: "", Build.MODEL ?: "Android", BuildConfig.VERSION_NAME)
     val settings get() = saved?.settings ?: Settings()
 
+    private var restored = kept.get<Bundle>(PAGES)?.getString(PAGES)
+
     init {
+        kept.setSavedStateProvider(PAGES) {
+            // The player needs little of its item, and the state has to stay small.
+            fun Item.small() = copy(people = emptyList(), chapters = emptyList(), sources = emptyList(), overview = null)
+            val all = stack.map { if (it is Screen.Player) it.copy(item = it.item.small(), rest = it.rest?.map(Item::small)) else it }
+            Bundle().apply { if (client != null) putString(PAGES, lenientJson.encodeToString(Pages(saved?.active.orEmpty(), all))) }
+        }
         viewModelScope.launch {
             val s = store.load()
             saved = s
@@ -101,12 +147,23 @@ class Model(app: Application) : AndroidViewModel(app) {
         val a = s.account
         val old = client
         val tok = a?.let { withContext(Dispatchers.Default) { Vault.open(it.sealed) } }
-        socket?.cancel()
+        if (a != null && tok == null) {
+            // The key is gone (a restored phone, a cleared keystore): this account has to sign in again.
+            lost = a.base
+            message = "Sign in again"
+            update { x -> x.copy(accounts = x.accounts.filter { it.key != a.key }, active = "") }
+        }
+        hangUp()
+        offline = false
         cache.clear()
         client = if (a != null && tok != null) Client(a.base, device, tok, a.userId) else null
         nocturne.http = client?.http ?: Client.sharedHttp
-        if (client != null || old != null) stack.run { clear(); add(Screen.Home) }
-        client?.let(::listen)
+        if (client != null || old != null) {
+            val before = restored?.let { runCatching { lenientJson.decodeFromString<Pages>(it) }.getOrNull() }?.takeIf { old == null && it.account == s.active && it.stack.firstOrNull() == Screen.Home }
+            restored = null
+            stack.run { clear(); addAll(before?.stack ?: listOf(Screen.Home)) }
+        }
+        if (shown) client?.let(::listen)
     }
 
     private suspend fun update(f: (Saved) -> Saved) {
@@ -184,7 +241,7 @@ class Model(app: Application) : AndroidViewModel(app) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                message = explain(e)
+                if (e is HttpError && e.code == 401) expired(c) else message = explain(e)
             }
             refresh()
         }
@@ -193,32 +250,64 @@ class Model(app: Application) : AndroidViewModel(app) {
     /** Reports go on after the player's screen is gone. */
     fun background(block: suspend (Client) -> Unit) {
         val c = client ?: return
-        nocturne.scope.launch { block(c) }
+        nocturne.reports.trySend { block(c) }
     }
 
     /** The last report of a playback, then the screens again: the server now knows the new position. */
     fun stopped(body: kotlinx.serialization.json.JsonObject) {
         val c = client ?: return
-        nocturne.scope.launch {
-            runCatching { c.reportStopped(body) }
+        nocturne.reports.trySend {
+            // The place in the film is worth a few more tries when the connection is what ended the playback.
+            for (i in 1..4) {
+                try {
+                    c.reportStopped(body)
+                    break
+                } catch (e: IOException) {
+                    if (e is HttpError) break
+                    delay(4_000)
+                }
+            }
             withContext(Dispatchers.Main) { refresh() }
         }
     }
 
     /** A refused token: this account signs in again, the others stay. */
     fun expired(c: Client) {
-        if (c !== client) return
+        if (c !== client || saved?.active.isNullOrEmpty()) return
         message = "Signed out by the server"
+        lost = c.base
         viewModelScope.launch {
             update { s -> s.copy(accounts = s.accounts.filter { it.key != s.active }, active = "") }
             activate(saved!!)
         }
     }
 
-    private fun listen(c: Client) {
-        socket = c.listen(onChange = {
+    /** Off the screen the app is silent: no live connection and no idle ones. Back on it, what may have changed is loaded again. */
+    fun visible(on: Boolean) {
+        if (on == shown) return
+        shown = on
+        if (on) {
+            client?.let { listen(it); refresh() }
+        } else {
+            hangUp()
+            Client.sharedHttp.connectionPool.evictAll()
+        }
+    }
+
+    private fun hangUp() {
+        line++
+        socket?.cancel()
+        socket = null
+    }
+
+    private fun listen(c: Client, again: Boolean = false) {
+        val mine = ++line
+        socket = c.listen(onOpen = {
+            // Changes made while there was no connection were never announced.
+            if (again) viewModelScope.launch { if (mine == line) refresh() }
+        }, onChange = {
             viewModelScope.launch {
-                if (pendingRefresh || c !== client) return@launch
+                if (pendingRefresh || mine != line) return@launch
                 pendingRefresh = true
                 delay(2_000)
                 pendingRefresh = false
@@ -227,40 +316,44 @@ class Model(app: Application) : AndroidViewModel(app) {
         }, onClosed = {
             viewModelScope.launch {
                 delay(30_000)
-                if (c === client) listen(c)
+                if (mine == line) listen(c, again = true)
             }
         })
     }
 
-    override fun onCleared() {
-        socket?.cancel()
-    }
+    override fun onCleared() = hangUp()
 }
+
+private const val PAGES = "pages"
 
 fun explain(e: Throwable): String = when {
     e is HttpError && e.code == 401 -> "Wrong name or password"
     e is HttpError && e.code == 403 -> "Not allowed"
     e is HttpError && e.code == 404 -> "No longer on the server"
-    e is HttpError && e.code == 429 -> "Too many attempts, wait a moment"
+    e is HttpError && e.code == 429 -> "Too many attempts, " + (e.retryAfter?.let { "try again in $it s" } ?: "wait a moment")
     e is HttpError -> "Server error ${e.code}"
+    e is SSLException -> "The certificate of the server is not trusted"
     else -> "Server not reachable"
 }
 
+/** [more]: loads again when it changes, and keeps showing what is there until then. */
 @Composable
-fun <T : Any> load(vm: Model, key: String, block: suspend (Client) -> T): Load<T> {
+fun <T : Any> load(vm: Model, key: String, more: Any? = null, block: suspend (Client) -> T): Load<T> {
     val c = vm.client
     @Suppress("UNCHECKED_CAST")
     var state by remember(c, key) { mutableStateOf(Load(vm.cache[key] as T?, null)) }
-    LaunchedEffect(c, key, vm.revision) {
+    LaunchedEffect(c, key, vm.revision, more) {
         if (c == null) return@LaunchedEffect
         state = try {
             val v = block(c)
             vm.cache[key] = v
+            vm.offline = false
             Load(v, null)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             if (e is HttpError && e.code == 401) vm.expired(c)
+            else if (e !is HttpError && state.data != null) vm.offline = true
             Load(state.data, explain(e))
         }
     }

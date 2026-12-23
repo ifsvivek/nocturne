@@ -1,15 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package io.github.ifsvivek.nocturne
 
-import android.app.Activity
 import android.graphics.Color as AColor
 import android.content.pm.ActivityInfo
 import android.media.AudioManager
-import android.net.Uri
 import android.view.KeyEvent
 import android.view.accessibility.CaptioningManager
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.annotation.OptIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -35,10 +34,14 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableLongState
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,12 +57,14 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.net.toUri
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -75,14 +80,18 @@ import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.session.MediaSession
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import io.github.ifsvivek.nocturne.core.Chapter
 import io.github.ifsvivek.nocturne.core.Client
+import io.github.ifsvivek.nocturne.core.HttpError
 import io.github.ifsvivek.nocturne.core.Item
 import io.github.ifsvivek.nocturne.core.MediaSource
 import io.github.ifsvivek.nocturne.core.Segment
@@ -103,16 +112,31 @@ private const val SEEK_MS = 10_000L
 private const val REPORT_MS = 10_000L
 private const val HIDE_MS = 4_000L
 
-private class Session(val source: MediaSource, val id: String?, val segments: List<Segment>, val chapters: List<Chapter>, val next: Item?)
+private class Session(val source: MediaSource, val id: String?, val segments: List<Segment>, val chapters: List<Chapter>, val next: Item?, val rest: List<Item>)
+
+/** Why nothing plays; [again]: trying once more may help. */
+private class Failure(val text: String, val again: Boolean)
+
+/** Six tries over some 15 s ride out a server that restarts or a Wi-Fi that changes; an answer that will not change is not asked for again. */
+@OptIn(UnstableApi::class)
+private object Patience : DefaultLoadErrorHandlingPolicy(6) {
+    override fun getRetryDelayMsFor(i: LoadErrorHandlingPolicy.LoadErrorInfo): Long =
+        if (refusal(i.exception).let { it in 400..499 && it != 429 }) C.TIME_UNSET else super.getRetryDelayMsFor(i)
+}
+
+/** The HTTP status that ended a load, or 0. */
+@OptIn(UnstableApi::class)
+private fun refusal(e: Throwable?): Int = generateSequence(e) { it.cause }.take(8).filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()?.responseCode ?: 0
 
 private suspend fun prepare(c: Client, s: Screen.Player): Session = coroutineScope {
     // Only the file is needed to play; segments, chapters and the next episode are extras that may fail.
     val segments = async { runCatching { c.segments(s.item.id) }.getOrDefault(emptyList()) }
-    val chapters = async { runCatching { c.item(s.item.id).chapters }.getOrDefault(emptyList()) }
+    val full = async { runCatching { c.item(s.item.id) }.getOrNull() }
     val next = async { s.item.seriesId?.let { id -> runCatching { nextEpisode(c.episodes(id), s.item) }.getOrNull() } }
     val info = c.playbackInfo(s.item.id, s.sourceId)
     val source = info.sources.firstOrNull { it.id == s.sourceId } ?: info.sources.first()
-    Session(source, info.sessionId, segments.await(), chapters.await(), next.await())
+    val rest = s.rest ?: if ((full.await()?.partCount ?: 1) > 1) runCatching { c.parts(s.item.id) }.getOrDefault(emptyList()) else emptyList()
+    Session(source, info.sessionId, segments.await(), full.await()?.chapters.orEmpty(), next.await(), rest)
 }
 
 private fun mime(url: String) = when (url.substringAfterLast('.').lowercase()) {
@@ -123,12 +147,12 @@ private fun mime(url: String) = when (url.substringAfterLast('.').lowercase()) {
 
 /** The file with the subtitle files that lie next to it. Subtitles inside the file are read by the player itself. */
 private fun mediaItem(c: Client, item: Item, source: MediaSource): MediaItem = MediaItem.Builder()
-    .setUri(Uri.parse(c.streamUrl(item.id, source.id).toString()))
+    .setUri(c.streamUrl(item.id, source.id).toString().toUri())
     .setMediaMetadata(MediaMetadata.Builder().setTitle(item.name).setSubtitle(item.seriesName).build())
     .setSubtitleConfigurations(
         source.subtitles.filter { it.isExternal }.mapNotNull { s ->
             c.subtitleUrl(s)?.toString()?.let { url ->
-                MediaItem.SubtitleConfiguration.Builder(Uri.parse(url)).setId("sub:${s.index}").setMimeType(mime(url)).setLanguage(s.language).setLabel(s.label)
+                MediaItem.SubtitleConfiguration.Builder(url.toUri()).setId("sub:${s.index}").setMimeType(mime(url)).setLanguage(s.language).setLabel(s.label)
                     .setSelectionFlags((if (s.isDefault) C.SELECTION_FLAG_DEFAULT else 0) or (if (s.isForced) C.SELECTION_FLAG_FORCED else 0)).build()
             }
         },
@@ -148,7 +172,7 @@ private fun tracks(t: Tracks, kind: Int, named: List<Stream>): List<Track> {
     return groups.map { g ->
         val f = g.getTrackFormat(0)
         val s = external(g)?.let { i -> named.firstOrNull { it.index == i } } ?: if (names.size == inside.size) names[inside.indexOf(g)] else null
-        val language = (s?.language ?: f.language)?.takeIf { it.isNotBlank() && it != "und" }?.let(::languageName)
+        val language = (s?.language ?: f.language)?.takeIf { it.isNotBlank() && it != "und" }?.let { l -> languageName(l).ifBlank { l } }
         Triple(language, s?.label ?: f.label, g)
     }.let { all ->
         // The language says enough, unless two tracks share it.
@@ -160,14 +184,19 @@ private fun tracks(t: Tracks, kind: Int, named: List<Stream>): List<Track> {
 fun PlayerScreen(vm: Model, s: Screen.Player) = OnPicture(vm) {
     val c = vm.client ?: return@OnPicture
     var session by remember(s) { mutableStateOf<Session?>(null) }
-    var error by remember(s) { mutableStateOf<String?>(null) }
-    LaunchedEffect(s) {
+    var error by remember(s) { mutableStateOf<Failure?>(null) }
+    var tries by remember(s) { mutableIntStateOf(0) }
+    // Outlives this screen: Android builds it again when the font size changes, and after it ended the app in the background.
+    val place = rememberSaveable(s.item.id, s.sourceId, s.fromStart) { mutableLongStateOf(-1L) }
+    val runs = rememberSaveable(s.item.id, s.sourceId, s.fromStart) { mutableStateOf(true) }
+    LaunchedEffect(s, tries) {
         try {
             session = prepare(c, s)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            error = if (e is NoSuchElementException) "No file" else explain(e)
+            if (e is HttpError && e.code == 401) vm.expired(c)
+            error = if (e is NoSuchElementException) Failure("No file", false) else Failure(explain(e), e !is HttpError || e.code != 404)
         }
     }
     FullScreen()
@@ -176,23 +205,28 @@ fun PlayerScreen(vm: Model, s: Screen.Player) = OnPicture(vm) {
         val failed = error
         when {
             failed != null -> Column(Modifier.align(Alignment.Center).testTag("player-error"), Arrangement.spacedBy(16.dp), Alignment.CenterHorizontally) {
-                Text(failed, color = LocalLook.current.text, style = Type.heading)
-                Btn("Back", Icons.Back, Modifier.startFocus(), onClick = vm::back)
+                Text(failed.text, color = LocalLook.current.text, style = Type.heading)
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (failed.again) Btn("Try again", Icons.Restart, Modifier.startFocus(), primary = true) { session = null; error = null; runs.value = true; tries++ }
+                    Btn("Back", Icons.Back, if (failed.again) Modifier else Modifier.startFocus(), onClick = vm::back)
+                }
             }
             now == null -> CircularProgressIndicator(Modifier.align(Alignment.Center), LocalLook.current.accent)
-            else -> Playing(vm, c, s, now) { error = it }
+            else -> Playing(vm, c, s, now, place, runs) { error = it }
         }
     }
 }
 
 @OptIn(UnstableApi::class)
 @Composable
-private fun BoxScope.Playing(vm: Model, c: Client, s: Screen.Player, session: Session, fail: (String) -> Unit) {
+private fun BoxScope.Playing(vm: Model, c: Client, s: Screen.Player, session: Session, place: MutableLongState, runs: MutableState<Boolean>, fail: (Failure) -> Unit) {
     val ctx = LocalContext.current
+    val activity = LocalActivity.current
+    val room = with(LocalDensity.current) { 112.dp.roundToPx() }
     val tv = LocalTv.current
     var playing by remember(s) { mutableStateOf(false) }
     var buffering by remember(s) { mutableStateOf(true) }
-    var position by remember(s) { mutableLongStateOf(0L) }
+    var position by place
     var duration by remember(s) { mutableLongStateOf(0L) }
     var current by remember(s) { mutableStateOf(Tracks.EMPTY) }
     var controls by remember(s) { mutableStateOf(false) }
@@ -202,7 +236,7 @@ private fun BoxScope.Playing(vm: Model, c: Client, s: Screen.Player, session: Se
     var hint by remember(s) { mutableStateOf<String?>(null) }
 
     val player = remember(s) {
-        ExoPlayer.Builder(ctx).setMediaSourceFactory(DefaultMediaSourceFactory(OkHttpDataSource.Factory(c.http)))
+        ExoPlayer.Builder(ctx).setMediaSourceFactory(DefaultMediaSourceFactory(OkHttpDataSource.Factory(c.http)).setLoadErrorHandlingPolicy(Patience))
             .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
             .setHandleAudioBecomingNoisy(true).setSeekBackIncrementMs(SEEK_MS).setSeekForwardIncrementMs(SEEK_MS).build().apply {
                 val p = vm.settings
@@ -210,22 +244,25 @@ private fun BoxScope.Playing(vm: Model, c: Client, s: Screen.Player, session: Se
                     if (p.audio.isNotEmpty()) setPreferredAudioLanguage(p.audio)
                     if (p.subtitles == SUBTITLES_OFF) setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true) else if (p.subtitles.isNotEmpty()) setPreferredTextLanguage(p.subtitles)
                 }.build()
-                setMediaItem(mediaItem(c, s.item, session.source), if (s.fromStart) 0 else resumeMs(s.item))
-                playWhenReady = true
+                if (position < 0) position = if (s.fromStart) 0 else resumeMs(s.item)
+                setMediaItem(mediaItem(c, s.item, session.source), position)
+                playWhenReady = runs.value
             }
     }
 
     fun body() = reportBody(s.item.id, session.source.id, session.id, player.currentPosition, !player.isPlaying)
     fun finished() {
         val next = session.next
-        if (next != null && vm.settings.autoNext && !stay) vm.replace(Screen.Player(next, fromStart = true)) else vm.back()
+        if (session.rest.isNotEmpty()) vm.replace(Screen.Player(session.rest.first(), fromStart = true, rest = session.rest.drop(1)))
+        else if (next != null && vm.settings.autoNext && !stay) vm.replace(Screen.Player(next, fromStart = true)) else vm.back()
     }
     fun wake() {
         controls = true
         touched = System.nanoTime()
     }
     fun seek(ms: Long) {
-        player.seekTo(ms.coerceIn(0, (duration - 500).coerceAtLeast(0)))
+        // Before the length is known there is no end to stay before.
+        player.seekTo(if (duration > 0) ms.coerceIn(0, (duration - 500).coerceAtLeast(0)) else ms.coerceAtLeast(0))
         position = player.currentPosition
         wake()
     }
@@ -245,6 +282,9 @@ private fun BoxScope.Playing(vm: Model, c: Client, s: Screen.Player, session: Se
                     vm.background { it.reportProgress(b) }
                 }
             }
+            override fun onPlayWhenReadyChanged(on: Boolean, reason: Int) {
+                runs.value = on
+            }
             override fun onPlaybackStateChanged(state: Int) {
                 buffering = state == Player.STATE_BUFFERING
                 if (player.duration != C.TIME_UNSET) duration = player.duration
@@ -253,18 +293,22 @@ private fun BoxScope.Playing(vm: Model, c: Client, s: Screen.Player, session: Se
             override fun onTracksChanged(t: Tracks) {
                 current = t
                 if (t.isEmpty) return
-                // A track the player cannot name at all is missing from its list, so the server's list counts too.
-                if (session.source.video != null && !t.isTypeSupported(C.TRACK_TYPE_VIDEO)) fail(UNSUPPORTED)
-                else if (session.source.audio.isNotEmpty() && !t.isTypeSupported(C.TRACK_TYPE_AUDIO)) vm.message = "Sound: $UNSUPPORTED"
+                // More than the decoder promises (a size, a level) is still tried. A track the player cannot name at all is missing from its list, so the server's list counts too.
+                if (session.source.video != null && !t.isTypeSupported(C.TRACK_TYPE_VIDEO, true)) fail(Failure(UNSUPPORTED, false))
+                else if (session.source.audio.isNotEmpty() && !t.isTypeSupported(C.TRACK_TYPE_AUDIO, true)) vm.message = "Sound: $UNSUPPORTED"
             }
-            override fun onPlayerError(e: PlaybackException) = fail(
-                when (e.errorCode) {
-                    in 3000..4999 -> UNSUPPORTED
-                    PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS, PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND -> "File not available"
-                    in 2000..2999 -> "Connection lost"
-                    else -> "Playback failed"
-                },
-            )
+            override fun onPlayerError(e: PlaybackException) {
+                position = player.currentPosition
+                if (refusal(e) == 401) vm.expired(c)
+                fail(
+                    when (e.errorCode) {
+                        in 3000..4999 -> Failure(UNSUPPORTED, false)
+                        PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS, PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND -> Failure("File not available", true)
+                        in 2000..2999 -> Failure("Connection lost", true)
+                        else -> Failure("Playback failed", true)
+                    },
+                )
+            }
         })
         player.prepare()
         onDispose {
@@ -276,7 +320,7 @@ private fun BoxScope.Playing(vm: Model, c: Client, s: Screen.Player, session: Se
             player.release()
         }
     }
-    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { player.pause() }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { if (activity?.isChangingConfigurations != true) player.pause() }
     LaunchedEffect(player) {
         var last = 0L
         while (true) {
@@ -310,7 +354,7 @@ private fun BoxScope.Playing(vm: Model, c: Client, s: Screen.Player, session: Se
     // ---- the prompt over the picture: skip the intro, or go on with the next episode
     val intro = session.segments.firstOrNull { it.isIntro && position in it }
     val outro = session.segments.firstOrNull { it.isOutro && position in it }
-    val countdown = session.next?.let { nextCountdown(position, duration, session.segments) }?.takeIf { !stay }
+    val countdown = session.next?.takeIf { session.rest.isEmpty() }?.let { nextCountdown(position, duration, session.segments) }?.takeIf { !stay }
     val prompt: Pair<String, () -> Unit>? = when {
         intro != null -> "Skip intro" to { seek(intro.endTicks / TICKS_PER_MS) }
         countdown != null -> (if (vm.settings.autoNext) "Next in $countdown s" else "Next episode") to { vm.replace(Screen.Player(session.next, fromStart = true)) }
@@ -355,21 +399,22 @@ private fun BoxScope.Playing(vm: Model, c: Client, s: Screen.Player, session: Se
                     else -> null
                 }
             }
-            if (act != null && down) act()
+            // Holding a key goes on seeking, but does not pause and play in turns or close one page after the other.
+            if (act != null && down && (e.nativeKeyEvent.repeatCount == 0 || code in SEEK_KEYS)) act()
             act != null
         }.focusable(),
     ) {
         AndroidView({ PlayerView(it).apply { useController = false; setKeepContentOnPlayerReset(true); isFocusable = false } }, Modifier.fillMaxSize(), update = {
             it.player = player
             // Above the controls while they show; outlined text without a box, unless the user set captions up in the system.
-            it.subtitleView?.setPadding(0, 0, 0, if (controls) (112 * ctx.resources.displayMetrics.density).toInt() else 0)
+            it.subtitleView?.setPadding(0, 0, 0, if (controls) room else 0)
             if (ctx.getSystemService(CaptioningManager::class.java)?.isEnabled != true) {
                 it.subtitleView?.setStyle(CaptionStyleCompat(AColor.WHITE, AColor.TRANSPARENT, AColor.TRANSPARENT, CaptionStyleCompat.EDGE_TYPE_OUTLINE, AColor.BLACK, null))
             }
         })
         if (!tv) Gestures({ controls = !controls; touched = System.nanoTime() }, { d -> seek(player.currentPosition + d); hint = if (d < 0) "−10 s" else "+10 s" }, ::toggle) { hint = it }
         if (buffering) CircularProgressIndicator(Modifier.align(Alignment.Center), LocalLook.current.accent)
-        hint?.let { Text(it, Modifier.align(Alignment.Center).background(LocalLook.current.glassFill, PillShape).padding(20.dp, 10.dp), LocalLook.current.text, style = Type.bodyStrong) }
+        hint?.let { Text(it, Modifier.align(Alignment.TopCenter).padding(top = 72.dp).background(LocalLook.current.glassFill, PillShape).padding(20.dp, 10.dp), LocalLook.current.text, style = Type.bodyStrong) }
 
         if (controls) Controls(vm, s.item, tv, playing, position, duration, first, ::toggle, ::seek, session.chapters.isNotEmpty(), { panel = it }, session.next?.let { n -> { vm.replace(Screen.Player(n, fromStart = true)) } })
         prompt?.let { (label, go) ->
@@ -398,6 +443,7 @@ private fun BoxScope.Playing(vm: Model, c: Client, s: Screen.Player, session: Se
 }
 
 private const val PANEL_CHAPTERS = 100
+private val SEEK_KEYS = setOf(KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_MEDIA_REWIND, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD)
 
 @Composable
 private fun BoxScope.Controls(vm: Model, item: Item, tv: Boolean, playing: Boolean, position: Long, duration: Long, first: FocusRequester, toggle: () -> Unit, seek: (Long) -> Unit, chapters: Boolean, panel: (Int) -> Unit, next: (() -> Unit)?) {
@@ -461,7 +507,7 @@ private fun TvBar(position: Long, duration: Long, seek: (Long) -> Unit, modifier
 @Composable
 private fun Gestures(tap: () -> Unit, seekBy: (Long) -> Unit, pause: () -> Unit, hint: (String) -> Unit) {
     val ctx = LocalContext.current
-    val window = (ctx as Activity).window
+    val window = LocalActivity.current!!.window
     val audio = remember { ctx.getSystemService(AudioManager::class.java) }
     Box(
         Modifier.fillMaxSize().pointerInput(Unit) {
@@ -492,7 +538,7 @@ private fun Gestures(tap: () -> Unit, seekBy: (Long) -> Unit, pause: () -> Unit,
 /** Landscape without system bars while the player is on screen. */
 @Composable
 private fun FullScreen() {
-    val activity = LocalContext.current as Activity
+    val activity = LocalActivity.current!!
     val tv = LocalTv.current
     DisposableEffect(Unit) {
         val bars = WindowCompat.getInsetsController(activity.window, activity.window.decorView)

@@ -220,7 +220,7 @@ class EndToEndTest {
             find(By.desc("Ember Tide"))
             Thread.sleep(700)
             keys(KeyEvent.KEYCODE_DPAD_DOWN)
-            val all = runBlocking { other.views().first { it.collectionType == "movies" }.let { v -> other.library(v.id, "Movie", io.github.ifsvivek.nocturne.core.LibraryQuery(), 0, 100) } }.items.map { it.name }
+            val all = runBlocking { other.views().first { it.collectionType == "movies" }.let { v -> other.library(v.id, "Movie", io.github.ifsvivek.nocturne.core.LibraryQuery(), 100) } }.items.map { it.name }
             val columns = d.findObjects(By.focusable(true).clickable(true)).map { it.visibleBounds }.filter { it.height() > it.width() }.groupBy { it.top }.values.maxOf { it.size }
             val at = all.indexOf(name)
             repeat(at / columns) { keys(KeyEvent.KEYCODE_DPAD_DOWN) }

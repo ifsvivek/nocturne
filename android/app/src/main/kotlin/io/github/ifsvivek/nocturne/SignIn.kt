@@ -21,6 +21,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -52,6 +53,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.IOException
 
 /** Adding a server: its address first, then an account on it. */
 @Composable
@@ -68,15 +70,15 @@ fun SignIn(vm: Model, first: Boolean) {
                 Text("NOCTURNE", color = LocalLook.current.text, style = Type.hero)
             }
             val s = server
-            if (s == null) Address(vm) { server = it } else Credentials(vm, s.first, s.second)
+            if (s == null) Address(vm, first) { server = it } else Credentials(vm, s.first, s.second)
         }
     }
 }
 
 @Composable
-private fun Address(vm: Model, found: (Pair<Client, PublicInfo>) -> Unit) {
+private fun Address(vm: Model, first: Boolean, found: (Pair<Client, PublicInfo>) -> Unit) {
     val scope = rememberCoroutineScope()
-    var text by rememberSaveable { mutableStateOf("") }
+    var text by rememberSaveable { mutableStateOf(if (first) vm.lost else "") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var near by remember { mutableStateOf(emptyList<Found>()) }
@@ -86,11 +88,16 @@ private fun Address(vm: Model, found: (Pair<Client, PublicInfo>) -> Unit) {
         busy = true
         error = null
         scope.launch {
-            val r = Client.probe(address, vm.device)
+            try {
+                Client.probe(address, vm.device)?.let(found) ?: run { error = "No server found" }
+            } catch (e: IOException) {
+                error = explain(e)
+            }
             busy = false
-            if (r != null) found(r) else error = "No server found"
         }
     }
+    // Signed out of one server, the others are still there.
+    if (first) for (a in vm.saved?.accounts.orEmpty()) Btn("Use ${a.userName} on ${a.base.substringAfter("://")}", modifier = Modifier.fillMaxWidth()) { vm.use(a) }
     for (f in near) Btn(f.address.substringAfter("://"), Icons.Library, Modifier.fillMaxWidth().then(if (f === near[0]) Modifier.startFocus() else Modifier)) { go(f.address) }
     Field(text, { text = it }, "Server address", "192.168.1.10", Modifier.testTag("address"), KeyboardType.Uri, ImeAction.Go) { go(text) }
     error?.let { Line(it, color = LocalLook.current.danger) }
@@ -106,13 +113,18 @@ private fun Credentials(vm: Model, c: Client, info: PublicInfo) {
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var code by remember { mutableStateOf<QuickConnect?>(null) }
-    var round by remember { mutableStateOf(0) }
+    var round by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(c, round) {
         // A code lives for some minutes; an expired one (404) is replaced by a new one.
         while (true) {
             try {
-                val q = c.quickConnectStart()
+                // The server keeps three open codes at most: asked for one more, the last one goes on counting.
+                val q = try {
+                    c.quickConnectStart()
+                } catch (e: HttpError) {
+                    code?.takeIf { e.code == 429 } ?: throw e
+                }
                 code = q
                 while (true) {
                     delay(2_500)
@@ -126,8 +138,9 @@ private fun Credentials(vm: Model, c: Client, info: PublicInfo) {
                 throw e
             } catch (e: Exception) {
                 code = null
-                if (e is HttpError && e.code != 404) return@LaunchedEffect
-                delay(3_000)
+                // Switched off on this server; anything else passes.
+                if (e is HttpError && e.code in 400..403) return@LaunchedEffect
+                delay((e as? HttpError)?.retryAfter?.let { it * 1_000L } ?: 3_000)
             }
         }
     }

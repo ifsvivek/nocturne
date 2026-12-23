@@ -259,7 +259,7 @@ fun PicturePage(tag: String, padding: PaddingValues, gap: Dp, head: (@Composable
     }
 }
 
-/** A titled, sideways list. Focus that comes back to it lands on the card it left. */
+/** A titled, sideways list. Focus that comes back to it lands on the card it left. A server may send an entry twice, and a list with the same key twice ends the app. */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun <T> Shelf(title: String?, all: List<T>, key: (T) -> Any, card: @Composable (T) -> Unit) {
@@ -269,7 +269,7 @@ fun <T> Shelf(title: String?, all: List<T>, key: (T) -> Any, card: @Composable (
         LazyRow(
             Modifier.fillMaxWidth().focusRestorer().focusGroup(), contentPadding = PaddingValues(horizontal = pagePad, vertical = if (LocalTv.current) 16.dp else 12.dp),
             horizontalArrangement = Arrangement.spacedBy(if (LocalTv.current) 20.dp else 12.dp),
-        ) { items(all, key) { card(it) } }
+        ) { items(all.distinctBy(key), key) { card(it) } }
     }
 }
 

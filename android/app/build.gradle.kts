@@ -70,6 +70,11 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+    lint {
+        warningsAsErrors = true
+        // Looked at and meant so: see lint.xml.
+        lintConfig = file("lint.xml")
+    }
     // F-Droid: no dependency block encrypted for Google in the APK.
     dependenciesInfo {
         includeInApk = false
@@ -92,7 +97,12 @@ androidComponents.onVariants { variant ->
     }
 }
 
-kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+        allWarningsAsErrors.set(true)
+    }
+}
 
 dependencies {
     implementation(project(":core"))

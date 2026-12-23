@@ -92,7 +92,8 @@ fun SettingsScreen(vm: Model) {
                     Text(a.serverName, color = look.text, style = Type.bodyStrong)
                     if (on) Icon(Icons.Check, "In use", Modifier.size(16.dp), tint = look.accentText)
                 }
-                Line(a.userName, Type.caption)
+                // Two servers may well have the same name.
+                Line("${a.userName}  ·  ${a.base.substringAfter("://")}", Type.caption)
                 androidx.compose.foundation.layout.Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (!on) Btn("Use") { vm.use(a) }
                     Btn("Sign out") { vm.signOut(a) }
