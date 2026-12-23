@@ -5,18 +5,20 @@
 //!
 //! Member ids (the id map's `Member::id` for source `"local"`): `<src>:<local id>` for a file, `series:<src>:<show>`, `season:<src>:<show>:<n>`, `view:<src>:<movies|shows|music>`, `person:<src>:<photo file name>` (a cast member's downloaded picture), `cast|genre|studio:<src>:<name>` and `boxset:<src>:<name>` (the `<set>` of `.nfo` files).
 use crate::idmap::{Gid, IdMap, Member, key_local};
+use crate::lists::Sort;
 use crate::local_people as extra;
 use crate::rewrite::Aliases;
 use crate::state::State;
 use nocturne_core::source::SourceId;
 use nocturne_local::{Kind, Library, LibraryKind, LocalId, Meta, Series, View, fold};
 use serde_json::{Map, Value, json};
+use std::any::Any;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::slice::from_ref;
-use std::sync::{Arc, Mutex, OnceLock};
-use std::time::SystemTime;
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
+use std::time::{Duration, Instant, SystemTime};
 
 /// The id-map source key of every local source.
 pub const SRC: &str = "local";
@@ -28,15 +30,44 @@ struct Loaded {
     cache: Arc<Cache>,
 }
 
-/// What is worth remembering about one opened library: these walk every item of it. Dropped with the library when it is reopened.
+/// Every series and where each is in the list by folded show name.
+type Shows = (Arc<Vec<Series>>, HashMap<String, usize>);
+
+/// What is worth remembering about one opened library: these walk every item of it. Dropped with the library when it is reopened, or when a writer changed it (`with_lib_mut`).
 #[derive(Default)]
 struct Cache {
-    series: OnceLock<(Vec<Series>, HashMap<String, usize>)>,
+    series: OnceLock<Shows>,
     sets: OnceLock<Vec<BoxSet>>,
     /// Every season of every show, from one walk ([`nocturne_local::Library::season_rows`]).
-    rows: OnceLock<HashMap<(String, u32), nocturne_local::SeasonRow>>,
+    rows: OnceLock<Arc<HashMap<(String, u32), nocturne_local::SeasonRow>>>,
     photos: Mutex<HashMap<String, Option<PathBuf>>>,
+    memo: Mutex<Memo>,
 }
+
+/// Answers built from the whole library that a request would build again: the DTOs of a list, the names in them. They hold until the library's playback state or the id aliases change (what a DTO says depends on both), and for [`MEMO_FRESH`] at most, so that the ids they mention are registered again now and then.
+#[derive(Default)]
+struct Memo {
+    stamp: (u64, u64),
+    entries: Vec<MemoEntry>,
+    cost: usize,
+}
+
+struct MemoEntry {
+    key: String,
+    made: Instant,
+    ttl: Duration,
+    cost: usize,
+    value: Arc<dyn Any + Send + Sync>,
+}
+
+const MEMO_FRESH: Duration = Duration::from_secs(120);
+/// A list built while pictures still wait for their blur hash is out of date as soon as they have one.
+const MEMO_UNFINISHED: Duration = Duration::from_secs(2);
+/// DTOs (or their equivalent) kept at once, in all lists. A DTO is a few KiB: this is some 200 MiB at most.
+const MEMO_COST: usize = 40_000;
+const MEMO_ENTRIES: usize = 24;
+/// A list shorter than this is built again each time: it is cheap, and a show's seasons would crowd out the lists that are not.
+const MEMO_MIN: usize = 256;
 
 thread_local! {
     /// The cache of the library [`with_lib`] is running on (its callers' closures only see the library).
@@ -45,6 +76,68 @@ thread_local! {
 
 fn cache() -> Arc<Cache> {
     CURRENT.with_borrow(Clone::clone).unwrap_or_default()
+}
+
+/// `build`'s answer for `key` (everything that makes it differ, besides the library and the ids it is built with), kept as described at [`Memo`]. `cost` is how much of the budget it takes; a small one is not kept.
+pub(crate) fn memo<T: Any + Send + Sync>(
+    lib: &Library,
+    c: &Ctx,
+    key: &str,
+    cost: fn(&T) -> usize,
+    build: impl FnOnce() -> T,
+) -> Arc<T> {
+    let cache = cache();
+    let stamp = (lib.state_generation(), c.alias.epoch());
+    let key = format!("{}|{}|{key}", c.server_id, c.src.0);
+    {
+        let mut m = cache.memo.lock().unwrap();
+        if m.stamp != stamp {
+            *m = Memo {
+                stamp,
+                ..Default::default()
+            };
+        }
+        let now = Instant::now();
+        m.entries.retain(|e| now.duration_since(e.made) < e.ttl);
+        m.cost = m.entries.iter().map(|e| e.cost).sum();
+        if let Some(v) = m
+            .entries
+            .iter()
+            .find(|e| e.key == key)
+            .and_then(|e| e.value.clone().downcast::<T>().ok())
+        {
+            return v;
+        }
+    }
+    let waiting = crate::local_people::blurs_waiting();
+    let v = Arc::new(build());
+    let n = cost(&v);
+    if !(MEMO_MIN..=MEMO_COST).contains(&n) {
+        return v;
+    }
+    let ttl = if crate::local_people::blurs_waiting() != waiting {
+        MEMO_UNFINISHED
+    } else {
+        MEMO_FRESH
+    };
+    let mut m = cache.memo.lock().unwrap();
+    // The aliases moved while it was built: it may say an old id.
+    if m.stamp != stamp {
+        return v;
+    }
+    while !m.entries.is_empty() && (m.cost + n > MEMO_COST || m.entries.len() >= MEMO_ENTRIES) {
+        let gone = m.entries.remove(0);
+        m.cost -= gone.cost;
+    }
+    m.entries.push(MemoEntry {
+        key,
+        made: Instant::now(),
+        ttl,
+        cost: n,
+        value: v.clone(),
+    });
+    m.cost += n;
+    v
 }
 
 /// A movie collection: the `<set>` two or more movies name.
@@ -77,9 +170,9 @@ impl<'a> Env<'a> {
 }
 
 impl Cache {
-    fn series(&self, lib: &Library) -> &(Vec<Series>, HashMap<String, usize>) {
+    fn series(&self, lib: &Library) -> &Shows {
         self.series.get_or_init(|| {
-            let v = lib.series();
+            let v = lib.series_shared();
             let by = v
                 .iter()
                 .enumerate()
@@ -95,7 +188,7 @@ impl Cache {
     }
 
     fn rows(&self, lib: &Library) -> &HashMap<(String, u32), nocturne_local::SeasonRow> {
-        self.rows.get_or_init(|| lib.season_rows())
+        self.rows.get_or_init(|| lib.season_rows_shared())
     }
 
     fn sets(&self, lib: &Library) -> &[BoxSet] {
@@ -124,7 +217,11 @@ impl Cache {
 
 /// The opened libraries, one per local source, reopened when the app or the server rescanned (an index file's mtime changed).
 #[derive(Default)]
-pub struct Libs(Mutex<HashMap<u32, Arc<Mutex<Loaded>>>>);
+pub struct Libs {
+    open: Mutex<HashMap<u32, Arc<RwLock<Loaded>>>>,
+    /// Held while a library is read from disk, so that eight requests that find it changed open it once.
+    opening: Mutex<()>,
+}
 
 pub fn dir(st: &State, id: SourceId) -> PathBuf {
     let ups = st.upstreams();
@@ -141,8 +238,8 @@ pub fn dir(st: &State, id: SourceId) -> PathBuf {
         .join(id.0.to_string())
 }
 
-/// Run `f` on the library of `id` (blocking: call from `spawn_blocking` or accept the stall for a small index). `None` when it cannot be opened.
-pub fn with_lib<T>(st: &State, id: SourceId, f: impl FnOnce(&mut Library) -> T) -> Option<T> {
+/// The opened library of `id`, reopened when a file of it changed. `None` when it cannot be opened.
+fn slot(st: &State, id: SourceId) -> Option<Arc<RwLock<Loaded>>> {
     let d = dir(st, id);
     // Details and artwork land in online.json after the scan saved the index: either file changing reopens it.
     let stamp = ["index.json", "online.json", "overrides.json", "thumbs.json"]
@@ -150,26 +247,49 @@ pub fn with_lib<T>(st: &State, id: SourceId, f: impl FnOnce(&mut Library) -> T) 
         .filter_map(|f| std::fs::metadata(d.join(f)).and_then(|m| m.modified()).ok())
         .max();
     let libs = st.ext::<Libs>();
-    let slot = {
-        let mut g = libs.0.lock().unwrap();
-        match g.get(&id.0) {
-            Some(s) if s.lock().unwrap().stamp == stamp => s.clone(),
-            _ => {
-                let lib = Library::open(&d).ok()?;
-                let s = Arc::new(Mutex::new(Loaded {
-                    stamp,
-                    lib,
-                    cache: Arc::default(),
-                }));
-                g.insert(id.0, s.clone());
-                s
-            }
-        }
+    let current = || {
+        let s = libs.open.lock().unwrap().get(&id.0).cloned()?;
+        let same = s.read().unwrap().stamp == stamp;
+        same.then_some(s)
     };
-    let mut l = slot.lock().unwrap();
+    if let Some(s) = current() {
+        return Some(s);
+    }
+    let _one_at_a_time = libs.opening.lock().unwrap();
+    if let Some(s) = current() {
+        return Some(s);
+    }
+    let lib = Library::open(&d).ok()?;
+    let s = Arc::new(RwLock::new(Loaded {
+        stamp,
+        lib,
+        cache: Arc::default(),
+    }));
+    libs.open.lock().unwrap().insert(id.0, s.clone());
+    Some(s)
+}
+
+/// Run `f` on the library of `id` (blocking: call from `spawn_blocking` or accept the stall for a small index). Any number of requests read one library at once. `None` when it cannot be opened.
+pub fn with_lib<T>(st: &State, id: SourceId, f: impl FnOnce(&Library) -> T) -> Option<T> {
+    let slot = slot(st, id)?;
+    let l = slot.read().unwrap();
+    CURRENT.set(Some(l.cache.clone()));
+    let r = f(&l.lib);
+    CURRENT.set(None);
+    Some(r)
+}
+
+/// [`with_lib`] for what writes (resume points and watched marks), one at a time.
+pub fn with_lib_mut<T>(st: &State, id: SourceId, f: impl FnOnce(&mut Library) -> T) -> Option<T> {
+    let slot = slot(st, id)?;
+    let mut l = slot.write().unwrap();
+    let before = l.lib.generation();
     CURRENT.set(Some(l.cache.clone()));
     let r = f(&mut l.lib);
     CURRENT.set(None);
+    if l.lib.generation() != before {
+        l.cache = Arc::default();
+    }
     Some(r)
 }
 
@@ -441,11 +561,7 @@ pub fn poster_title(lib: &Library, member: &str) -> Option<String> {
             .view(lid)
             .filter(|v| v.kind == Kind::Movie)
             .map(|v| v.title),
-        Target::Series(_, show) => lib
-            .series()
-            .into_iter()
-            .find(|s| s.show == show)
-            .map(|s| s.name),
+        Target::Series(_, show) => cache().show(lib, &show).map(|s| s.name.clone()),
         Target::Season(_, show, n) => Some(if n == 0 {
             format!("{show} Specials")
         } else {
@@ -1018,7 +1134,7 @@ pub fn view_kinds(lib: &Library) -> Vec<LibraryKind> {
         (Kind::Episode, LibraryKind::Shows),
         (Kind::Track, LibraryKind::Music),
     ] {
-        if !lib.items(kind).is_empty() {
+        if lib.has_kind(kind) {
             v.push(k);
         }
     }
@@ -1122,6 +1238,54 @@ fn credits(f: &Filter, nfo: &Meta, online: &[nocturne_local::Person]) -> bool {
 
 /// The items of one local source matching `f`, as DTOs, unsorted.
 pub fn query(lib: &Library, f: &Filter, c: &Ctx) -> Vec<Value> {
+    (*query_shared(lib, f, c)).clone()
+}
+
+/// [`query`] without the copy: the same list while the library, its state and the id aliases stay as they are (see [`Memo`]).
+pub fn query_shared(lib: &Library, f: &Filter, c: &Ctx) -> Arc<Vec<Value>> {
+    memo(
+        lib,
+        c,
+        &format!("{f:?}"),
+        |v: &Vec<Value>| v.len(),
+        || build_query(lib, f, c),
+    )
+}
+
+/// The first `k` of [`query`] in the order of `sort`, and how many it finds in all. The order is kept for the next request of the same list and sort.
+pub fn query_top(lib: &Library, f: &Filter, c: &Ctx, sort: &Sort, k: usize) -> (usize, Vec<Value>) {
+    let all = query_shared(lib, f, c);
+    let n = all.len();
+    if k >= n {
+        return (n, (*all).clone());
+    }
+    let by = |all: &[Value]| -> Vec<u32> {
+        crate::lists::order_by(all, |v| v, sort)
+            .into_iter()
+            .map(|i| i as u32)
+            .collect()
+    };
+    let order = match sort.canon() {
+        Some(canon) => memo(
+            lib,
+            c,
+            &format!("{f:?}|{canon}"),
+            |o: &Vec<u32>| o.len() / 4,
+            || by(&all),
+        ),
+        None => Arc::new(by(&all)),
+    };
+    (
+        n,
+        order
+            .iter()
+            .take(k)
+            .map(|&i| all[i as usize].clone())
+            .collect(),
+    )
+}
+
+fn build_query(lib: &Library, f: &Filter, c: &Ctx) -> Vec<Value> {
     let e = &Env::new(lib, c);
     let mut out: Vec<Value> = vec![];
     if let Some(ids) = &f.ids {
@@ -1231,7 +1395,7 @@ pub fn query(lib: &Library, f: &Filter, c: &Ctx) -> Vec<Value> {
         );
     }
     if all_seasons && f.persons.is_none() {
-        for s in &e.cache.series(lib).0 {
+        for s in e.cache.series(lib).0.iter() {
             out.extend(s.seasons.iter().map(|n| season_dto(e, &s.show, *n)));
         }
     }
@@ -1295,11 +1459,15 @@ const NEW_WINDOW: u64 = 3 * 86_400;
 /// The shows with new episodes as Series DTOs (`DateCreated` = newest episode, `UserData.UnplayedItemCount` = how many arrived).
 fn latest_series(e: &Env) -> Vec<Value> {
     let lib = e.lib;
-    let eps = lib.items(Kind::Episode);
-    let g = group_latest(
+    // Only the episodes of the newest few days of each show can count as new: they come first.
+    let shows = lib.show_added();
+    let recent = shows.iter().flat_map(|(show, eps)| {
+        let newest = eps.first().map_or(0, |e| e.0);
         eps.iter()
-            .filter_map(|v| Some((v.show.clone()?, v.added, lib.state(v.id).played))),
-    );
+            .take_while(move |(a, _)| a + NEW_WINDOW >= newest)
+            .map(|(a, id)| (show.clone(), *a, lib.state(*id).played))
+    });
+    let g = group_latest(recent);
     g.into_iter()
         .filter_map(|(show, added, n)| {
             let mut d = series_dto(e, e.show(&show)?, false);
@@ -1443,6 +1611,26 @@ pub fn parts_of(lib: &Library, member: &str, c: &Ctx) -> Vec<Value> {
         .collect()
 }
 
+/// Probes the files that [`member_dto`] with `full` will ask about (the file and its versions), outside the library's lock: the probe is a process that can take seconds, and the DTO then finds it done.
+pub fn probe_ahead(st: &State, src: SourceId, member: &str) {
+    let files = with_lib(st, src, |lib| {
+        let Some(Target::File(_, lid)) = parse_member(member) else {
+            return vec![];
+        };
+        let mut ids = vec![lid];
+        ids.extend(lib.versions(lid).into_iter().map(|v| v.id));
+        ids.sort_unstable();
+        ids.dedup();
+        ids.into_iter()
+            .filter_map(|id| Some((lib.view(id)?.path, lib.subtitles(id))))
+            .collect::<Vec<_>>()
+    })
+    .unwrap_or_default();
+    for (path, subs) in files {
+        let _ = crate::transcode::local_media(&path, subs);
+    }
+}
+
 /// One member id as a DTO (detail pages, `Ids`). Files carry their media source.
 pub fn member_dto(lib: &Library, member: &str, c: &Ctx, full: bool) -> Option<Value> {
     dto_of(&Env::new(lib, c), member, full)
@@ -1485,12 +1673,33 @@ pub fn resume(lib: &Library, n: usize, c: &Ctx) -> Vec<Value> {
 
 /// Next Up of one library: per series with a watched episode, the first unwatched one after the last watched, series watched most recently first. Specials (season 0) are not "next".
 pub fn next_up(lib: &Library, n: usize, c: &Ctx) -> Vec<Value> {
+    // A client asks again on every visit to Home: the answer holds until something is watched (the memo's state stamp).
+    let kept = memo(
+        lib,
+        c,
+        &format!("next|{n}"),
+        |_: &Vec<Value>| MEMO_MIN,
+        || build_next_up(lib, n, c),
+    );
+    (*kept).clone()
+}
+
+fn build_next_up(lib: &Library, n: usize, c: &Ctx) -> Vec<Value> {
     let e = &Env::new(lib, c);
+    // Only a show with a watched episode can have a next one: the state map names them, so no pass over every episode.
     let mut shows: BTreeMap<String, Vec<View>> = BTreeMap::new();
-    for v in lib.items(Kind::Episode) {
-        if let Some(show) = v.show.clone().filter(|_| v.season.is_some_and(|s| s > 0)) {
-            shows.entry(show.to_lowercase()).or_default().push(v);
+    for show in lib.played_shows() {
+        let key = show.to_lowercase();
+        if shows.contains_key(&key) {
+            continue;
         }
+        let eps = lib
+            .show_episodes(&show)
+            .into_iter()
+            .filter(|v| v.season.is_some_and(|s| s > 0))
+            .filter(|v| v.show.as_deref().is_some_and(|s| s.to_lowercase() == key))
+            .collect();
+        shows.insert(key, eps);
     }
     let mut out: Vec<(u64, View)> = vec![];
     for mut eps in shows.into_values() {
@@ -1573,10 +1782,12 @@ pub fn record(lib: &mut Library, member: &str, resume_secs: Option<u64>, played:
     }
 }
 
-/// Search hints for the search box.
-pub fn search_hints(lib: &Library, term: &str, c: &Ctx) -> Vec<Value> {
+/// Search hints for the search box: the first `n` hits, and whether that was all of them.
+pub fn search_hints(lib: &Library, term: &str, n: usize, c: &Ctx) -> (Vec<Value>, bool) {
     let e = &Env::new(lib, c);
-    lib.search(term)
+    let hits = lib.search_n(term, n);
+    let all = hits.len() < n;
+    let hints = hits
         .iter()
         .filter(|v| !matches!(v.kind, Kind::Unmatched))
         .map(|v| {
@@ -1584,7 +1795,8 @@ pub fn search_hints(lib: &Library, term: &str, c: &Ctx) -> Vec<Value> {
             d["ItemId"] = d["Id"].clone();
             d
         })
-        .collect()
+        .collect();
+    (hints, all)
 }
 
 #[cfg(test)]
@@ -1715,6 +1927,94 @@ mod tests {
         assert!(searched > before);
         image_path(&lib, "cast:1:Unseen", "Primary", 0);
         assert_eq!(nocturne_local::walks(), searched, "searched once");
+        CURRENT.set(None);
+    }
+
+    /// 300 films in a library, the cache of an opened one in place of `with_lib`.
+    fn films() -> (tempfile::TempDir, Library, Arc<Cache>) {
+        let t = tempfile::tempdir().unwrap();
+        let media = t.path().join("media");
+        for n in 0..300 {
+            let p = media.join(format!("Film {n:03} (2001)/Film {n:03} (2001).mkv"));
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, format!("film {n}")).unwrap();
+        }
+        let mut lib = Library::open(t.path().join("data")).unwrap();
+        lib.scan(&[media], &std::sync::atomic::AtomicBool::new(false), |_| {})
+            .unwrap();
+        let cache = Arc::<Cache>::default();
+        CURRENT.set(Some(cache.clone()));
+        (t, lib, cache)
+    }
+
+    #[test]
+    fn a_kept_list_is_built_once_and_follows_the_state() {
+        let (_t, mut lib, _cache) = films();
+        let (ids, alias) = (crate::idmap::IdMap::in_memory(), Aliases::default());
+        let c = Ctx {
+            ids: &ids,
+            alias: &alias,
+            server_id: "s",
+            src: SourceId(1),
+        };
+        let f = Filter {
+            types: vec!["movie".into()],
+            recursive: true,
+            ..Default::default()
+        };
+        let first = query_shared(&lib, &f, &c);
+        assert_eq!(first.len(), 300);
+        let walks = nocturne_local::walks();
+        assert!(Arc::ptr_eq(&first, &query_shared(&lib, &f, &c)));
+        assert_eq!(
+            nocturne_local::walks(),
+            walks,
+            "the second ask builds nothing"
+        );
+        // A different question is a different list.
+        let other = Filter {
+            search: Some("film 01".into()),
+            ..f.clone()
+        };
+        assert_eq!(query_shared(&lib, &other, &c).len(), 10);
+        assert_eq!(
+            nocturne_local::walks(),
+            walks,
+            "another list is made from what the library kept"
+        );
+
+        // The top of it, in any order, is the head of the whole sorted.
+        for by in [
+            "SortBy=SortName",
+            "SortBy=SortName&SortOrder=Descending",
+            "SortBy=ProductionYear,DateCreated",
+        ] {
+            let sort = Sort::of(&crate::lists::Query::parse(Some(by)));
+            let mut all = (*first).clone();
+            let at = crate::lists::order_by(&all, |v| v, &sort);
+            all = at.into_iter().map(|i| first[i].clone()).collect();
+            for k in [0, 1, 25, 299] {
+                let (n, top) = query_top(&lib, &f, &c, &sort, k);
+                assert_eq!((n, top.as_slice()), (300, &all[..k]), "{by} {k}");
+            }
+            // Asked for all of it, it is not ordered here: the merge does that.
+            assert_eq!(query_top(&lib, &f, &c, &sort, 900).1.len(), 300);
+        }
+
+        // Watching something makes the next ask build the list again, with the mark in it.
+        let id = lib.items(Kind::Movie)[7].id;
+        let member = item_id(SourceId(1), id);
+        let mark = |l: &[Value]| {
+            l.iter().find(|d| d["Id"] == member).unwrap()["UserData"]["Played"].clone()
+        };
+        assert_eq!(mark(&first), false);
+        lib.set_played(id, true).unwrap();
+        let again = query_shared(&lib, &f, &c);
+        assert!(!Arc::ptr_eq(&first, &again));
+        assert_eq!(mark(&again), true);
+        // A new alias does the same: what the list says about ids may differ.
+        alias.set(Gid::of("a"), Gid::of("b"));
+        assert!(!Arc::ptr_eq(&again, &query_shared(&lib, &f, &c)));
         CURRENT.set(None);
     }
 

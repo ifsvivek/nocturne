@@ -16,6 +16,15 @@ struct Steps {
     series: f64,
     thumbs: f64,
     episodes: f64,
+    /// The first question after opening: what the kept answers are made from.
+    build: f64,
+    search: f64,
+}
+
+fn timed_ms<T>(f: impl FnOnce() -> T) -> f64 {
+    let t = std::time::Instant::now();
+    std::hint::black_box(f());
+    ms(t.elapsed())
 }
 
 fn ms(d: Duration) -> f64 {
@@ -78,6 +87,7 @@ fn run(shape: Shape, print: bool) -> Steps {
         lib = Some(Library::open(&data).unwrap())
     });
     let lib = lib.unwrap();
+    let build = timed_ms(|| lib.has_kind(Kind::Movie));
     assert_eq!(lib.items(Kind::Movie).len(), shape.movies + 50);
     assert_eq!(lib.series().len(), shape.shows);
     if print {
@@ -93,6 +103,8 @@ fn run(shape: Shape, print: bool) -> Steps {
         series: best(|| lib.series()),
         thumbs: best(|| lib.thumb_jobs()),
         episodes: best(|| lib.episodes(&scale::show_name(0), 1)),
+        build,
+        search: best(|| lib.search_n("the", 20)),
     };
     if print {
         println!("SCALE {steps:#?}");
@@ -131,6 +143,8 @@ fn a_library_eight_times_the_size_costs_about_eight_times() {
     check("series", a.series, b.series);
     check("thumb_jobs", a.thumbs, b.thumbs);
     check("episodes", a.episodes, b.episodes);
+    check("first question", a.build, b.build);
+    check("search", a.search, b.search);
 }
 
 #[test]

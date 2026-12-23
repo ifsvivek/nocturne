@@ -265,7 +265,7 @@ pub async fn apply_mark(st: &State, item: &str, mark: Mark) -> Result<Ov, Status
             let id = m.id.clone();
             let st2 = st.clone();
             let _ = tokio::task::spawn_blocking(move || {
-                local_dto::with_lib(&st2, src, |lib| local_dto::record(lib, &id, None, Some(p)))
+                local_dto::with_lib_mut(&st2, src, |lib| local_dto::record(lib, &id, None, Some(p)))
             })
             .await;
         }

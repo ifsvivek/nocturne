@@ -543,7 +543,11 @@ pub enum Order {
 
 fn arrange(mut entries: Vec<Entry>, order: &Order) -> Vec<Entry> {
     match order {
-        Order::Sort(s) => entries.sort_by(|a, b| lists::compare(&a.dto, &b.dto, s)),
+        Order::Sort(s) => {
+            let at = lists::order_by(&entries, |e| &e.dto, s);
+            let mut slots: Vec<Option<Entry>> = entries.drain(..).map(Some).collect();
+            entries.extend(at.into_iter().filter_map(|i| slots[i].take()));
+        }
         Order::Interleave => {
             let mut rank: HashMap<usize, usize> = HashMap::new();
             let mut keyed: Vec<(usize, usize, Entry)> = entries
@@ -576,6 +580,8 @@ pub struct Spec<'a> {
     pub forced: &'a [(&'a str, &'a str)],
     /// How the local library takes part; `None`: not at all.
     pub local: Option<Filter>,
+    /// The order and the number of entries of the merged answer that can be reached (`start + size`): the local library then hands over that many, in that order, and says how many it has in all. `None`: all of them.
+    pub top: Option<(Sort, usize)>,
 }
 
 pub async fn collect(st: &State, sp: &Spec<'_>) -> Collected {
@@ -618,8 +624,17 @@ pub async fn collect(st: &State, sp: &Spec<'_>) -> Collected {
         c.sum += n;
     }
     if let Some(f) = &sp.local {
-        for (l, got) in local_dtos(st, f, &rw).await {
-            c.sum += got.len() as u64;
+        let top = sp.top.clone();
+        let found = locals_with(st, f, &rw, move |lib, f, cx| match &top {
+            Some((sort, k)) => local_dto::query_top(lib, f, cx, sort, *k),
+            None => {
+                let all = local_dto::query(lib, f, cx);
+                (all.len(), all)
+            }
+        })
+        .await;
+        for (l, (total, got)) in found {
+            c.sum += total as u64;
             c.entries
                 .extend(got.into_iter().filter_map(|d| local_entry(&l, d)));
         }
@@ -627,14 +642,18 @@ pub async fn collect(st: &State, sp: &Spec<'_>) -> Collected {
     c
 }
 
-/// What `f` selects in each local library, as DTOs (filtered, unsorted).
-pub async fn local_dtos(st: &State, f: &Filter, rw: &Arc<Rw>) -> Vec<(LocalSrc, Vec<Value>)> {
+/// `work` on each local library with `f` as it applies to that library (a merged parent or id list names things in every local source: only the ones of this library stay).
+pub async fn locals_with<T: Send + 'static>(
+    st: &State,
+    f: &Filter,
+    rw: &Arc<Rw>,
+    work: impl Fn(&nocturne_local::Library, &Filter, &local_dto::Ctx) -> T + Clone + Send + 'static,
+) -> Vec<(LocalSrc, T)> {
     let mut out = vec![];
     for l in locals(st) {
-        let (st2, f2, rw2, l2) = (st.clone(), f.clone(), rw.clone(), l.clone());
+        let (st2, f2, rw2, l2, work) = (st.clone(), f.clone(), rw.clone(), l.clone(), work.clone());
         let got = tokio::task::spawn_blocking(move || {
             let mut f = f2;
-            // A merged parent or id list names things in every local source: keep the ones of this library.
             let mine = |m: &str| matches!(local_dto::parse_member(m), Some(t) if local_dto::src_of(&t) == l2.id);
             if let Some(Some(p)) = &f.parent
                 && !mine(p)
@@ -652,14 +671,13 @@ pub async fn local_dtos(st: &State, f: &Filter, rw: &Arc<Rw>) -> Vec<(LocalSrc, 
                     server_id: &rw2.server_id,
                     src: l2.id,
                 };
-                local_dto::query(lib, &f, &cx)
+                work(lib, &f, &cx)
             })
         })
         .await
         .ok()
-        .flatten()
-        .unwrap_or_default();
-        out.push((l, got));
+        .flatten();
+        out.extend(got.map(|g| (l, g)));
     }
     out
 }
@@ -859,7 +877,7 @@ pub async fn views(st: &State) -> Vec<Value> {
     for l in locals(st) {
         let (st2, l2) = (st.clone(), l.clone());
         let kinds = tokio::task::spawn_blocking(move || {
-            local_dto::with_lib(&st2, l2.id, |lib| local_dto::view_kinds(lib))
+            local_dto::with_lib(&st2, l2.id, local_dto::view_kinds)
         })
         .await
         .ok()
@@ -949,6 +967,7 @@ pub async fn detail(st: &State, gid: Gid, token: Option<&str>) -> Option<Value> 
         let (st2, rw2, id) = (st.clone(), rw.clone(), m.id.clone());
         let d = tokio::task::spawn_blocking(move || {
             let h = hub(&st2);
+            local_dto::probe_ahead(&st2, l.id, &id);
             local_dto::with_lib(&st2, l.id, |lib| {
                 let cx = local_dto::Ctx {
                     ids: &st2.ids,
@@ -1000,6 +1019,8 @@ async fn items_list(St(st): St<State>, headers: HeaderMap, uri: Uri) -> Response
         fetch: (w.limit != Some(0)).then(|| w.fetch()),
         forced: &[],
         local: local_filter(&st, &q),
+        // The local library is not capped at `MAX_OVERFETCH` like a server: it hands over what the window reaches.
+        top: Some((sort.clone(), w.start + w.size())),
     };
     let c = collect(&st, &sp).await;
     let mut v = page(&st, c, &Order::Sort(sort.clone()), w, tok.as_deref());
@@ -1124,6 +1145,9 @@ async fn latest(St(st): St<State>, headers: HeaderMap, uri: Uri) -> Response {
         }
         f
     });
+    let sort = Sort::of(&Query::parse(Some(
+        "SortBy=DateCreated&SortOrder=Descending",
+    )));
     let c = collect(
         &st,
         &Spec {
@@ -1132,12 +1156,10 @@ async fn latest(St(st): St<State>, headers: HeaderMap, uri: Uri) -> Response {
             fetch: Some(n),
             forced: &[],
             local,
+            top: Some((sort.clone(), n)),
         },
     )
     .await;
-    let sort = Sort::of(&Query::parse(Some(
-        "SortBy=DateCreated&SortOrder=Descending",
-    )));
     let w = Window {
         start: 0,
         limit: Some(n),
@@ -1158,6 +1180,7 @@ async fn resume(St(st): St<State>, headers: HeaderMap, uri: Uri) -> Response {
             fetch: Some(n),
             forced: &[("fields", &fields_of(&q))],
             local: None,
+            top: None,
         },
     )
     .await;
@@ -1243,6 +1266,7 @@ async fn next_up(St(st): St<State>, headers: HeaderMap, uri: Uri) -> Response {
             fetch: Some(w.fetch()),
             forced: &[],
             local: None,
+            top: None,
         },
     )
     .await;
@@ -1286,6 +1310,7 @@ async fn suggestions(St(st): St<State>, headers: HeaderMap, uri: Uri) -> Respons
             fetch: Some(w.fetch()),
             forced: &[],
             local: None,
+            top: None,
         },
     )
     .await;
@@ -1552,10 +1577,12 @@ async fn names_value(st: &State, path: &'static str, q: &Query, tok: Option<&str
             fetch: Some(w.fetch()),
             forced: &[],
             local: None,
+            top: None,
         },
     )
     .await;
     let mut buckets: Vec<(String, Vec<Entry>)> = vec![];
+    let mut at: HashMap<String, usize> = HashMap::new();
     let mut entries = c.entries;
     entries.extend(local_name_entries(st, path, q).await);
     for e in entries {
@@ -1563,9 +1590,12 @@ async fn names_value(st: &State, path: &'static str, q: &Query, tok: Option<&str
             "name:{path}:{}",
             e.dto["Name"].as_str().unwrap_or("").to_lowercase()
         );
-        match buckets.iter_mut().find(|(bk, _)| *bk == k) {
-            Some((_, v)) => v.push(e),
-            None => buckets.push((k, vec![e])),
+        match at.get(&k) {
+            Some(&i) => buckets[i].1.push(e),
+            None => {
+                at.insert(k.clone(), buckets.len());
+                buckets.push((k, vec![e]));
+            }
         }
     }
     let sort = Sort::of(q);
@@ -1595,8 +1625,8 @@ async fn names_value(st: &State, path: &'static str, q: &Query, tok: Option<&str
 /// The item counts of a name entry (`Fields=ItemCounts`), by the type of title.
 const COUNTS: [&str; 4] = ["MovieCount", "SeriesCount", "EpisodeCount", "SongCount"];
 
-/// The titles of the local libraries a name list or filter list is about: the query's own filters, without the ones that name the entries of the list itself.
-async fn local_scope(st: &State, q: &Query, default: &[&str]) -> Vec<(LocalSrc, Vec<Value>)> {
+/// The filter of the titles a name list or filter list is about: the query's own filters, without the ones that name the entries of the list itself.
+fn scope_filter(st: &State, q: &Query, default: &[&str]) -> Option<Filter> {
     let mut iq = q.clone();
     iq.0.retain(|(k, _)| {
         ![
@@ -1608,18 +1638,72 @@ async fn local_scope(st: &State, q: &Query, default: &[&str]) -> Vec<(LocalSrc, 
         .iter()
         .any(|n| k.eq_ignore_ascii_case(n))
     });
-    let Some(mut f) = local_filter(st, &iq) else {
-        return vec![];
-    };
+    let mut f = local_filter(st, &iq)?;
     f.recursive = true;
     if f.types.is_empty() {
         f.types = default.iter().map(|t| (*t).to_string()).collect();
     }
-    local_dtos(st, &f, &Arc::new(rw(st))).await
+    Some(f)
+}
+
+/// `table` of the titles that [`scope_filter`] selects in each local library, made once for as long as the library stays as it is (`key` names the table).
+async fn local_tables<T: Send + Sync + 'static>(
+    st: &State,
+    q: &Query,
+    default: &[&str],
+    key: &'static str,
+    table: fn(&[Value]) -> T,
+) -> Vec<(LocalSrc, Arc<T>)> {
+    let Some(f) = scope_filter(st, q, default) else {
+        return vec![];
+    };
+    locals_with(st, &f, &Arc::new(rw(st)), move |lib, f, cx| {
+        local_dto::memo(
+            lib,
+            cx,
+            &format!("{key}|{f:?}"),
+            // Always kept, whatever its size: a table is made from a list that is long.
+            |_: &T| 256,
+            || table(&local_dto::query_shared(lib, f, cx)),
+        )
+    })
+    .await
+}
+
+/// `(folded name, name, how many movies, series, episodes and other titles carry it)` for every name on a set of titles, by folded name.
+type NameRows = Vec<(String, String, [u64; 4])>;
+
+fn strs(v: &Value) -> Vec<String> {
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|x| x.as_str().or(x["Name"].as_str()))
+        .map(String::from)
+        .collect()
+}
+
+fn name_rows(dtos: &[Value], names: fn(&Value) -> Vec<String>) -> NameRows {
+    let mut rows: HashMap<String, (String, [u64; 4])> = HashMap::new();
+    for d in dtos {
+        let slot = match d["Type"].as_str() {
+            Some("Movie") => 0,
+            Some("Series") => 1,
+            Some("Episode") => 2,
+            _ => 3,
+        };
+        for n in names(d) {
+            rows.entry(nocturne_local::fold(&n))
+                .or_insert_with(|| (n, [0; 4]))
+                .1[slot] += 1;
+        }
+    }
+    let mut out: NameRows = rows.into_iter().map(|(f, (n, c))| (f, n, c)).collect();
+    out.sort();
+    out
 }
 
 /// What the local libraries add to a name list (genres, studios, persons, artists, years): one entry per name on their titles, with how many of each kind carry it.
-async fn local_name_entries(st: &State, path: &str, q: &Query) -> Vec<Entry> {
+async fn local_name_entries(st: &State, path: &'static str, q: &Query) -> Vec<Entry> {
     let (prefix, kind, default): (&str, &str, &[&str]) = match path {
         "/Genres" => ("genre", "Genre", &["movie", "series"]),
         "/MusicGenres" => ("genre", "MusicGenre", &["audio"]),
@@ -1629,27 +1713,21 @@ async fn local_name_entries(st: &State, path: &str, q: &Query) -> Vec<Entry> {
         "/Years" => ("year", "Year", &["movie", "series"]),
         _ => return vec![],
     };
-    let names = |d: &Value| -> Vec<String> {
-        let strs = |v: &Value| -> Vec<String> {
-            v.as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|x| x.as_str().or(x["Name"].as_str()))
-                .map(String::from)
-                .collect()
-        };
-        match path {
-            "/Genres" | "/MusicGenres" => strs(&d["Genres"]),
-            "/Studios" => strs(&d["Studios"]),
-            "/Persons" => strs(&d["People"]),
-            "/Artists" => strs(&d["Artists"]),
-            "/Artists/AlbumArtists" => strs(&json!([d["AlbumArtist"]])),
-            _ => d["ProductionYear"]
-                .as_u64()
-                .map(|y| y.to_string())
-                .into_iter()
-                .collect(),
-        }
+    let table: fn(&[Value]) -> NameRows = match path {
+        "/Genres" | "/MusicGenres" => |d| name_rows(d, |x| strs(&x["Genres"])),
+        "/Studios" => |d| name_rows(d, |x| strs(&x["Studios"])),
+        "/Persons" => |d| name_rows(d, |x| strs(&x["People"])),
+        "/Artists" => |d| name_rows(d, |x| strs(&x["Artists"])),
+        "/Artists/AlbumArtists" => |d| name_rows(d, |x| strs(&json!([x["AlbumArtist"]]))),
+        _ => |d| {
+            name_rows(d, |x| {
+                x["ProductionYear"]
+                    .as_u64()
+                    .map(|y| y.to_string())
+                    .into_iter()
+                    .collect()
+            })
+        },
     };
     let fold = nocturne_local::fold;
     let wanted = |k: &str| q.get(k).filter(|s| !s.is_empty()).map(fold);
@@ -1661,36 +1739,23 @@ async fn local_name_entries(st: &State, path: &str, q: &Query) -> Vec<Entry> {
     );
     let server_id = rw(st).server_id;
     let mut out = vec![];
-    for (l, dtos) in local_scope(st, q, default).await {
-        let mut rows: HashMap<String, (String, [u64; 4])> = HashMap::new();
-        for d in &dtos {
-            let slot = match d["Type"].as_str() {
-                Some("Movie") => 0,
-                Some("Series") => 1,
-                Some("Episode") => 2,
-                _ => 3,
-            };
-            for n in names(d) {
-                let f = fold(&n);
-                if search.as_ref().is_some_and(|s| !f.contains(s))
-                    || starts.as_ref().is_some_and(|s| !f.starts_with(s))
-                    || from.as_ref().is_some_and(|s| f < *s)
-                    || below.as_ref().is_some_and(|s| f >= *s)
-                {
-                    continue;
-                }
-                rows.entry(f).or_insert_with(|| (n, [0; 4])).1[slot] += 1;
+    for (l, rows) in local_tables(st, q, default, path, table).await {
+        for (f, name, n) in rows.iter() {
+            if search.as_ref().is_some_and(|s| !f.contains(s))
+                || starts.as_ref().is_some_and(|s| !f.starts_with(s))
+                || from.as_ref().is_some_and(|s| f < s)
+                || below.as_ref().is_some_and(|s| f >= s)
+            {
+                continue;
             }
-        }
-        for (name, n) in rows.into_values() {
             let mut m = json!({
-                "Name": name, "SortName": fold(&name), "Id": format!("{prefix}:{}:{name}", l.id.0),
+                "Name": name, "SortName": f, "Id": format!("{prefix}:{}:{name}", l.id.0),
                 "ServerId": server_id, "Type": kind, "IsFolder": kind != "Person",
                 "LocationType": "Virtual", "ImageTags": {}, "BackdropImageTags": [],
             });
             for (k, c) in COUNTS.into_iter().zip(n) {
-                if c > 0 {
-                    m[k] = c.into();
+                if *c > 0 {
+                    m[k] = (*c).into();
                 }
             }
             out.extend(local_entry(&l, m));
@@ -1699,22 +1764,34 @@ async fn local_name_entries(st: &State, path: &str, q: &Query) -> Vec<Entry> {
     out
 }
 
+/// Genres, tags, official ratings and years of some titles, by lowercase text.
+type FilterSets = [std::collections::BTreeMap<String, Value>; 4];
+
+fn filter_sets(dtos: &[Value]) -> FilterSets {
+    let mut sets: FilterSets = Default::default();
+    for d in dtos {
+        for (i, key) in ["Genres", "Tags"].iter().enumerate() {
+            for n in d[key].as_array().into_iter().flatten() {
+                sets[i].insert(n.to_string().to_lowercase(), n.clone());
+            }
+        }
+        if let Some(r) = d["OfficialRating"].as_str() {
+            sets[2].insert(r.to_lowercase(), r.into());
+        }
+        if let Some(y) = d["ProductionYear"].as_u64() {
+            sets[3].insert(y.to_string(), y.into());
+        }
+    }
+    sets
+}
+
 /// What the local libraries add to `Items/Filters`: genres, tags, ratings and years of their titles.
 async fn local_filters(st: &State, q: &Query) -> Value {
-    let mut sets: [std::collections::BTreeMap<String, Value>; 4] = Default::default();
-    for (_, dtos) in local_scope(st, q, &["movie", "series", "audio"]).await {
-        for d in &dtos {
-            for (i, key) in ["Genres", "Tags"].iter().enumerate() {
-                for n in d[key].as_array().into_iter().flatten() {
-                    sets[i].insert(n.to_string().to_lowercase(), n.clone());
-                }
-            }
-            if let Some(r) = d["OfficialRating"].as_str() {
-                sets[2].insert(r.to_lowercase(), r.into());
-            }
-            if let Some(y) = d["ProductionYear"].as_u64() {
-                sets[3].insert(y.to_string(), y.into());
-            }
+    let mut sets: FilterSets = Default::default();
+    for (_, got) in local_tables(st, q, &["movie", "series", "audio"], "filters", filter_sets).await
+    {
+        for (all, mine) in sets.iter_mut().zip(got.iter()) {
+            all.extend(mine.iter().map(|(k, v)| (k.clone(), v.clone())));
         }
     }
     let [genres, tags, ratings, years] = sets.map(|s| Value::Array(s.into_values().collect()));
@@ -1802,6 +1879,55 @@ async fn counts(St(st): St<State>, uri: Uri) -> Response {
     json_out(&st, &json!(sum))
 }
 
+/// The local libraries' search hints for `term` (at most `cap` hits each), and whether every hit is in them.
+async fn local_hints(st: &State, term: &str, cap: usize) -> (Vec<Value>, bool) {
+    let (mut out, mut every) = (vec![], true);
+    for l in locals(st) {
+        let (st2, t, rw2, l2) = (st.clone(), term.to_string(), rw(st), l.clone());
+        let got = tokio::task::spawn_blocking(move || {
+            let h = hub(&st2);
+            local_dto::with_lib(&st2, l2.id, |lib| {
+                let cx = local_dto::Ctx {
+                    ids: &st2.ids,
+                    alias: &h.alias,
+                    server_id: &rw2.server_id,
+                    src: l2.id,
+                };
+                local_dto::search_hints(lib, &t, cap, &cx)
+            })
+        })
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+        every &= got.1;
+        for d in got.0 {
+            let Some(e) = local_entry(&l, d) else {
+                continue;
+            };
+            if let Some(v) = finish(st, singles(vec![e]), None).into_iter().next() {
+                out.push(json!({"ItemId": v["Id"], "Id": v["Id"], "Name": v["Name"], "Type": v["Type"], "MediaType": v["MediaType"],
+                    "ProductionYear": v["ProductionYear"], "RunTimeTicks": v["RunTimeTicks"], "PrimaryImageTag": v["ImageTags"]["Primary"]}));
+            }
+        }
+    }
+    (out, every)
+}
+
+/// One hint per type, name and year.
+fn unique_hints(mut hints: Vec<Value>) -> Vec<Value> {
+    let mut seen = HashSet::new();
+    hints.retain(|d| {
+        seen.insert(format!(
+            "{}|{}|{}",
+            d["Type"],
+            d["Name"].as_str().unwrap_or("").to_lowercase(),
+            d["ProductionYear"]
+        ))
+    });
+    hints
+}
+
 /// `GET /Search/Hints`.
 async fn search_hints(St(st): St<State>, uri: Uri) -> Response {
     let q = q_of(&uri);
@@ -1851,44 +1977,21 @@ async fn search_hints(St(st): St<State>, uri: Uri) -> Response {
         }
     }
     if !term.is_empty() && q.get("ParentId").is_none_or(str::is_empty) {
-        for l in locals(&st) {
-            let (st2, t, rw2, l2) = (st.clone(), term.clone(), rw(&st), l.clone());
-            let got = tokio::task::spawn_blocking(move || {
-                let h = hub(&st2);
-                local_dto::with_lib(&st2, l2.id, |lib| {
-                    let cx = local_dto::Ctx {
-                        ids: &st2.ids,
-                        alias: &h.alias,
-                        server_id: &rw2.server_id,
-                        src: l2.id,
-                    };
-                    local_dto::search_hints(lib, &t, &cx)
-                })
-            })
-            .await
-            .ok()
-            .flatten()
-            .unwrap_or_default();
-            for d in got {
-                let Some(e) = local_entry(&l, d) else {
-                    continue;
-                };
-                if let Some(v) = finish(&st, singles(vec![e]), None).into_iter().next() {
-                    hints.push(json!({"ItemId": v["Id"], "Id": v["Id"], "Name": v["Name"], "Type": v["Type"], "MediaType": v["MediaType"],
-                        "ProductionYear": v["ProductionYear"], "RunTimeTicks": v["RunTimeTicks"], "PrimaryImageTag": v["ImageTags"]["Primary"]}));
-                }
+        // Only what the page needs is made: a few times the limit first, then four times as many while duplicates (episodes of one name in many shows) leave the page short.
+        let mut cap = (limit * 4).max(40);
+        loop {
+            let (local, all) = local_hints(&st, &term, cap).await;
+            let mut both = hints.clone();
+            both.extend(local);
+            both = unique_hints(both);
+            if both.len() >= limit || all {
+                hints = both;
+                break;
             }
+            cap = cap.saturating_mul(4);
         }
     }
-    let mut seen = HashSet::new();
-    hints.retain(|d| {
-        seen.insert(format!(
-            "{}|{}|{}",
-            d["Type"],
-            d["Name"].as_str().unwrap_or("").to_lowercase(),
-            d["ProductionYear"]
-        ))
-    });
+    hints = unique_hints(hints);
     hints.truncate(limit);
     let n = hints.len();
     json_out(&st, &json!({"SearchHints": hints, "TotalRecordCount": n}))

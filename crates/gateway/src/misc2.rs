@@ -105,7 +105,7 @@ where
                 server_id: &server_id,
                 src,
             };
-            f(&*lib, &id, &cx)
+            f(lib, &id, &cx)
         })
     })
     .await

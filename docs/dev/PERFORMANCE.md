@@ -79,3 +79,60 @@ Dashboard numbers for 20,000 titles, from the measured payload and the card mark
 - **The walk is one thread**, on purpose: one folder at a time is the access pattern a spinning disk likes. A bounded pool (at most 4) would help network shares and SSDs; it is not worth the seek storm on an HDD.
 - **Memory of the library**: about 4 KB per file with the index in memory (584 MiB for 152,000 files, 788 MiB for the server test with both libraries and the database). Each item keeps its own copy of the root path and of the show name; sharing them (`Arc<str>`) would roughly halve it and changes the public `Item`.
 - **Race of the scan's title cache**: `Have` loads the titles once; a title added by a request while the scan runs is not seen by it (before, every folder read the titles again). The title would be added twice only if the same folder is matched by a request and found by the scan within one scan; the "already monitored" check of the request path still stops the second add by that route.
+
+## The gateway on the same library
+
+The gateway serves the local library to Jellyfin clients (`crates/gateway`). Its benchmark, `crates/gateway/tests/scale.rs`, builds the fixture above with an `.nfo` per title (genres, a studio, cast), scans it, records some progress (60 films in progress, the first two episodes of 150 shows watched) and starts a real gateway on a loopback port. It then makes each call once, and then five (or `NOCTURNE_SCALE_ROUNDS`) rounds of all of them, with one client and with eight at once (each client waits 110 ms between calls, because the gateway itself refuses an address more than 100 calls a second), and prints p50 and p95 per call. After that it adds 50 films with another process and times the first and the second call after the library changed.
+
+```sh
+export NOCTURNE_TEST_TMP=$HOME/nocturne-ci/gw-scale NOCTURNE_SCALE=full   # a directory of your own: another run may delete a shared one
+mkdir -p $NOCTURNE_TEST_TMP
+cargo test -p nocturne-gateway --release --test scale big_gateway -- --ignored --nocapture
+```
+
+Numbers: `server2`, release profile, the 152,000-file fixture (8,000 films, 1,500 shows), the same run before and after (the "before" is `main` at 560b4a0, five rounds; the "after" eight rounds). p50 / p95 in milliseconds. With one client the p95 of a call is its first build after the library opened (the call that makes what the following ones reuse), so look at the p50 there; with eight clients every call but the first one of each kind is a steady-state one.
+
+| Call | 1 client before | 1 client after | 8 clients before | 8 clients after |
+|---|---|---|---|---|
+| `/Items` films page 1 (100) | 366 / 367 | 2.7 / 5.6 | 1,927 / 3,018 | 3.1 / 3.6 |
+| `/Items` films page 40 (offset 4,000) | 366 / 368 | 23 / 35 | 2,165 / 2,945 | 29 / 35 |
+| `/Items` films by year | 381 / 410 | 3.0 / 7.8 | 2,202 / 2,926 | 3.1 / 3.5 |
+| `/Items` films of one genre | 362 / 366 | 2.7 / 130 | 1,834 / 2,860 | 3.4 / 4.1 |
+| `/Items` shows page 1 | 39 / 39 | 2.4 / 26 | 1,687 / 2,748 | 2.8 / 3.2 |
+| `/Shows/{id}/Seasons` | 0.9 / 1.0 | 0.8 / 1.0 | 1,683 / 2,322 | 0.8 / 0.9 |
+| `/Shows/{id}/Episodes` | 4.1 / 5.3 | 3.8 / 4.2 | 1,377 / 2,110 | 3.8 / 4.8 |
+| `/Items/Latest` | 815 / 815 | 1.2 / 170 | 2,336 / 2,946 | 1.1 / 1.3 |
+| `/Genres` | 394 / 394 | 0.7 / 265 | 2,023 / 3,147 | 0.7 / 0.9 |
+| `/Persons` (100) | 405 / 431 | 6.1 / 20 | 2,011 / 2,668 | 5.2 / 6.3 |
+| `/Studios` | 395 / 414 | 3.8 / 8.4 | 1,991 / 3,140 | 3.6 / 3.9 |
+| `/Years` | 393 / 394 | 1.0 / 6.9 | 1,787 / 2,562 | 1.2 / 1.4 |
+| `/Items/Filters` | 360 / 376 | 0.5 / 0.7 | 1,895 / 2,547 | 0.4 / 0.6 |
+| `/UserItems/Resume` | 167 / 168 | 1.2 / 1.5 | 1,921 / 2,907 | 1.2 / 1.5 |
+| `/Shows/NextUp` | 344 / 347 | 0.9 / 1.1 | 2,006 / 2,792 | 0.9 / 1.1 |
+| `/Search/Hints` ("silent", see below) | 316 / 333 | 104 / 147 | 1,991 / 3,130 | 114 / 140 |
+| image of a film without a picture (placeholder) | 0.6 / 0.6 | 0.6 / 0.8 | 3,119 / 4,129 | 0.5 / 0.7 |
+| image of a show without a picture (placeholder) | 226 / 230 | 0.5 / 0.8 | 2,855 / 3,827 | 0.5 / 0.7 |
+
+Before, every call that touched the whole library took 0.2 to 0.8 s, and one library was read by one request at a time, so eight clients waited for each other: the 1 to 3 s above. The ids the gateway hands out did not grow between the first pass and the later ones (7,634 to 7,651 in every run, before and after). Peak resident memory of the whole run (the library, the scan and the gateway in one process): 1,900 MiB before, 1,476 MiB after (the old code built every view of the library per request, the new keeps small tables).
+
+The first call after the library changed (50 films added by a scan, the gateway reopens the index): before 833 ms and 280 ms for the second (films), 480 ms and 40 ms (shows); after 1,274 ms and 1.9 ms, 551 ms and 2.2 ms. The first is slower by the kept tables that the next questions need (0.2 s for the order of all titles and their search text, on top of 0.6 to 0.8 s that reading the index takes), the second is what every call after it costs.
+
+### What was slow and what changed
+
+- **Every list was built from scratch.** A films page made the item of every film (JSON with some 40 fields, 8,000 of them), filtered and sorted all of them, and took the 100 it showed; the name lists (`/Genres`, `/Persons`, `/Studios`, `/Years`, `Items/Filters`) did the same over every film and show and then counted names in the JSON. Latest, Next Up and Resume walked every episode (144,000) for the watched marks. A poster request for a show asked for the whole list of shows.
+- **`nocturne-local` keeps what it derives** (`crates/local/src/cache.rs`, `Library::generation`): the order of every title (by name, by date added) as positions in the index with the search text of each, the series and season tables, the library list, when each show's episodes were added, the cast photos. All of it is dropped when the generation moves, and it moves in `derive` (every change of the index, the overrides, a probe) and in `save_online` (the one function every writer of online details ends in), so a scan, a rename, an override or new online details show in the next call, never an old answer. A resume point does not change a view: `Library::state_generation` moves for that, and Continue watching reads the state map and a title's versions, not all titles. No `View` is kept: a call builds the views of what it returns.
+- **The gateway keeps the lists it built** (`local_dto.rs`, `memo`): the DTOs of a list, the order of a list by a sort, the name tables and the filter sets, for as long as the library, its watched state and the id aliases stay as they are (the three of them are in the key), at most two minutes (so that ids are registered again now and then), two seconds when a picture was still waiting for its blur hash, at most 40,000 DTOs and 24 lists in all (about 200 MiB at worst; a list shorter than 256 is cheap and not kept). Next Up is kept the same way.
+- **A page asks only for what it shows.** `GET /Items` and `Latest` ask the local library for the first `StartIndex + Limit` of the list in the order of the request (the sort is by the kept order), not all of it, and for the number of items in all (the total count stays exact). A server is asked for the same, capped at 2,000; the local library is not capped, so a deep page works. The one difference: `TotalRecordCount` subtracts the items merged away among those the answer saw, and it now sees only the first part of the local list, so two local titles that share a provider id and are not both in it are counted twice (the servers' lists have always worked that way).
+- **Several clients read one library at once** (`RwLock`; only a resume point or a watched mark takes it alone), a library is opened by one request while the others wait, and the probe a detail page makes of a file (ffprobe, seconds) runs before the library is locked. A file ffprobe cannot read is not asked again until it changes (it was started again by every call).
+- **Search** (`search_n`) runs over one text of all titles and stops at the number it needs. A hint answer asks for four times the limit and again for four times more while the duplicates (the same name, type and year, such as an episode "Chapter 1" in every show) leave the page short, so it is exact. A term that matches thousands of duplicates still makes up to some 800 items (the "silent" row above: 3,500 episodes of 37 shows named "Chapter n"); a name and year known before the item is made would avoid that.
+- **Names and sorting.** The name lists group names with a map (they searched a list for each of them, quadratic in the number of names), and a sort makes each sort key of an item once instead of at every comparison.
+- **Bounded memory.** The id map keeps at most 400,000 ids: when more, those seen on an earlier day go, the least recently seen first; one seen today never goes. The id aliases (in memory only) are forgotten above 200,000, the blur hashes above 100,000, the picture owners by name above 20,000.
+
+### Open
+
+- A deep page costs the offset: page 40 (4,000 films) is 23 to 29 ms, as it clones, sorts and groups the first 4,100 items. A page that is not the first would need the same order kept for the whole merged list.
+- `GET /Items` with a filter nobody asked for before (a genre, a year) builds the whole list once (130 to 230 ms for 8,000 films); the next ask is fast.
+- A rescan makes the first call after it 0.8 to 1.3 s (reading a 70 MiB index and the tables above). Reading the index into the old library while it answers, then swapping, would hide it.
+- Every progress report of a playing client rewrites `state.json` whole and moves the state generation, so the lists that carry the watched state are built again after each report. Neither is measured here.
+- Guards in the ordinary gate: `crates/local/tests/cache.rs` (the kept answers equal a freshly opened library and the long way round after a rescan that adds, removes or renames, an override, online details and a resume point; a repeated question does not walk the library), `crates/local/tests/scale.rs` (the first question and a search against two sizes), `a_kept_list_is_built_once_and_follows_the_state` in `local_dto.rs`, `a_small_library_is_served_and_changes_show_up` in `crates/gateway/tests/scale.rs` (search stops at its limit, Next Up and Resume follow a watched mark, a rescan, a rename and an override show in the next answer), and `too_many_ids_drop_the_least_recently_seen_but_never_todays` in `idmap.rs`.
+

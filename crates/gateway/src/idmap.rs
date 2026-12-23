@@ -15,6 +15,8 @@ use std::sync::Mutex;
 const DOMAIN: &[u8] = b"nocturne-gw-v1";
 const VERSION: u32 = 1;
 const KEEP_DAYS: u64 = 90;
+/// More ids than this are not kept: the least recently seen go first (never one seen today, a client may hold it). A 20,000-title library with its seasons and episodes makes some 200,000.
+const MAX_ENTRIES: usize = if cfg!(test) { 1_000 } else { 400_000 };
 
 /// A gateway id. `Display` is the 32-character lowercase undashed form clients get; `Gid::parse` takes that and the dashed form in any case.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -237,6 +239,19 @@ impl IdMap {
         let before = i.map.len();
         i.map
             .retain(|_, (_, seen)| t.saturating_sub(*seen) <= KEEP_DAYS);
+        if i.map.len() > MAX_ENTRIES {
+            let mut old: Vec<(u64, Gid)> = i
+                .map
+                .iter()
+                .filter(|(_, (_, seen))| *seen < t)
+                .map(|(g, (_, seen))| (*seen, *g))
+                .collect();
+            old.sort_unstable();
+            let over = i.map.len() - MAX_ENTRIES;
+            for (_, g) in old.into_iter().take(over) {
+                i.map.remove(&g);
+            }
+        }
         let gone = i.map.len() != before;
         i.dirty |= gone;
         gone
@@ -390,6 +405,30 @@ mod tests {
         let h = m.register_single("s", "2");
         assert!(m.prune());
         assert!(m.resolve(g).is_none() && m.resolve(h).is_some());
+    }
+
+    #[test]
+    fn too_many_ids_drop_the_least_recently_seen_but_never_todays() {
+        let m = IdMap::in_memory();
+        for n in 0..MAX_ENTRIES + 10 {
+            m.register_single("s", &n.to_string());
+        }
+        // Today's are all kept, however many.
+        assert!(!m.prune());
+        assert_eq!(m.len(), MAX_ENTRIES + 10);
+        // Yesterday's make room, the oldest first.
+        let (old, older) = (
+            Gid::of(&key_single("s", "0")),
+            Gid::of(&key_single("s", "1")),
+        );
+        {
+            let mut i = m.inner.lock().unwrap();
+            i.map.get_mut(&old).unwrap().1 = today() - 3;
+            i.map.get_mut(&older).unwrap().1 = today() - 5;
+        }
+        assert!(m.prune());
+        assert!(m.resolve(old).is_none() && m.resolve(older).is_none());
+        assert_eq!(m.len(), MAX_ENTRIES + 8);
     }
 
     #[test]

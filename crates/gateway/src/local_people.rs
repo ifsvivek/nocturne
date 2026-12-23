@@ -8,6 +8,7 @@ use std::f32::consts::PI;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{SyncSender, sync_channel};
 use std::sync::{LazyLock, Mutex, OnceLock};
 use std::time::SystemTime;
@@ -103,17 +104,14 @@ pub fn photo(
     if let Some(p) = photos.lock().unwrap().get(name) {
         return p.clone();
     }
-    let of = |m: Option<&Meta>| {
-        m?.cast
-            .iter()
-            .find(|p| p.name == name)
-            .and_then(|p| p.image.clone())
-    };
-    let found = [nocturne_local::Kind::Movie, nocturne_local::Kind::Episode]
-        .iter()
-        .find_map(|k| lib.items(*k).iter().find_map(|v| of(lib.nfo(v.id))))
-        .or_else(|| lib.series().iter().find_map(|s| of(s.meta.as_ref())));
-    photos.lock().unwrap().insert(name.into(), found.clone());
+    // One table of every name's picture, made once per library, instead of a search of every film and episode per name.
+    let found = lib.cast_photos().get(name).cloned();
+    let mut known = photos.lock().unwrap();
+    // A name comes from a client: the memory of the ones asked for is bounded.
+    if known.len() >= 20_000 {
+        known.clear();
+    }
+    known.insert(name.into(), found.clone());
     found
 }
 
@@ -206,7 +204,12 @@ fn queue() -> &'static SyncSender<PathBuf> {
             for p in rx {
                 let s = stamp(&p);
                 let h = pixels(&p).map(|px| encode(&px, SIDE, SIDE));
-                blurs().lock().unwrap().insert(p, Blur::Done(s, h));
+                let mut done = blurs().lock().unwrap();
+                done.insert(p, Blur::Done(s, h));
+                // ponytail: the hashes of a very large library are forgotten (and made again when asked for) rather than kept without end.
+                if done.len() > 100_000 {
+                    done.retain(|_, b| matches!(b, Blur::Queued));
+                }
             }
         });
         tx
@@ -219,14 +222,25 @@ pub fn blurhash(p: &Path, check: bool) -> Option<String> {
     crate::transcode::tools()?;
     let mut m = blurs().lock().unwrap();
     match m.get(p) {
-        Some(Blur::Queued) => return None,
+        Some(Blur::Queued) => {
+            WAITING.fetch_add(1, Ordering::Relaxed);
+            return None;
+        }
         Some(Blur::Done(s, h)) if !check || *s == stamp(p) => return h.clone(),
         _ => {}
     }
+    WAITING.fetch_add(1, Ordering::Relaxed);
     if queue().try_send(p.to_path_buf()).is_ok() {
         m.insert(p.to_path_buf(), Blur::Queued);
     }
     None
+}
+
+static WAITING: AtomicU64 = AtomicU64::new(0);
+
+/// How often an answer went without a hash because it was not made yet. A list built while this moves will have more to say a moment later, so it is not kept long.
+pub fn blurs_waiting() -> u64 {
+    WAITING.load(Ordering::Relaxed)
 }
 
 /// Adds `ImageBlurHashes` (`{type: {tag: hash}}`) for the pictures whose hash is known.

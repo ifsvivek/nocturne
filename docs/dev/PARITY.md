@@ -208,7 +208,7 @@ Left open:
 
 Measured 2026-12-23 on the generated scale fixture (152,000 files: 8,000 films, 1,500 shows of 8 seasons of 12 episodes; release build, `server2`; method and the rest in [PERFORMANCE.md](PERFORMANCE.md)). The local crate and the server were fixed; the hot spots below are in the gateway and the app's source, which were not touched.
 
-Cost of one call of each library query after the fixes (every one of them builds the views of the whole library, so a handler that calls one per item, per season or per show multiplies it):
+Cost of one call of each library query when it was measured (every one of them built the views of the whole library, so a handler that called one per item, per season or per show multiplied it; the first four are now made once per change of the library, see below):
 
 | Call | One call | Called per |
 |---|---|---|
@@ -220,12 +220,5 @@ Cost of one call of each library query after the fixes (every one of them builds
 | `Library::season_poster(show, season)` | read through the same map, cheap now | cheap now |
 | `Library::series_nfo(show)` / `season_nfo(show, season)` | read through the same map, cheap now | cheap now |
 
-Hot spots by file (suggested fix after each):
-
-- `crates/core/src/local.rs:520`, `:524`: a series lookup by id is `lib.series().into_iter().find(...)` followed by `lib.seasons(show)`: two library passes for one series. Fix: a `Library::series_of(show)` that builds one series from its own episodes, and `seasons` from that.
-- `crates/core/src/local.rs:124`, `:493`, `:509`, `:613-616`, `:747-752` and `crates/gateway/src/local_dto.rs:1196-1204`, `:1430`: `episodes(show, season)`, `seasons(show)` and `season_poster(show, n)` per season or per request were a full library pass each (0.18 s, a show of 8 seasons cost 1.5 to 3 s). They now read the files of one show through a map that `Library` builds on the first per-show question after a change, so these callers are cheap without a change; nothing to do there.
-- `crates/core/src/local.rs:537`: `recently_added(usize::MAX)` sorts and builds every view for a "latest" list that shows 20. Fix: `recently_added(n)` already truncates; ask for `n`, not for everything.
-- `crates/gateway/src/local_dto.rs:1196-1204`: `lib.episodes(show, n)` once per season while listing a series' episodes; `:1430`: `season_poster` once per season; `:82` and `:437`: `lib.series()` per request. Fix as above, and keep the `season_rows` map (one pass per list) that `local_dto.rs:36` already builds for the season lists.
-- `crates/gateway/src/local_people.rs:115`: `lib.series().iter().find_map(...)` per person lookup. Fix: look the series up by its show folder, not through the full list.
-- There is no generation counter in `nocturne-local`, `nocturne-core::local`, the gateway or the server (`generation` in the code is the REST API generation only). A cache of the views behind one (rebuilt when the index, the overrides or the online store change, not on every request) would make all of these O(1); the library has the pieces (`derive()` is the one place that runs after every change to the items) but the online store and the overrides also change what a view shows, so each of their writers would have to bump the counter. Not done here.
-- The gateway's own tests (`a_list_does_not_walk_the_library_per_item`, 10,000 episodes) count walks, which is right; add the same counter to a season list and a person lookup.
+Fixed (see [PERFORMANCE.md](PERFORMANCE.md), "The gateway on the same library", for the numbers before and after): `Library` has a generation (`Library::generation`, moved by `derive` and `save_online`) and keeps the series and season tables, the order of the titles with their search text, the libraries and the cast photos behind it; `series()`, `search`, `recently_added`, `items(kind)`, `libraries()` and `continue_watching` no longer pass over every file; the gateway keeps the DTOs of a list, the name tables and Next Up while the library, its watched state and the id aliases stay as they are, asks the library for the first part of a list in the order of the request, answers a person lookup from one table, and reads a library from several requests at once. Still the app's (`crates/core/src/local.rs`, not touched): `lib.series().into_iter().find(...)` per series lookup (cheap now, it copies the table) and `recently_added(usize::MAX)` for a "latest" list that shows 20 (it filters before it truncates, so `n` is not enough there).
+- The gateway's guards are `a_list_does_not_walk_the_library_per_item` (10,000 episodes), `a_kept_list_is_built_once_and_follows_the_state` and the tests of `crates/local/tests/cache.rs`, which count walks.
