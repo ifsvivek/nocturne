@@ -1,0 +1,173 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package io.github.ifsvivek.nocturne
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.autofill.ContentType
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentType
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
+import io.github.ifsvivek.nocturne.core.Client
+import io.github.ifsvivek.nocturne.core.Found
+import io.github.ifsvivek.nocturne.core.HttpError
+import io.github.ifsvivek.nocturne.core.PublicInfo
+import io.github.ifsvivek.nocturne.core.QuickConnect
+import io.github.ifsvivek.nocturne.core.discover
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** Adding a server: its address first, then an account on it. */
+@Composable
+fun SignIn(vm: Model, first: Boolean) {
+    var server by remember { mutableStateOf<Pair<Client, PublicInfo>?>(null) }
+    BackHandler(server != null) { server = null }
+    Box(Modifier.fillMaxSize().safeDrawingPadding().imePadding(), Alignment.Center) {
+        Column(
+            Modifier.widthIn(max = 460.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp),
+            Arrangement.spacedBy(16.dp), if (first) Alignment.CenterHorizontally else Alignment.Start,
+        ) {
+            if (first) {
+                Mark(64.dp)
+                Text("NOCTURNE", color = LocalLook.current.text, style = Type.hero)
+            }
+            val s = server
+            if (s == null) Address(vm) { server = it } else Credentials(vm, s.first, s.second)
+        }
+    }
+}
+
+@Composable
+private fun Address(vm: Model, found: (Pair<Client, PublicInfo>) -> Unit) {
+    val scope = rememberCoroutineScope()
+    var text by rememberSaveable { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var near by remember { mutableStateOf(emptyList<Found>()) }
+    LaunchedEffect(Unit) { near = withContext(Dispatchers.IO) { discover() } }
+    fun go(address: String) {
+        if (busy || address.isBlank()) return
+        busy = true
+        error = null
+        scope.launch {
+            val r = Client.probe(address, vm.device)
+            busy = false
+            if (r != null) found(r) else error = "No server found"
+        }
+    }
+    for (f in near) Btn(f.address.substringAfter("://"), Icons.Library, Modifier.fillMaxWidth().then(if (f === near[0]) Modifier.startFocus() else Modifier)) { go(f.address) }
+    Field(text, { text = it }, "Server address", "192.168.1.10", Modifier.testTag("address"), KeyboardType.Uri, ImeAction.Go) { go(text) }
+    error?.let { Line(it, color = LocalLook.current.danger) }
+    Btn(if (busy) "Connecting…" else "Connect", primary = true, modifier = Modifier.testTag("connect").startFocus()) { go(text) }
+}
+
+@Composable
+private fun Credentials(vm: Model, c: Client, info: PublicInfo) {
+    val look = LocalLook.current
+    val scope = rememberCoroutineScope()
+    var name by rememberSaveable { mutableStateOf("") }
+    var pass by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var code by remember { mutableStateOf<QuickConnect?>(null) }
+    var round by remember { mutableStateOf(0) }
+
+    LaunchedEffect(c, round) {
+        // A code lives for some minutes; an expired one (404) is replaced by a new one.
+        while (true) {
+            try {
+                val q = c.quickConnectStart()
+                code = q
+                while (true) {
+                    delay(2_500)
+                    val now = c.quickConnectState(q.secret)
+                    if (now.approved) {
+                        vm.signedIn(c, info, c.quickConnectLogin(q.secret))
+                        return@LaunchedEffect
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                code = null
+                if (e is HttpError && e.code != 404) return@LaunchedEffect
+                delay(3_000)
+            }
+        }
+    }
+    fun go() {
+        if (busy || name.isBlank()) return
+        busy = true
+        error = null
+        scope.launch {
+            try {
+                vm.signedIn(c, info, c.login(name.trim(), pass))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = explain(e)
+            }
+            busy = false
+        }
+    }
+    code?.let {
+        Line("Quick Connect code", align = TextAlign.Center)
+        Text(it.code, Modifier.testTag("code"), look.accentText, style = Type.hero.copy(letterSpacing = 0.12.em, fontSize = 40.sp))
+    }
+    Field(name, { name = it }, "User name", "", Modifier.testTag("user").semantics { contentType = ContentType.Username }, KeyboardType.Text, ImeAction.Next)
+    Field(pass, { pass = it }, "Password", "", Modifier.testTag("pass").semantics { contentType = ContentType.Password }, KeyboardType.Password, ImeAction.Go) { go() }
+    error?.let { Line(it, color = look.danger) }
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Btn(if (busy) "Signing in…" else "Sign in", primary = true, modifier = Modifier.testTag("signin")) { go() }
+    }
+    if (LocalTv.current) {
+        // Something has to hold the focus, and it must not be a text field: that would open the keyboard over the code.
+        Btn("New code", modifier = Modifier.startFocus()) { round++ }
+    }
+}
+
+@Composable
+fun Field(value: String, set: (String) -> Unit, label: String, hint: String, modifier: Modifier = Modifier, type: KeyboardType = KeyboardType.Text, action: ImeAction = ImeAction.Done, go: (() -> Unit)? = null) {
+    OutlinedTextField(
+        value, set, modifier.fillMaxWidth(), label = { Text(label) }, placeholder = { Text(hint) }, singleLine = true, shape = ControlShape, textStyle = Type.body,
+        visualTransformation = if (type == KeyboardType.Password) PasswordVisualTransformation() else VisualTransformation.None,
+        keyboardOptions = KeyboardOptions(KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = type, imeAction = action),
+        keyboardActions = KeyboardActions(onGo = { go?.invoke() }, onSearch = { go?.invoke() }, onDone = { go?.invoke() }),
+    )
+}

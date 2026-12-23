@@ -1,0 +1,30 @@
+name: Android
+
+# Builds the debug APK and runs the JVM tests. Never signs or publishes anything; the emulator tests run on the build server (docs/ANDROID.md).
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    # The runner image has JDK 21 and the Android SDK.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      ANDROID_USER_HOME: ${{ github.workspace }}/../android-user
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Generated files are current
+        run: python3 android/scripts/gen-tokens.py --check && python3 android/scripts/gen-icons.py --check
+      - name: Build and test
+        working-directory: android
+        run: |
+          mkdir -p "$ANDROID_USER_HOME"
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          ./gradlew --no-daemon --console=plain :core:test :app:testDebugUnitTest :app:assembleDebug

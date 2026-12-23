@@ -96,9 +96,12 @@ Direction (maintainer, 2026-12): NOCTURNE is a media server that Jellyfin's own 
 - **Transcoding of any kind, including hardware transcoding.** Direct play only.
 - **The server on Windows and macOS.** Only the Linux server is built; the Windows and macOS previews are the app.
 
-## Next: Android (phone and TV)
+## Next: Android
 
-An official NOCTURNE app for Android phones and tablets and for Android TV, requested by the maintainer (2026-12-23). It is a client of a NOCTURNE server (and of Jellyfin servers) through the same Jellyfin-compatible gateway the desktop app uses, with the same brand (red on black, Mode / Accent / Glass choices), direct play only, the requests page, live refresh and SyncPlay. Open questions to settle first: native Kotlin with Compose for TV and Compose for phones, or a shared Kotlin Multiplatform core; ExoPlayer/Media3 as the player (direct play of what the device can decode, subtitles as external files); distribution (F-Droid and a signed APK on the releases page before any store); remote-control support (D-pad focus model for TV). Until it ships, the official Jellyfin Android and Android TV apps work against the gateway ([COMPATIBILITY.md](COMPATIBILITY.md)).
+One app for phones, tablets and Android TV against a NOCTURNE server, in `android/` ([ANDROID.md](ANDROID.md)). The first version browses, searches and plays directly, keeps marks and positions, and signs in with Quick Connect. It is not published yet.
+
+- Milestone 2: requests from the app, and watch together (SyncPlay).
+- Then: scrub previews, music, picture-in-picture and casting.
 
 ## Then: add-ons
 
@@ -182,3 +185,9 @@ Nothing is dropped for good. Earlier decisions to revisit when users ask for the
 ## Upstream reports
 
 A review of the Jellyfin ecosystem (server, web and other official clients: issues, pull requests, API changes) found no critical problems in NOCTURNE; the items above come from it. Anything that belongs upstream is prepared as a draft and written up by hand by a person before it is sent; nothing is filed automatically.
+
+## Deferred after 2.0
+
+- Retire the app-side gateway helper (Settings > Gateway, `core/gateway.rs`, the standalone `nocturne-gateway` binary) and the hand-written fallback pages (`NOCTURNE_ENGINE_UI=0`): the server contains the gateway module, but the panel also edits the server's `[gateway]` section, its QR code and devices, so those controls move first.
+- Picture routes carry no account, so a tag-blocked title's poster is still served to someone who knows its id (ids are not guessable); give image routes an account check.
+- Cold scan of a huge new library reads every new file once to hash it: make hashing lazy or a background step.
