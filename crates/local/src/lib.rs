@@ -1032,7 +1032,11 @@ impl Library {
         }
         let mut out: Vec<(Series, Vec<(View, &Item)>)> = groups
             .into_values()
-            .map(|eps| {
+            .map(|mut eps| {
+                // A show is named, and takes its ids, from its first episode (then by path), not from whichever folder was visited first.
+                eps.sort_by(|a, b| {
+                    (a.0.season, a.0.episode, &a.1.path).cmp(&(b.0.season, b.0.episode, &b.1.path))
+                });
                 let info = eps
                     .iter()
                     .find_map(|(_, it)| self.show_at(naming::show_dir(&it.path)?));

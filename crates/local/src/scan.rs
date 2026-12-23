@@ -514,6 +514,9 @@ fn walk(
                     }
                 }
             }
+            // Name order, not the order the file system lists a folder in (hash order on ext4, name order on APFS): the index and what is
+            // grouped from it come out the same on every platform.
+            entries.sort_by_key(|e| e.file_name());
             let name_of = |e: &fs::DirEntry| e.file_name().to_string_lossy().into_owned();
             if dir != *root
                 && entries

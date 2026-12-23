@@ -202,7 +202,7 @@ const TREES: &[(&[&str], &[&str])] = &[
     (&["Movie (2019)/Movie (2019) - 1080p.mkv", "Movie (2019)/Movie (2019) - 4K.mkv", "Movie (2019)/movie.nfo=<movie><title>Real Name</title></movie>"], &["M Real Name (2019) [4K, 1080p]"]),
     (&["Show/Show - S01E01 - 720p.mkv", "Show/Show - S01E01 - 1080p.mkv", "Show/Show - S01E02.mkv"], &["S Show: S01E01[1080p, 720p] S01E02"]),
     (&["Show/Season 1/Show - S01E01.mkv", "Other Copy/Show - S01E01 [2160p].mkv"], &["S Show: S01E01[2160p, -]"]),
-    (&["Show/Show - S01E01-E02.mkv", "Show/Show - S01E01.mkv"], &["S Show: S01E01 S01E01-E02"]),
+    (&["Show/Show - S01E01-E02.mkv", "Show/Show - S01E01.mkv"], &["S Show: S01E01-E02 S01E01"]),
     // --- parts
     (&["Movie (2019) - part1.mkv", "Movie (2019) - part2.mkv"], &["M Movie (2019) x2"]),
     (&["Movie (2019)/Movie (2019) cd1.avi", "Movie (2019)/Movie (2019) cd2.avi", "Movie (2019)/Movie (2019) cd3.avi"], &["M Movie (2019) x3"]),
@@ -385,12 +385,7 @@ fn trees() {
         .filter_map(|(files, want)| {
             let (_t, lib) = library(files);
             let got = summary(&lib);
-            // The folder `Show (2019)` and a loose `Show` are one show; which of the two spellings names it depends on the order the
-            // file system lists the folders in (hash order on ext4, name order on APFS): either is right.
-            let either =
-                *want == ["S Show (2019): S01E01 S01E02"] && got == ["S Show: S01E01 S01E02"];
-            (got != *want && !either)
-                .then(|| format!("{files:#?}\n   want {want:?}\n   got  {got:?}"))
+            (got != *want).then(|| format!("{files:#?}\n   want {want:?}\n   got  {got:?}"))
         })
         .collect();
     assert!(bad.is_empty(), "{} wrong:\n{}", bad.len(), bad.join("\n"));
