@@ -4,6 +4,8 @@ Changes to `nocturne-server`, released under tags `server-vX.Y.Z`. The desktop a
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-23
+
 ### Changed
 - Gateway: a large local library (20,000 titles, 150,000 files) answers in milliseconds, with eight clients at once: Movies and Shows pages, Latest, Genres, Persons, Studios, Years, Filters, Continue watching, Next Up and search no longer build every title's item for each request. The lists are kept while the library, the watched state and the id aliases stay as they are and the page asks only for the part it shows (the total count stays exact); search stops at the limit; several clients read one library at once, and a detail page's file probe runs outside the library's lock (a file ffprobe cannot read is not asked again until it changes). The id map keeps at most 400,000 ids (the least recently seen go first, never one handed out today).
 - Library manager: scans of a big library (20,000 titles, 150,000 files) no longer slow down with every title. Titles are matched through maps, one scan loads the titles once, a new title no longer rereads every title and unit, sizes come from the index instead of the disk, and a rescan that finds nothing new leaves the index alone. A title's units are read without parsing every unit, so its page opens in milliseconds. ffprobe runs after the scan, in the background, one file at a time, and never holds the library; the next change check applies what it learned (the quality from the picture height).

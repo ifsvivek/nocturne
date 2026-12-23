@@ -4,6 +4,8 @@ All notable changes to the desktop app (`nocturne`, tags `app-vX.Y.Z`) are docum
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-23
+
 ### Breaking in 2.0
 - Custom themes, the theme Studio, the themes gallery, custom CSS and per-server looks (Jellyfin layout mode, a server's branding CSS) are removed. The app has one built-in look: Settings > Appearance picks System, Light or Dark, one of eight accent colours and the glass effect on or off. Themes you saved or imported before are not used any more; the accent and glass choices are kept in `settings.toml`.
 - Playback is direct play only: there is no transcoding, no quality menu and no burned-in subtitles, in the app and in the server's gateway. A file a device cannot decode does not play, and the player says so. ffmpeg is used only for thumbnails and previews, stream details and subtitle conversion.

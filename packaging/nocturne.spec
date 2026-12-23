@@ -4,7 +4,7 @@
 %global __os_install_post %{nil}
 
 Name:           nocturne
-Version:        %{?pkgver}%{!?pkgver:0.7.8}
+Version:        %{?pkgver}%{!?pkgver:2.0.0}
 Release:        1%{?dist}
 Summary:        Native media center for local folders, Jellyfin and NOCTURNE servers
 License:        GPL-3.0-or-later

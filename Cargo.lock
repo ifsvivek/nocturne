@@ -3837,7 +3837,7 @@ dependencies = [
 
 [[package]]
 name = "nocturne-app"
-version = "0.7.8"
+version = "2.0.0"
 dependencies = [
  "gilrs",
  "iced",
@@ -3866,7 +3866,7 @@ dependencies = [
 
 [[package]]
 name = "nocturne-arr"
-version = "0.7.8"
+version = "2.0.0"
 dependencies = [
  "reqwest",
  "serde",
@@ -3877,7 +3877,7 @@ dependencies = [
 
 [[package]]
 name = "nocturne-arr-types"
-version = "0.7.8"
+version = "2.0.0"
 dependencies = [
  "serde",
  "thiserror 2.0.21",
@@ -3885,7 +3885,7 @@ dependencies = [
 
 [[package]]
 name = "nocturne-core"
-version = "0.7.8"
+version = "2.0.0"
 dependencies = [
  "aws-lc-rs",
  "base64 0.23.1",
@@ -3914,7 +3914,7 @@ dependencies = [
 
 [[package]]
 name = "nocturne-gateway"
-version = "0.7.8"
+version = "2.0.0"
 dependencies = [
  "argon2",
  "axum",
@@ -3946,7 +3946,7 @@ dependencies = [
 
 [[package]]
 name = "nocturne-indexer"
-version = "0.7.8"
+version = "2.0.0"
 dependencies = [
  "base64 0.23.1",
  "regex",
@@ -3960,7 +3960,7 @@ dependencies = [
 
 [[package]]
 name = "nocturne-jellyfin"
-version = "0.7.8"
+version = "2.0.0"
 dependencies = [
  "reqwest",
  "serde",
@@ -3971,7 +3971,7 @@ dependencies = [
 
 [[package]]
 name = "nocturne-jellyfin-admin"
-version = "0.7.8"
+version = "2.0.0"
 dependencies = [
  "base64 0.23.1",
  "nocturne-jellyfin",
@@ -3984,7 +3984,7 @@ dependencies = [
 
 [[package]]
 name = "nocturne-jellyfin-user"
-version = "0.7.8"
+version = "2.0.0"
 dependencies = [
  "base64 0.23.1",
  "futures-util",
@@ -4000,7 +4000,7 @@ dependencies = [
 
 [[package]]
 name = "nocturne-local"
-version = "0.7.8"
+version = "2.0.0"
 dependencies = [
  "regex",
  "serde",
@@ -4011,7 +4011,7 @@ dependencies = [
 
 [[package]]
 name = "nocturne-player"
-version = "0.7.8"
+version = "2.0.0"
 dependencies = [
  "libloading 0.9.1",
  "nocturne-jellyfin",
@@ -4027,7 +4027,7 @@ dependencies = [
 
 [[package]]
 name = "nocturne-seerr"
-version = "0.7.8"
+version = "2.0.0"
 dependencies = [
  "nocturne-jellyfin-admin",
  "reqwest",
@@ -4039,7 +4039,7 @@ dependencies = [
 
 [[package]]
 name = "nocturne-server"
-version = "0.8.2"
+version = "1.0.0"
 dependencies = [
  "argon2",
  "axum",
@@ -4076,7 +4076,7 @@ dependencies = [
 
 [[package]]
 name = "nocturne-session"
-version = "0.7.8"
+version = "2.0.0"
 dependencies = [
  "keyring",
  "nocturne-jellyfin-user",
@@ -4088,7 +4088,7 @@ dependencies = [
 
 [[package]]
 name = "nocturne-storage"
-version = "0.7.8"
+version = "2.0.0"
 dependencies = [
  "libc",
  "reqwest",
@@ -4099,14 +4099,14 @@ dependencies = [
 
 [[package]]
 name = "nocturne-style"
-version = "0.7.8"
+version = "2.0.0"
 dependencies = [
  "taffy",
 ]
 
 [[package]]
 name = "nocturne-torrent"
-version = "0.7.8"
+version = "2.0.0"
 dependencies = [
  "bytes",
  "chrono",
