@@ -22,11 +22,11 @@ The QA pass before the first signed release, 0.2.0 (version codes 30 to 34). It 
 | A. Client (JVM) | 37 | 0 | |
 | B. Phone, `PhoneTest` | 37 | 0 | tablet and 1 GB deferred |
 | B. Television, `TvTest` | 13 | 0 | |
-| B. End-to-end tests of the debug build | 8 on the phone, 6 on the television | 0 | 2 are for touch only |
+| B. End-to-end tests, debug build and minified `releaseTest` build | 8 on the phone, 6 on the television, each | 0 | 2 are for touch only |
 | C. Robustness | all rows below | 0 | |
 | D. Package | all rows below | 0 | the maintainer's signature |
 
-The counts of A, B and D are from the final app code. In C, the final code had one more storm of 20,000 events on the phone; the other storms and the measurements ran on builds of the same day, before the player learnt to survive a lost decoder.
+The app code is that of commit `1d66a6e`; later commits change tests, scripts and documents only, and the five release files stayed the same byte for byte. A, B, D and the television's storms and measurements ran on that code. The phone's measurements ran on the build before it, which lacked only the recovery from a lost decoder and two changes without effect; repeating them was cut for time.
 
 ### A. The client against the server's answers (JVM)
 
@@ -115,13 +115,13 @@ Looked at by eye, from the screenshots of the runs: dark, light, following the s
 
 | Test | phone | tv | Notes |
 |---|---|---|---|
-| Monkey, 3 seeds of 20,000 events, 50 ms apart | pass | pass | debug build with StrictMode; no crash, no hang. On the television mostly directions and OK |
-| Monkey with system keys, 20,000 events | pass | pass | the same |
-| StrictMode | none on the final code | 8 or 9 per storm | on the television all are Android's own `SurfaceControl` finalizers. An earlier phone storm had 13 in the log of the whole device, some in obfuscated code that is not the app's; they were not traced to a process and did not come back |
-| Cold start of the release, 10 times | median 244 ms, p95 1,017 ms | median 268 ms, p95 297 ms | `am start -W`; two of the ten on the phone took about a second on a busy build server |
-| 40 more detail pages opened and closed | 67.5 to 68.4 MB | 52.3 to 51.9 MB | PSS after 5 and after 45 pages; one activity throughout |
-| 12 more films opened and closed | 85.1 to 86.6 MB | 99.7 to 88.4 MB | PSS after 3 and after 15 films |
-| 5 minutes of playing | 71.8 to 59.1 MB | 60.2 to 57.0 MB | PSS at the start and at the end |
+| Monkey, 3 seeds of 20,000 events, 50 ms apart | one seed on the final code, all three on an earlier build: pass | three seeds on the final code: pass | debug build with StrictMode; no crash, no hang. On the television directions, OK and Back |
+| Monkey with system keys, 20,000 events | pass on an earlier build | pass on an earlier build | on the final code: not completed (cut for time) |
+| StrictMode | none on the final code | 3 on the final code | the television's are close-guard findings with no line of the app in them. An earlier phone storm had 13 in the log of the whole device, some in obfuscated code that is not the app's; they were not traced to a process and did not come back |
+| Cold start of the release, 10 times | median 244 ms, p95 1,017 ms | median 274 ms, p95 374 ms | `am start -W`; two of the ten on the phone took about a second on a busy build server |
+| 40 more detail pages opened and closed | 67.5, 65.4, 68.4 MB | 56.7, 62.0, 63.5 MB | PSS after 5, 25 and 45 pages; one activity throughout |
+| 12 more films opened and closed | 85.1 to 86.6 MB | 105.7 to 94.5 MB | PSS after 3 and after 15 films |
+| 5 minutes of playing | 71.8 to 59.1 MB | 64.6 to 62.4 MB | PSS at the start and at the end |
 | Skipped frames | at most 119 | at most 51 | software rendering, so no measure for a real device |
 | In the background | no requests, no socket, no wake lock | same code | `g1_quietInTheBackground` |
 
@@ -189,6 +189,8 @@ High: loses data or access, or a main flow does not work. Medium: a flow works b
 
 A tablet and a phone with 1 GB of memory: not run (deferred by the maintainer). Before that decision seven playback tests had run with 1 GB: all passed on an earlier build; on the final one six passed and `e2` failed on a race in the test, which is corrected but was not repeated with 1 GB.
 
+On the final code, cut for time: the storm with system keys, two of the three phone storms, and the phone's measurements. The changed `.github/workflows/android.yml` has not run on GitHub; its commands were run by hand.
+
 Real phones, tablets and televisions; arm64-v8a and armeabi-v7a builds (inspected only); hardware decoders, 4K, HDR, Dolby and DTS passthrough; Bluetooth and CEC remotes and the key codes of real sets; Chromecast; headphone and call interruptions; discovery of servers on a real network (the JVM test covers the messages); public https with a trusted certificate from a device (the JVM test covers it); an Android TV launcher showing the banner (its presence in the package is checked); the maintainer's signature and an update from one signed version to the next; battery use over hours.
 
 ## How to repeat it
@@ -209,6 +211,6 @@ scripts/android-qa.sh up phone; scripts/android-qa.sh monkey <apk> 1 2 3; script
 - `android/qa` is an app of its own with the tests in it. It runs in another process than the app, so it can end the app, watch it from outside and drive the minified release APK, whatever key signed it.
 - `scripts/android-qa-proxy.py` stands between the app and the server and plays a network or a server that fails: down, slow, cut off, 401, 429, 500, 503, a web page instead of an answer, a self-signed certificate. It also notes the tokens the app uses, and each run then looks for them and for the passwords in the device's log and in the app's files.
 - `scripts/android-qa-media.sh` makes the test films. A second server has a library of 1,300 films.
-- The emulator itself crashed twice on the build server (a segmentation fault of qemu, unrelated to the app). The scripts say "THE EMULATOR IS GONE"; repeat the run.
+- The emulator itself crashed three times on the build server (a segmentation fault of qemu, unrelated to the app). The scripts say "THE EMULATOR IS GONE"; repeat the run.
 - `c9_theDecoderDies` needs `adb root` first, which the phone's image allows and the television's does not.
 - Logs and screenshots stay in `~/nocturne-android/qa/out` on the build server; none are committed.
