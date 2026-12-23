@@ -4,6 +4,8 @@ Changes to `nocturne-server`, released under tags `server-vX.Y.Z`. The desktop a
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-23
+
 ### Added
 - "Mark as already on my device": a unit can be flagged `owned_elsewhere` (`PUT /library/titles/{id}/units/{unit}/owned`, bulk `PUT /library/titles/{id}/owned` with `owned`, `units`, `season`). It is never searched or grabbed, is not counted as missing, needs no monitoring, skips the calendar and the Missing shelf, and the flag clears by itself when a file for it appears in the library folder. The title page shows "12 on disk, 8 on another device, 5 missing" and per-season buttons.
 - `POST /library/titles/{id}/rescan` (forced scan of the title's library) and a Rescan button on the title page, a "Rescan <library>" entry per library in the Library menu, with a result line ("3 files gone, 2 found").
