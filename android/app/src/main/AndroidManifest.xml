@@ -30,5 +30,7 @@
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- Lets adb install start-up profiles; the app installs its own without it, so nothing but the launcher's activity is open to others. -->
+        <receiver android:name="androidx.profileinstaller.ProfileInstallReceiver" tools:node="remove" />
     </application>
 </manifest>

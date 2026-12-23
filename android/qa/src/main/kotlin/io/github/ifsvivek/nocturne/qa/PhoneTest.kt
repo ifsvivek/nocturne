@@ -82,8 +82,16 @@ class PhoneTest : Qa() {
 
     @Test
     fun a4_quickConnect() {
+        board("restart") // forgets the codes of the tests before; three may be open
         fresh()
         toServer(proxy)
+        until(20_000, "no code") { look(tag("code")) != null }
+        val code = look(tag("code"))!!.text
+        // Left and opened again it is the same code.
+        d.pressBack()
+        find(tag("address"))
+        tap(tag("connect"))
+        until(20_000, "another code") { look(tag("code"))!!.text == code }
         approve()
         find(tag("home"), 20_000)
     }
@@ -215,6 +223,8 @@ class PhoneTest : Qa() {
         for (i in 0..3) if (look(By.textContains("Behind the Lamp")) == null) page.scroll(Direction.DOWN, 0.4f)
         find(By.textContains("Behind the Lamp"))
         shot("specials")
+        val chips = find(By.text("Specials")).visibleBounds
+        d.swipe(d.displayWidth * 9 / 10, chips.centerY(), d.displayWidth / 10, chips.centerY(), 20)
         tap(By.textStartsWith("Season 3"))
         for (i in 0..3) if (look(By.textContains("Ghost Light")) == null) page.scroll(Direction.DOWN, 0.4f)
         tap(By.textContains("Ghost Light"))
@@ -690,6 +700,7 @@ class PhoneTest : Qa() {
 
     private fun airplane(on: Boolean) {
         sh("cmd connectivity airplane-mode ${if (on) "enable" else "disable"}")
+        if (!on) until(60_000, "network does not come back") { mode("ok"); true }
     }
 
     @Test

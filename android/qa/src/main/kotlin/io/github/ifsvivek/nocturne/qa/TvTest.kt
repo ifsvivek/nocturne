@@ -38,6 +38,7 @@ class TvTest : Qa() {
 
     @Test
     fun a1_quickConnectAndTheCode() {
+        board("restart") // forgets the codes of the tests before; three may be open
         fresh()
         hasFocus("address page")
         shot("address")

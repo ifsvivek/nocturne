@@ -2,6 +2,8 @@
 package io.github.ifsvivek.nocturne
 
 import android.app.Application
+import android.net.ConnectivityManager
+import android.net.Network
 import android.os.Build
 import android.os.Bundle
 import android.os.StrictMode
@@ -27,6 +29,7 @@ import io.github.ifsvivek.nocturne.core.Device
 import io.github.ifsvivek.nocturne.core.HttpError
 import io.github.ifsvivek.nocturne.core.Item
 import io.github.ifsvivek.nocturne.core.PublicInfo
+import io.github.ifsvivek.nocturne.core.QuickConnect
 import io.github.ifsvivek.nocturne.core.lenientJson
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -53,12 +56,26 @@ class NocturneApp : Application(), SingletonImageLoader.Factory {
 
     override fun onCreate() {
         super.onCreate()
+        watchNetwork()
         // Debug builds write what blocks the main thread or leaks to the log (scripts/android-qa.sh reads it); the release has none of this.
         if (BuildConfig.DEBUG) {
             StrictMode.setThreadPolicy(StrictMode.ThreadPolicy.Builder().detectAll().penaltyLog().build())
             StrictMode.setVmPolicy(StrictMode.VmPolicy.Builder().detectActivityLeaks().detectLeakedClosableObjects().detectLeakedRegistrationObjects().detectFileUriExposure().penaltyLog().build())
         }
     }
+
+    /** Told on the main thread when there is a network again. */
+    var onNetwork: () -> Unit = {}
+
+    /** A connection of the network that was lost looks open and would only fail when its time is out, half a minute later. */
+    private fun watchNetwork() = getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            Client.sharedHttp.connectionPool.evictAll()
+            scope.launch(Dispatchers.Main) { onNetwork() }
+        }
+
+        override fun onLost(network: Network) = Client.sharedHttp.connectionPool.evictAll()
+    })
 
     /** The signed-in account's HTTP client, so that pictures carry its token. */
     @Volatile
@@ -112,6 +129,8 @@ class Model(app: Application, private val kept: SavedStateHandle) : AndroidViewM
     /** The address of the account the server signed out, offered for the next sign-in. */
     var lost = ""
         private set
+    /** The open Quick Connect code of a server, by its address. */
+    var quick: Pair<String, QuickConnect>? = null
     /** The app is on screen. */
     var shown = false
         private set
@@ -127,9 +146,12 @@ class Model(app: Application, private val kept: SavedStateHandle) : AndroidViewM
     val device get() = Device(saved?.device ?: "", Build.MODEL ?: "Android", BuildConfig.VERSION_NAME)
     val settings get() = saved?.settings ?: Settings()
 
+    /** A page without an answer, or with an old one, is waiting for the network. */
+    internal var waiting = false
     private var restored = kept.get<Bundle>(PAGES)?.getString(PAGES)
 
     init {
+        nocturne.onNetwork = { if (waiting && shown) refresh() }
         kept.setSavedStateProvider(PAGES) {
             // The player needs little of its item, and the state has to stay small.
             fun Item.small() = copy(people = emptyList(), chapters = emptyList(), sources = emptyList(), overview = null)
@@ -321,7 +343,10 @@ class Model(app: Application, private val kept: SavedStateHandle) : AndroidViewM
         })
     }
 
-    override fun onCleared() = hangUp()
+    override fun onCleared() {
+        nocturne.onNetwork = {}
+        hangUp()
+    }
 }
 
 private const val PAGES = "pages"
@@ -348,12 +373,16 @@ fun <T : Any> load(vm: Model, key: String, more: Any? = null, block: suspend (Cl
             val v = block(c)
             vm.cache[key] = v
             vm.offline = false
+            vm.waiting = false
             Load(v, null)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             if (e is HttpError && e.code == 401) vm.expired(c)
-            else if (e !is HttpError && state.data != null) vm.offline = true
+            else if (e !is HttpError) {
+                vm.waiting = true
+                if (state.data != null) vm.offline = true
+            }
             Load(state.data, explain(e))
         }
     }

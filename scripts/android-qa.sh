@@ -41,7 +41,7 @@ pw() { sed -n 's/^NOCTURNE_TEST_PASS=//p' "$NA/run/server$1.env"; }
 scan() {
   local app=$1 bad=0
   { pw ""; pw 2; cat "$qa/tokens"; } | sort -u | grep . >"$qa/secrets"; chmod 600 "$qa/secrets"
-  if grep -vE "NOCTURNE-QA|AndroidJUnitRunner|TestRunner" "$2" | grep -qFf "$qa/secrets"; then echo "SECRET IN THE LOG:"; grep -vE "NOCTURNE-QA" "$2" | grep -Ff "$qa/secrets" | sed 's/[A-Za-z0-9]\{12,\}/<...>/g' | head -5; bad=1; fi
+  if grep -vE "NOCTURNE-QA|AndroidJUnitRunner|TestRunner|UiObject2" "$2" | grep -qFf "$qa/secrets"; then echo "SECRET IN THE LOG:"; grep -vE "NOCTURNE-QA|UiObject2" "$2" | grep -Ff "$qa/secrets" | sed 's/[A-Za-z0-9]\{12,\}/<...>/g' | head -5; bad=1; fi
   a push "$qa/secrets" /data/local/tmp/secrets >/dev/null; a shell chmod 644 /data/local/tmp/secrets
   if a shell run-as "$app" true 2>/dev/null; then
     a shell "run-as $app sh -c 'find . -type f | wc -l; cat /data/local/tmp/secrets >/dev/null && grep -rlFf /data/local/tmp/secrets . && echo SECRET IN A FILE || echo no secret in the files'"

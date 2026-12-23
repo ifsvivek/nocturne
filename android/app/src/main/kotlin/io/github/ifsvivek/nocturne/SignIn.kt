@@ -20,6 +20,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -59,6 +60,8 @@ import java.io.IOException
 @Composable
 fun SignIn(vm: Model, first: Boolean) {
     var server by remember { mutableStateOf<Pair<Client, PublicInfo>?>(null) }
+    // Kept here, so that Back from the account form finds the address as it was typed.
+    val address = rememberSaveable { mutableStateOf(if (first) vm.lost else "") }
     BackHandler(server != null) { server = null }
     Box(Modifier.fillMaxSize().safeDrawingPadding().imePadding(), Alignment.Center) {
         Column(
@@ -70,15 +73,15 @@ fun SignIn(vm: Model, first: Boolean) {
                 Text("NOCTURNE", color = LocalLook.current.text, style = Type.hero)
             }
             val s = server
-            if (s == null) Address(vm, first) { server = it } else Credentials(vm, s.first, s.second)
+            if (s == null) Address(vm, first, address) { server = it } else Credentials(vm, s.first, s.second)
         }
     }
 }
 
 @Composable
-private fun Address(vm: Model, first: Boolean, found: (Pair<Client, PublicInfo>) -> Unit) {
+private fun Address(vm: Model, first: Boolean, typed: MutableState<String>, found: (Pair<Client, PublicInfo>) -> Unit) {
     val scope = rememberCoroutineScope()
-    var text by rememberSaveable { mutableStateOf(if (first) vm.lost else "") }
+    var text by typed
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var near by remember { mutableStateOf(emptyList<Found>()) }
@@ -119,17 +122,20 @@ private fun Credentials(vm: Model, c: Client, info: PublicInfo) {
         // A code lives for some minutes; an expired one (404) is replaced by a new one.
         while (true) {
             try {
-                // The server keeps three open codes at most: asked for one more, the last one goes on counting.
-                val q = try {
+                // The server keeps three open codes at most, for everybody: this form opened again shows the one it has, and when there is none to be had the last one goes on counting.
+                val had = vm.quick?.takeIf { it.first == c.base }?.second
+                val q = if (had != null && round == 0) had else try {
                     c.quickConnectStart()
                 } catch (e: HttpError) {
-                    code?.takeIf { e.code == 429 } ?: throw e
+                    had?.takeIf { e.code == 429 } ?: throw e
                 }
+                vm.quick = c.base to q
                 code = q
                 while (true) {
                     delay(2_500)
                     val now = c.quickConnectState(q.secret)
                     if (now.approved) {
+                        vm.quick = null
                         vm.signedIn(c, info, c.quickConnectLogin(q.secret))
                         return@LaunchedEffect
                     }
@@ -138,6 +144,7 @@ private fun Credentials(vm: Model, c: Client, info: PublicInfo) {
                 throw e
             } catch (e: Exception) {
                 code = null
+                if (e is HttpError && e.code == 404) vm.quick = null
                 // Switched off on this server; anything else passes.
                 if (e is HttpError && e.code in 400..403) return@LaunchedEffect
                 delay((e as? HttpError)?.retryAfter?.let { it * 1_000L } ?: 3_000)

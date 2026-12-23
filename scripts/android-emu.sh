@@ -32,6 +32,8 @@ case "${1:-}" in
     timeout 300 bash -c 'until [ "$(adb shell getprop sys.boot_completed </dev/null 2>/dev/null | tr -d "\r")" = 1 ]; do sleep 2; done' || { tail -20 "$NA/run/emulator.log" >&2; stop; exit 1; }
     for s in window_animation_scale transition_animation_scale animator_duration_scale; do adb shell settings put global $s 0 </dev/null; done
     adb shell settings put secure immersive_mode_confirmations confirmed </dev/null
+    # A notice of the system over the page would take the taps.
+    adb shell settings put global heads_up_notifications_enabled 0 </dev/null
     adb shell input keyevent 82 </dev/null
     echo "$2 is up"
     ;;

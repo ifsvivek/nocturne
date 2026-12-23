@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import io.github.ifsvivek.nocturne.core.Item
 import io.github.ifsvivek.nocturne.core.MediaSource
 import io.github.ifsvivek.nocturne.core.TICKS_PER_MS
+import io.github.ifsvivek.nocturne.core.episodesOf
 import io.github.ifsvivek.nocturne.core.formatRuntime
 import io.github.ifsvivek.nocturne.core.formatTime
 import io.github.ifsvivek.nocturne.core.resumeMs
@@ -83,17 +84,17 @@ fun DetailScreen(vm: Model, id: String) = Loaded(vm, load(vm, "item/$id") { it.i
                 }
             }
             if (series) {
-                val now = season ?: upNext?.seasonId ?: seasons.firstOrNull()?.id
+                val now = seasons.firstOrNull { it.id == season } ?: seasons.firstOrNull { it.index == upNext?.parentIndex } ?: seasons.firstOrNull()
                 item(key = "seasons") {
                     if (seasons.size > 1) {
                         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = pagePad, vertical = 4.dp), Arrangement.spacedBy(8.dp)) {
-                            for (s in seasons) Chip(s.name, s.id == now) { season = s.id }
+                            for (s in seasons) Chip(s.name, s === now) { season = s.id }
                         }
                     } else {
                         RailTitle("Episodes")
                     }
                 }
-                val shown = episodes.filter { now == null || it.seasonId == now }
+                val shown = episodesOf(now, episodes)
                 if (tv) item(key = "episodes") { Shelf(null, shown, Item::id) { e -> WideCard(vm, e, Modifier.width(wideWidth), "${e.index ?: ""}  ${e.name}".trim()) } }
                 else items(shown, key = { it.id }) { EpisodeRow(vm, it) }
             }
