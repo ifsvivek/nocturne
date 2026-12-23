@@ -1,5 +1,5 @@
 <script>
-  import { DIRECT, VERSION, shipped, serverShipped } from "#lib/site.js";
+  import { DIRECT, V2, VERSION, shipped, serverShipped } from "#lib/site.js";
   // From docs/ROADMAP.md and FEATURES.md: what 0.5.x does not do, and where it is still rough. Revisit at every release.
   const missing = [
     shipped("0.6.0")
@@ -25,7 +25,11 @@
     "Servers other than Jellyfin",
     "Book reading and audiobook playback",
     "Admin: HTTPS and proxy editing, access schedules",
-    "Live TV, DVR, DLNA, casting and gapless music (planned for a later release)",
+    ...(V2 ? [
+      "Live TV and DVR, DLNA, being a cast target and Jellyfin plugins: not planned for these versions",
+      "Gapless music",
+      "On Android: requests and watch together (SyncPlay) in the app, scrub previews, music and photos, picture-in-picture, casting and several servers in one Home",
+    ] : ["Live TV, DVR, DLNA, casting and gapless music (planned for a later release)"]),
   ];
   // 0.5.2 rows replace the 0.5 ones they outdate only once VERSION reaches 0.5.2.
   const rough = [
@@ -51,13 +55,14 @@
     ] : []),
     ...(serverShipped("0.8.0") ? [
       ...(DIRECT ? [] : ["Dolby Vision profile 5 files are converted as if they were HDR10, so their colours come out wrong."]),
-      "The official phone apps were tried through the Jellyfin web client they load, in a browser, not yet on every phone and TV.",
+      V2 ? "The official Jellyfin phone and TV apps were targeted from their public behaviour and the Jellyfin web client they load was replayed in a browser. No native app has been run against the server on a real phone or TV. 11 of the 184 operations real clients use are not served." : "The official phone apps were tried through the Jellyfin web client they load, in a browser, not yet on every phone and TV.",
       "Pictures are public by id, as on a Jellyfin server, and search hints and Next Up of a user with an age limit are not filtered yet.",
     ] : []),
     "Couch mode has not been tried with a real gamepad or on a TV. Remote control was tried through the server, not yet from a phone app.",
     "The .deb and .rpm install from the apt and dnf repositories in clean containers, not yet on a full desktop install. On Ubuntu 24.04, video plays in an external mpv window.",
     "Copies without an IMDb, TMDB or TVDB id are not merged, so the same film can show twice rather than one being hidden by mistake.",
-    "The local index is held in memory, which is fine for tens of thousands of files. Larger libraries are untested.",
+    V2 ? "The local index is held in memory, about 4 KB a file: 584 MiB for 152,000 files. That size was measured with empty test files on a fast disk; a spinning disk or a network share was not." : "The local index is held in memory, which is fine for tens of thousands of files. Larger libraries are untested.",
+    ...(V2 ? ["The Android app was tried on emulators for phone and television, not yet on many real devices."] : []),
     "Screen readers get little from the interface yet.",
     "The photo viewer and music have only been tried on a generated demo library.",
   ];

@@ -1,5 +1,5 @@
 <script>
-  import { RELEASED, REPO, UI } from "#lib/site.js";
+  import { RELEASED, REPO, UI, V2 } from "#lib/site.js";
   // End credits: role on the left of the gutter, name on the right.
   const credits = [
     ["Media server", "Jellyfin", "https://jellyfin.org"],
@@ -35,6 +35,7 @@
         <a class="text-ink-2 no-underline hover:text-accent-ink" href="{REPO}/tree/main/docs" rel="noopener">Documentation</a>
       {/if}
       <a class="text-ink-2 no-underline hover:text-accent-ink" href="/features">Features</a>
+      {#if V2}<a class="text-ink-2 no-underline hover:text-accent-ink" href="/features#android">Android</a>{/if}
       <a class="text-ink-2 no-underline hover:text-accent-ink" href="/#faq">FAQ</a>
       <a class="text-ink-2 no-underline hover:text-accent-ink" href="/features#limits">Limitations</a>
       <a class="text-ink-2 no-underline hover:text-accent-ink" href="/privacy">Privacy</a>

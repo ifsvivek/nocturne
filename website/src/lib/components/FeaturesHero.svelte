@@ -1,5 +1,5 @@
 <script>
-  import { UI, shot } from "#lib/site.js";
+  import { UI, V2, shot } from "#lib/site.js";
   import Next from "./Next.svelte";
   const s = shot("app-player");
 </script>
@@ -18,7 +18,7 @@
     </div>
   </div>
   <div class="wrap fade-in py-[clamp(20px,4vh,40px)]">
-    <p class="m-0 max-w-[60ch] text-ink-2">A native media center for Linux. Local folders and Jellyfin servers in one cinematic library, read-only until you allow it. <Next /></p>
+    <p class="m-0 max-w-[60ch] text-ink-2">{V2 ? "A native media center for Linux, the server behind it and an app for Android. Local folders and servers in one cinematic library, read-only until you allow it." : "A native media center for Linux. Local folders and Jellyfin servers in one cinematic library, read-only until you allow it."} <Next /></p>
   </div>
 </section>
 
@@ -31,5 +31,6 @@
     <li><span class="role">Drawn by</span><span class="name">{UI[0].split(",")[0]}</span></li>
     <li><span class="role">Played by</span><span class="name">libmpv</span></li>
     <li><span class="role">Made for</span><span class="name">Linux</span></li>
+    {#if V2}<li><span class="role">And</span><span class="name">Android</span></li>{/if}
   </ul>
 </section>

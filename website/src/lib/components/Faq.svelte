@@ -1,6 +1,6 @@
 <script>
   import Next from "./Next.svelte";
-  import { DIRECT, shipped, serverShipped } from "#lib/site.js";
+  import { DIRECT, V2, shipped, serverShipped } from "#lib/site.js";
   // 0.5.2 answers replace the 0.5 ones only once VERSION reaches 0.5.2 (no mark ahead of time).
   const v052 = shipped("0.5.2");
   const v060 = shipped("0.6.0");
@@ -18,7 +18,7 @@
     ["What if the same film is on two sources?", "It shows once. Copies are merged only when they share an IMDb, TMDB or TVDB id, and the others are listed as alternate sources on the detail page. Titles that merely look alike stay separate.", "0.3.0"],
     ["Does it change my files?", "Never. Local folders are read in place: nothing is renamed, moved, modified or deleted. The index, resume points and your edits live in NOCTURNE's own data folder.", "0.3.0"],
     ["Is this an official Jellyfin app?", "No. NOCTURNE is an independent, unofficial project. It is not affiliated with, endorsed by or sponsored by the Jellyfin project, and uses the name only to say which server it works with."],
-    ["Which systems does it run on?", "Linux: signed repositories for Arch, Debian 13 and Ubuntu 24.04 or newer, and Fedora, and a tarball. Windows (x64) and macOS (Apple Silicon) have preview builds on the GitHub release, unsigned, tried on a real PC and Mac, " + (v052 ? "with video inside the app window in the Windows preview and in mpv's own window in the macOS preview" : "with video in mpv's own window") + "; there is an experimental AppImage on the GitHub release, and " + flatpak + ". Linux needs a Wayland session: X11 sessions are not supported.", "0.4.0"],
+    ["Which systems does it run on?", "Linux: signed repositories for Arch, Debian 13 and Ubuntu 24.04 or newer, and Fedora, and a tarball. Windows (x64) and macOS (Apple Silicon) have preview builds on the GitHub release, unsigned, tried on a real PC and Mac, " + (v052 ? "with video inside the app window in the Windows preview and in mpv's own window in the macOS preview" : "with video in mpv's own window") + "; there is an experimental AppImage on the GitHub release, and " + flatpak + ". Linux needs a Wayland session: X11 sessions are not supported." + (V2 ? " The server runs on Linux. For Android phones, tablets and Android TV there is a separate app, for Android 8.0 and later." : ""), "0.4.0"],
     ["What needs permission to change my servers?", "Playback progress sync, watched and favourite flags, your own password, your home sections on a server and every admin action. All of them sit behind one setting, Allow NOCTURNE to change data on the server, which is off by default."],
     ["Where are my credentials stored?", "Server sign-in tokens go into the system keyring (Secret Service), never into a file. Settings and remembered servers (URLs only) are plain files under your config directory. Without a running Secret Service, NOCTURNE cannot remember a sign-in."],
     ["Does it send data anywhere?", "Only to the servers you add and to the online services you turn on (details, subtitles, Trakt)" + (v052 ? ", in version 0.7.8 and older the addresses a theme you added loads its files from" : "") + ", plus one daily request to this site asking for the newest version, which Settings, Updates turns off. There is no telemetry, usage statistics or crash reporting.", "0.4.0"],
@@ -49,6 +49,13 @@
     ] : []),
     ...(v076 && !s080 ? [
       ["Do the Jellyfin phone apps work without a Jellyfin server?", "Yes, once the server has the Jellyfin web client, which the phone apps load from the address they are given. Install your distribution's jellyfin-web package (it is an optional dependency of nocturne-server), or press Download jellyfin-web on the dashboard's Gateway page. With a Jellyfin server among your sources, its web client is used when there is no local copy."],
+    ] : []),
+    ...(V2 ? [
+      ["Does it replace Jellyfin?", "It can, for what most households use: it scans your folders, fetches artwork, serves the Jellyfin apps and keeps users, playlists and watched state. It does not do everything Jellyfin does: no transcoding, no Live TV, no plugins, no DLNA. If you need those, keep Jellyfin and add it to NOCTURNE as a source."],
+      ["Do the official Jellyfin apps work?", "They are meant to. The server answers 173 of the 184 operations that real Jellyfin clients use, checked by a test against Jellyfin's published API, and the Jellyfin web client was replayed in a browser. No native phone or TV app has been run against it on a real device yet, so expect rough edges and tell us about them."],
+      ["Why direct play only?", "Converting video needs a lot of processor or graphics power and can lose quality. NOCTURNE sends the file as it is: nothing to tune, nothing lost. The price is that the device must decode the file. If it cannot, re-encode the file once, or watch in the desktop app."],
+      ["Is it free?", "Yes. GPL-3.0-or-later, with no account, no ads and no telemetry. The online services you may turn on (TMDB, OpenSubtitles) use your own keys."],
+      ["Is there an Android app?", "Yes. One APK for phones, tablets and Android TV, for a NOCTURNE server. It is a first release, tried on emulators and not yet on many real devices. Requests, watch together, scrub previews, music, picture-in-picture and casting come later. Download it from the Android part of the Features page; on the server, set the gateway to Home network (HTTP) so the phone can reach it."],
     ] : []),
     ["Does it work with other media servers?", "Not yet. Jellyfin is the first server type; local folders need no server at all."],
   ];
