@@ -111,6 +111,14 @@ export function toast(msg, error = false) {
   setTimeout(() => t.remove(), error ? 8000 : 4000);
 }
 
+/** One line for the summary of a finished scan: "3 files gone, 2 found". */
+export function scanResult(s) {
+  if (s.unavailable) return "The folder cannot be read (not mounted?): nothing was changed";
+  const n = (v, one, many) => (v ? `${v} ${v === 1 ? one : many}` : null);
+  const bits = [n(s.gone, "file gone", "files gone"), n(s.recorded, "found", "found"), n(s.titles_added, "new title", "new titles"), n(s.unmatched, "unmatched", "unmatched")].filter(Boolean);
+  return bits.length ? bits.join(", ") : "Nothing changed";
+}
+
 /** Run an async action from a button: disables it meanwhile, toasts errors. */
 export async function act(btn, fn, okMsg) {
   if (btn) btn.disabled = true;

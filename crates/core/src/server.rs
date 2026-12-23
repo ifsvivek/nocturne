@@ -65,6 +65,8 @@ pub struct LibraryConfig {
     pub subtitle_languages: Vec<String>,
     /// The most subtitles the job downloads in one day (the provider's own quota is small).
     pub subtitles_per_day: u32,
+    /// Master switch of automatic and manual searching: off, the jobs `rss_sync`, `missing_search` and `upgrade_search` never run, a new request is not approved by itself and the title's Search button refuses ("Downloads are off"). `auto_approve` is left as the user set it, so turning this on restores the old behaviour. The dashboard's "Find and download media" switch sets this together with `[downloads] enabled`.
+    pub auto_search: bool,
 }
 
 impl Default for LibraryConfig {
@@ -81,6 +83,7 @@ impl Default for LibraryConfig {
             auto_subtitles: false,
             subtitle_languages: vec!["en".into()],
             subtitles_per_day: 20,
+            auto_search: true,
         }
     }
 }
@@ -502,6 +505,9 @@ pub struct Unit {
     pub air_date: Option<String>,
     pub ids: Ids,
     pub monitored: bool,
+    /// The user has this unit on another device ("Mark as already on my device"): it is never searched, grabbed or counted as missing. Cleared when a file for it shows up in the library folder. Stays before `file`: `file` must be the last field (see `Engine::unit_counts`).
+    #[serde(default)]
+    pub owned_elsewhere: bool,
     pub file: Option<FileRecord>,
 }
 
@@ -712,8 +718,14 @@ pub struct Status {
     pub setup_needed: bool,
     pub modules: Vec<ModuleStatus>,
     pub titles: usize,
-    /// Monitored, released units without a file.
+    /// Wanted units without a file: the title and the unit are monitored, the unit is released and not marked as owned elsewhere.
     pub missing: usize,
+    /// Every unit without a file, wanted or not (what `missing` counted before 1.0.1).
+    #[serde(default)]
+    pub without_file: usize,
+    /// `[library] auto_search`: the master switch for finding media.
+    #[serde(default = "yes")]
+    pub auto_search: bool,
     pub downloading: usize,
     pub down_rate: u64,
     pub up_rate: u64,

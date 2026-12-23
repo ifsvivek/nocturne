@@ -113,6 +113,26 @@ async function subtitlesSection(view) {
     h("div.row", test, save, remove));
 }
 
+// One switch for finding and downloading media: the downloads module and the automatic search together. Requests keep their own "approve automatically" value, which counts again once it is back on.
+function findSection(view, config) {
+  const dl = config.downloads?.enabled === true;
+  const searching = config.library?.auto_search !== false;
+  const input = sw("find_media", dl && searching, null);
+  input.querySelector("input").addEventListener("change", (ev) => {
+    const on = ev.currentTarget.checked;
+    act(null, async () => {
+      const next = await get("/config");
+      next.downloads = { ...next.downloads, enabled: on };
+      next.library = { ...next.library, auto_search: on };
+      await put("/config", next);
+      view.navigate("/settings", true);
+    }, on ? "Finding and downloading media is on" : "Finding and downloading media is off");
+  });
+  return h("section.card.stack#find", h("h3", "Find and download media"), input,
+    h("p.muted", "The server stops searching indexers and downloading torrents; your files and library are never touched."),
+    dl !== searching ? h("p.note", `Half on: the torrent engine is ${dl ? "on" : "off"} and the automatic search is ${searching ? "on" : "off"}. Use the switch to set both.`) : null);
+}
+
 export async function render(view) {
   view.title("Settings");
   const [config, status] = await Promise.all([get("/config"), get("/status")]);
@@ -213,6 +233,6 @@ export async function render(view) {
   h("section.card.stack", h("h3", "Requests"), auto),
   view.savebar(save));
 
-  clear(view.body, form, await metadataSection(view), await subtitlesSection(view), accountSection(),
+  clear(view.body, findSection(view, config), form, await metadataSection(view), await subtitlesSection(view), accountSection(),
     h("p"), h("p.faint.small", `NOCTURNE server ${status.version}`));
 }

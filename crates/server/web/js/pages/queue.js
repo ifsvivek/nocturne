@@ -1,5 +1,6 @@
 import { h, clear, table, art, tabs, empty, bytes, rate, duration, act, dialog, field, toast, when } from "../ui.js";
 import { get, getOr, post, put, del, onEvent } from "../api.js";
+import { offBanner } from "../metabanner.js";
 
 const GRAB = { downloading: ["Downloading", "accent"], seeding: ["Seeding", ""], import_blocked: ["Import blocked", "warn"], failed: ["Failed", "danger"], done: ["Done", ""] };
 const TORRENT = { queued: "Queued", metadata: "Fetching metadata", checking: "Checking", downloading: "Downloading", seeding: "Seeding", paused: "Paused", error: "Error" };
@@ -34,7 +35,9 @@ export async function render(view) {
   view.title("Queue");
   let tab = "queue";
   const box = h("div");
-  view.body.append(box);
+  const note = h("div");
+  view.body.append(note, box);
+  offBanner().then((b) => b && note.append(b)).catch(() => {});
   // Rows keyed by grab id so live progress updates in place without losing focus.
   const live = new Map();
 

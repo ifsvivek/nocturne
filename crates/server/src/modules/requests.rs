@@ -55,7 +55,7 @@ pub fn status(sh: &Shared, r: &MediaRequest) -> RequestStatus {
     let today = today();
     let wanted: Vec<_> = units
         .iter()
-        .filter(|u| u.monitored && decide::released(u, &today))
+        .filter(|u| u.monitored && !u.owned_elsewhere && decide::released(u, &today))
         .collect();
     if !wanted.is_empty()
         && wanted
@@ -200,7 +200,10 @@ async fn create(
             )));
         }
     }
-    let auto = sh.cfg().requests.auto_approve || c.has(Perm::RequestsAutoApprove);
+    let cfg = sh.cfg();
+    // Nothing is approved by itself while the master switch (`[library] auto_search`) is off.
+    let auto =
+        cfg.library.auto_search && (cfg.requests.auto_approve || c.has(Perm::RequestsAutoApprove));
     if auto {
         to_title(&sh, &mut r, n.library, n.profile).await?;
     }

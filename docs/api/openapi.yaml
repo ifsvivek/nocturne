@@ -560,7 +560,7 @@ paths:
         - {name: compact, in: query, required: false, description: "Only `id`, `kind`, `name` and `year` of each title", schema: {type: boolean}}
         - {name: limit, in: query, required: false, description: One page of this many titles; every title without it, schema: {type: integer, minimum: 1}}
       responses:
-        "200": {description: "ok; `x-total-count` is how many titles matched before `offset` and `limit` cut the page", headers: {x-total-count: {schema: {type: integer}}}, content: {application/json: {schema: {type: array, items: {allOf: [{$ref: "#/components/schemas/Title"}, {type: object, properties: {units: {type: integer}, on_disk: {type: integer}}}]}}}}}
+        "200": {description: "ok; `x-total-count` is how many titles matched before `offset` and `limit` cut the page", headers: {x-total-count: {schema: {type: integer}}}, content: {application/json: {schema: {type: array, items: {allOf: [{$ref: "#/components/schemas/Title"}, {type: object, properties: {units: {type: integer}, on_disk: {type: integer}, owned: {type: integer, description: "units without a file that are marked as owned on another device"}}}]}}}}}
     post:
       x-permission: library.manage
       summary: Add a title; its units (episodes, albums, books) come from TVmaze, MusicBrainz or Open Library
@@ -615,6 +615,32 @@ paths:
       parameters: [{$ref: "#/components/parameters/Id"}]
       responses:
         "200": {description: ok}
+  /api/v1/library/titles/{id}/rescan:
+    post:
+      x-permission: library.scan
+      summary: "Scan the library the title lives in, forced (`POST /library/libraries/{id}/scan` skips a folder that looks unchanged). Returns once the scan is queued; the result (`files`, `recorded`, `gone`, `unavailable`) comes as the `scan` module event. Imported files that were deleted from disk by hand lose their record (the unit is missing again, the grab history stays, an activity line `File gone from disk: ...` is written); nothing on disk is ever touched, and nothing is judged gone while the folder cannot be read or is empty (unmounted)."
+      parameters: [{$ref: "#/components/parameters/Id"}]
+      responses:
+        "200": {description: queued}
+        "404": {description: no such title}
+  /api/v1/library/titles/{id}/owned:
+    put:
+      x-permission: library.manage
+      summary: "Bulk \"Mark as already on my device\" (`owned` true) or clear it (false). `units` empty = every unit without a file (every flagged unit when clearing), narrowed to `season` when given. A unit with a file is never flagged. A flagged unit is never searched or grabbed, is not counted as missing and needs no monitoring; the flag is cleared when a file for the unit appears in the library folder."
+      parameters: [{$ref: "#/components/parameters/Id"}]
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [owned], properties: {owned: {type: boolean}, units: {type: array, items: {type: integer}}, season: {type: integer}}}}}}
+      responses:
+        "200": {description: "ok, `changed` is how many units changed", content: {application/json: {schema: {type: object, properties: {ok: {type: boolean}, changed: {type: integer}}}}}}
+  /api/v1/library/titles/{id}/units/{unit}/owned:
+    put:
+      x-permission: library.manage
+      summary: Mark one unit as already on another device (or clear it)
+      parameters: [{$ref: "#/components/parameters/Id"}, {name: unit, in: path, required: true, schema: {type: integer}}]
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [owned], properties: {owned: {type: boolean}}}}}}
+      responses:
+        "200": {description: ok}
+        "400": {description: the unit has a file on disk}
+        "404": {description: no such title or unit}
   /api/v1/library/titles/{id}/monitor:
     put:
       x-permission: library.manage
@@ -1295,6 +1321,7 @@ components:
             auto_subtitles: {type: boolean, default: false, description: "the download_missing_subtitles job: fetch subtitles from OpenSubtitles (the user's own key and login, PUT /library/subtitles) for movies and episodes that have none in subtitle_languages; one request a second, files in the server's data folder, never next to the media"}
             subtitle_languages: {type: array, items: {type: string}, default: [en], description: "wanted languages (two or three letter codes)"}
             subtitles_per_day: {type: integer, minimum: 0, default: 20, description: "most subtitles the job downloads in one day"}
+            auto_search: {type: boolean, default: true, description: "master switch for finding media (the dashboard's \"Find and download media\" sets it together with downloads.enabled): off, the jobs rss_sync, missing_search and upgrade_search do nothing, requests are not approved by themselves (requests.auto_approve keeps its value) and POST /library/titles/{id}/search answers 400 \"Downloads are off\""}
         downloads:
           type: object
           properties:
@@ -1336,7 +1363,9 @@ components:
         setup_needed: {type: boolean}
         modules: {type: array, items: {$ref: "#/components/schemas/ModuleStatus"}}
         titles: {type: integer}
-        missing: {type: integer}
+        missing: {type: integer, description: "wanted units without a file: the title and the unit are monitored, the unit is released and not marked owned_elsewhere (before 1.0.1: every monitored unit without a file)"}
+        without_file: {type: integer, description: "every unit without a file, wanted or not"}
+        auto_search: {type: boolean, description: "[library] auto_search, the master switch for finding media (absent means true)"}
         downloading: {type: integer}
         down_rate: {type: integer}
         up_rate: {type: integer}
@@ -1484,6 +1513,7 @@ components:
         air_date: {type: [string, "null"], description: YYYY-MM-DD}
         ids: {$ref: "#/components/schemas/Ids"}
         monitored: {type: boolean}
+        owned_elsewhere: {type: boolean, default: false, description: "the user has it on another device: never searched or grabbed, not counted as missing; cleared when a file for the unit appears in the library folder"}
         file: {oneOf: [{$ref: "#/components/schemas/FileRecord"}, {type: "null"}]}
     TitleDetail:
       type: object

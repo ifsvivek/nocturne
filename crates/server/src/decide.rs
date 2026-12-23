@@ -41,9 +41,10 @@ fn below_cutoff(p: &Profile, f: &FileRecord) -> bool {
     }
 }
 
-/// The unit wants a file: monitored and released, and either without one or (upgrades on) below the cutoff.
+/// The unit wants a file: monitored and released, not marked as owned on another device, and either without a file or (upgrades on) below the cutoff.
 pub fn wants(u: &Unit, p: &Profile, today: &str) -> bool {
     u.monitored
+        && !u.owned_elsewhere
         && released(u, today)
         && match &u.file {
             None => true,
@@ -452,6 +453,7 @@ mod tests {
             air_date: Some("2020-01-01".into()),
             ids: Ids::default(),
             monitored: true,
+            owned_elsewhere: false,
             file: None,
         }
     }
@@ -502,6 +504,18 @@ mod tests {
         u.monitored = false;
         u.file = None;
         assert!(!wants(&u, &p, TODAY));
+    }
+
+    #[test]
+    fn a_unit_owned_elsewhere_is_never_wanted() {
+        let p = Profile::standard(MediaKind::Movie);
+        let mut u = unit(1, "x", None, None);
+        assert!(wants(&u, &p, TODAY));
+        u.owned_elsewhere = true;
+        assert!(
+            !wants(&u, &p, TODAY),
+            "monitored, released, no file, and still not wanted"
+        );
     }
 
     #[test]
