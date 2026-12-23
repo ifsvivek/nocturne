@@ -1,0 +1,10 @@
+{
+ "AppName": "fixtures",
+ "AppVersion": "1",
+ "Authenticated": false,
+ "Code": "123456",
+ "DateAdded": "2026-12-23T08:51:49.0000000Z",
+ "DeviceId": "fixtures",
+ "DeviceName": "x",
+ "Secret": "id-1"
+}

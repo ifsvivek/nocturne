@@ -1,0 +1,33 @@
+{
+ "Items": [
+  {
+   "BackdropImageTags": [],
+   "CanDelete": true,
+   "CanDownload": false,
+   "ChildCount": 1,
+   "DateCreated": "2026-12-23T08:51:49.0000000Z",
+   "Etag": "id-1",
+   "Id": "id-2",
+   "ImageTags": {
+    "Primary": "placeholder"
+   },
+   "IsFolder": true,
+   "LocationType": "Virtual",
+   "MediaType": "Video",
+   "Name": "Fixture list",
+   "RunTimeTicks": 1200000000,
+   "ServerId": "id-3",
+   "SortName": "fixture list",
+   "Type": "Playlist",
+   "UserData": {
+    "IsFavorite": false,
+    "Key": "id-2",
+    "PlayCount": 0,
+    "PlaybackPositionTicks": 0,
+    "Played": false
+   }
+  }
+ ],
+ "StartIndex": 0,
+ "TotalRecordCount": 1
+}

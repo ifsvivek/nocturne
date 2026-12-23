@@ -1,0 +1,26 @@
+{
+ "no token": {
+  "code": 401,
+  "retry": false,
+  "type": "application/json",
+  "body": "{\"status\":401,\"title\":\"Unauthorized\"}"
+ },
+ "bad token": {
+  "code": 401,
+  "retry": false,
+  "type": "application/json",
+  "body": "{\"status\":401,\"title\":\"Unauthorized\"}"
+ },
+ "unknown item": {
+  "code": 404,
+  "retry": false,
+  "type": null,
+  "body": ""
+ },
+ "login": {
+  "code": 429,
+  "retry": true,
+  "type": "application/json",
+  "body": "{\"status\":429,\"title\":\"Too many attempts\"}"
+ }
+}

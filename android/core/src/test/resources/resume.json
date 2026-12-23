@@ -1,0 +1,72 @@
+{
+ "Items": [
+  {
+   "BackdropImageTags": [],
+   "CanDelete": false,
+   "CanDownload": true,
+   "CommunityRating": 8.600000381469727,
+   "DateCreated": "2026-12-23T08:51:06.0000000Z",
+   "Etag": "id-1",
+   "GenreItems": [],
+   "Genres": [],
+   "HasSubtitles": true,
+   "Height": 720,
+   "Id": "id-2",
+   "ImageBlurHashes": {},
+   "ImageTags": {
+    "Logo": "local",
+    "Primary": "local",
+    "Thumb": "local"
+   },
+   "IndexNumber": 2,
+   "IsFolder": false,
+   "IsHD": true,
+   "LocationType": "FileSystem",
+   "MediaType": "Video",
+   "Name": "Tidemarks",
+   "Overview": "A stranger's boat is found with no one aboard.",
+   "ParentBackdropImageTags": [
+    "local"
+   ],
+   "ParentBackdropItemId": "id-3",
+   "ParentId": "id-4",
+   "ParentIndexNumber": 1,
+   "ParentLogoImageTag": "local",
+   "ParentLogoItemId": "id-3",
+   "ParentThumbImageTag": "local",
+   "ParentThumbItemId": "id-3",
+   "PlayAccess": "Full",
+   "PremiereDate": "2020-02-12T00:00:00.0000000Z",
+   "ProductionYear": 2020,
+   "ProviderIds": {},
+   "RunTimeTicks": 80230000,
+   "SeasonId": "id-4",
+   "SeasonName": "Season 1",
+   "SeriesId": "id-3",
+   "SeriesName": "The Ashen Coast",
+   "SeriesPrimaryImageTag": "local",
+   "SeriesStudio": "Greywater Studio",
+   "SeriesThumbImageTag": "local",
+   "ServerId": "id-5",
+   "SortName": "0001 - 0002 - tidemarks",
+   "Studios": [],
+   "Taglines": [],
+   "Tags": [],
+   "Type": "Episode",
+   "UserData": {
+    "IsFavorite": false,
+    "ItemId": "id-2",
+    "Key": "2000002:10",
+    "LastPlayedDate": "2026-12-23T08:51:49.0000000Z",
+    "PlayCount": 0,
+    "PlaybackPositionTicks": 40000000,
+    "Played": false,
+    "PlayedPercentage": 49.85666209647264
+   },
+   "VideoType": "VideoFile",
+   "Width": 1280
+  }
+ ],
+ "StartIndex": 0,
+ "TotalRecordCount": 1
+}

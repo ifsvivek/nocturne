@@ -1,0 +1,266 @@
+{
+ "Items": [
+  {
+   "BackdropImageTags": [],
+   "Id": "id-1",
+   "ImageTags": {},
+   "IsFolder": true,
+   "LocationType": "Virtual",
+   "MovieCount": 1,
+   "Name": "Adventure",
+   "ServerId": "id-2",
+   "SortName": "adventure",
+   "Type": "Genre",
+   "UserData": {
+    "IsFavorite": false,
+    "ItemId": "id-1",
+    "Key": "id-1",
+    "PlayCount": 0,
+    "PlaybackPositionTicks": 0,
+    "Played": false
+   }
+  },
+  {
+   "BackdropImageTags": [],
+   "Id": "id-3",
+   "ImageTags": {},
+   "IsFolder": true,
+   "LocationType": "Virtual",
+   "MovieCount": 1,
+   "Name": "Animation",
+   "ServerId": "id-2",
+   "SortName": "animation",
+   "Type": "Genre",
+   "UserData": {
+    "IsFavorite": false,
+    "ItemId": "id-3",
+    "Key": "id-3",
+    "PlayCount": 0,
+    "PlaybackPositionTicks": 0,
+    "Played": false
+   }
+  },
+  {
+   "BackdropImageTags": [],
+   "Id": "id-4",
+   "ImageTags": {},
+   "IsFolder": true,
+   "LocationType": "Virtual",
+   "MovieCount": 1,
+   "Name": "Comedy",
+   "ServerId": "id-2",
+   "SortName": "comedy",
+   "Type": "Genre",
+   "UserData": {
+    "IsFavorite": false,
+    "ItemId": "id-4",
+    "Key": "id-4",
+    "PlayCount": 0,
+    "PlaybackPositionTicks": 0,
+    "Played": false
+   }
+  },
+  {
+   "BackdropImageTags": [],
+   "Id": "id-5",
+   "ImageTags": {},
+   "IsFolder": true,
+   "LocationType": "Virtual",
+   "MovieCount": 6,
+   "Name": "Documentary",
+   "ServerId": "id-2",
+   "SortName": "documentary",
+   "Type": "Genre",
+   "UserData": {
+    "IsFavorite": false,
+    "ItemId": "id-5",
+    "Key": "id-5",
+    "PlayCount": 0,
+    "PlaybackPositionTicks": 0,
+    "Played": false
+   }
+  },
+  {
+   "BackdropImageTags": [],
+   "Id": "id-6",
+   "ImageTags": {},
+   "IsFolder": true,
+   "LocationType": "Virtual",
+   "MovieCount": 14,
+   "Name": "Drama",
+   "ServerId": "id-2",
+   "SortName": "drama",
+   "Type": "Genre",
+   "UserData": {
+    "IsFavorite": false,
+    "ItemId": "id-6",
+    "Key": "id-6",
+    "PlayCount": 0,
+    "PlaybackPositionTicks": 0,
+    "Played": false
+   }
+  },
+  {
+   "BackdropImageTags": [],
+   "Id": "id-7",
+   "ImageTags": {},
+   "IsFolder": true,
+   "LocationType": "Virtual",
+   "MovieCount": 1,
+   "Name": "Family",
+   "ServerId": "id-2",
+   "SortName": "family",
+   "Type": "Genre",
+   "UserData": {
+    "IsFavorite": false,
+    "ItemId": "id-7",
+    "Key": "id-7",
+    "PlayCount": 0,
+    "PlaybackPositionTicks": 0,
+    "Played": false
+   }
+  },
+  {
+   "BackdropImageTags": [],
+   "Id": "id-8",
+   "ImageTags": {},
+   "IsFolder": true,
+   "LocationType": "Virtual",
+   "MovieCount": 1,
+   "Name": "Fantasy",
+   "ServerId": "id-2",
+   "SortName": "fantasy",
+   "Type": "Genre",
+   "UserData": {
+    "IsFavorite": false,
+    "ItemId": "id-8",
+    "Key": "id-8",
+    "PlayCount": 0,
+    "PlaybackPositionTicks": 0,
+    "Played": false
+   }
+  },
+  {
+   "BackdropImageTags": [],
+   "Id": "id-9",
+   "ImageTags": {},
+   "IsFolder": true,
+   "LocationType": "Virtual",
+   "MovieCount": 1,
+   "Name": "Horror",
+   "ServerId": "id-2",
+   "SortName": "horror",
+   "Type": "Genre",
+   "UserData": {
+    "IsFavorite": false,
+    "ItemId": "id-9",
+    "Key": "id-9",
+    "PlayCount": 0,
+    "PlaybackPositionTicks": 0,
+    "Played": false
+   }
+  },
+  {
+   "BackdropImageTags": [],
+   "Id": "id-10",
+   "ImageTags": {},
+   "IsFolder": true,
+   "LocationType": "Virtual",
+   "MovieCount": 1,
+   "Name": "Music",
+   "ServerId": "id-2",
+   "SortName": "music",
+   "Type": "Genre",
+   "UserData": {
+    "IsFavorite": false,
+    "ItemId": "id-10",
+    "Key": "id-10",
+    "PlayCount": 0,
+    "PlaybackPositionTicks": 0,
+    "Played": false
+   }
+  },
+  {
+   "BackdropImageTags": [],
+   "Id": "id-11",
+   "ImageTags": {},
+   "IsFolder": true,
+   "LocationType": "Virtual",
+   "MovieCount": 2,
+   "Name": "Mystery",
+   "ServerId": "id-2",
+   "SortName": "mystery",
+   "Type": "Genre",
+   "UserData": {
+    "IsFavorite": false,
+    "ItemId": "id-11",
+    "Key": "id-11",
+    "PlayCount": 0,
+    "PlaybackPositionTicks": 0,
+    "Played": false
+   }
+  },
+  {
+   "BackdropImageTags": [],
+   "Id": "id-12",
+   "ImageTags": {},
+   "IsFolder": true,
+   "LocationType": "Virtual",
+   "MovieCount": 1,
+   "Name": "Romance",
+   "ServerId": "id-2",
+   "SortName": "romance",
+   "Type": "Genre",
+   "UserData": {
+    "IsFavorite": false,
+    "ItemId": "id-12",
+    "Key": "id-12",
+    "PlayCount": 0,
+    "PlaybackPositionTicks": 0,
+    "Played": false
+   }
+  },
+  {
+   "BackdropImageTags": [],
+   "Id": "id-13",
+   "ImageTags": {},
+   "IsFolder": true,
+   "LocationType": "Virtual",
+   "MovieCount": 3,
+   "Name": "Science Fiction",
+   "ServerId": "id-2",
+   "SortName": "science fiction",
+   "Type": "Genre",
+   "UserData": {
+    "IsFavorite": false,
+    "ItemId": "id-13",
+    "Key": "id-13",
+    "PlayCount": 0,
+    "PlaybackPositionTicks": 0,
+    "Played": false
+   }
+  },
+  {
+   "BackdropImageTags": [],
+   "Id": "id-14",
+   "ImageTags": {},
+   "IsFolder": true,
+   "LocationType": "Virtual",
+   "MovieCount": 2,
+   "Name": "Thriller",
+   "ServerId": "id-2",
+   "SortName": "thriller",
+   "Type": "Genre",
+   "UserData": {
+    "IsFavorite": false,
+    "ItemId": "id-14",
+    "Key": "id-14",
+    "PlayCount": 0,
+    "PlaybackPositionTicks": 0,
+    "Played": false
+   }
+  }
+ ],
+ "StartIndex": 0,
+ "TotalRecordCount": 13
+}

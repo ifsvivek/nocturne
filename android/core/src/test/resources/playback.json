@@ -76,7 +76,7 @@
      "AudioSpatialFormat": "None",
      "Codec": "subrip",
      "DeliveryMethod": "External",
-     "DeliveryUrl": "/Videos/id-1/id-2/Subtitles/3/0/Stream.srt?ApiKey=KEY",
+     "DeliveryUrl": "/Videos/id-1/id-2/Subtitles/3/0/Stream.vtt?ApiKey=KEY",
      "DisplayTitle": "English - SUBRIP - External",
      "Index": 3,
      "IsDefault": false,

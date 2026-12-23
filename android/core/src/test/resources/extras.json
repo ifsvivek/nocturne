@@ -1,0 +1,42 @@
+[
+ {
+  "BackdropImageTags": [],
+  "CanDelete": false,
+  "CanDownload": true,
+  "DateCreated": "2026-12-23T08:51:06.0000000Z",
+  "Etag": "id-1",
+  "ExtraType": "Featurette",
+  "GenreItems": [],
+  "Genres": [],
+  "Height": 360,
+  "Id": "id-2",
+  "ImageBlurHashes": {},
+  "ImageTags": {},
+  "IsFolder": false,
+  "IsHD": false,
+  "LocationType": "FileSystem",
+  "MediaType": "Video",
+  "Name": "Glass Harbour (2020)-featurette",
+  "ParentId": "id-3",
+  "People": [],
+  "PlayAccess": "Full",
+  "ProviderIds": {},
+  "RunTimeTicks": 80000000,
+  "ServerId": "id-4",
+  "SortName": "glass harbour (2020)-featurette",
+  "Studios": [],
+  "Taglines": [],
+  "Tags": [],
+  "Type": "Video",
+  "UserData": {
+   "IsFavorite": false,
+   "ItemId": "id-2",
+   "Key": "2000001:28",
+   "PlayCount": 0,
+   "PlaybackPositionTicks": 0,
+   "Played": false
+  },
+  "VideoType": "VideoFile",
+  "Width": 640
+ }
+]

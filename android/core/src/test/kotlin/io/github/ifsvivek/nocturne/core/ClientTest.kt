@@ -86,7 +86,7 @@ class ClientTest {
         for (f in listOf("views", "movies", "movie", "latest", "episodes")) answer(recorded(f))
         val c = client()
         assertEquals(listOf("movies", "tvshows"), c.views().map { it.collectionType }.sortedBy { it })
-        val movies = c.library("v", "Movie", LibraryQuery(Sort.Rating, "Drama", unwatched = true), 0, 50)
+        val movies = c.library("v", "Movie", LibraryQuery(Sort.Rating, "Drama", unwatched = true), 4)
         assertTrue(movies.total > 5 && movies.items.all { it.type == "Movie" && it.id.isNotEmpty() })
         val m = c.item("x")
         assertEquals("Harbour Signal", m.name)
@@ -95,7 +95,7 @@ class ClientTest {
         assertTrue(c.latest("v").isNotEmpty())
         val e = c.episodes("s")
         assertEquals("S1 E1", e.first { it.parentIndex == 1 }.episodeCode)
-        assertNotNull(nextEpisode(e, e[0]))
+        assertNotNull(nextEpisode(e, e[1]))
         srv.takeRequest()
         val q = srv.takeRequest().requestUrl!!
         assertEquals("CommunityRating" to "Descending", q.queryParameter("sortBy") to q.queryParameter("sortOrder"))

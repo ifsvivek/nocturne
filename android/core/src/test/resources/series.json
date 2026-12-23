@@ -1,0 +1,101 @@
+{
+ "BackdropImageTags": [
+  "local"
+ ],
+ "CanDelete": false,
+ "CanDownload": false,
+ "ChildCount": 4,
+ "CommunityRating": 8.399999618530273,
+ "DateCreated": "2026-12-23T08:51:06.0000000Z",
+ "Etag": "id-1",
+ "ExternalUrls": [
+  {
+   "Name": "TheTVDB",
+   "Url": "https://www.thetvdb.com/dereferrer/series/910001"
+  }
+ ],
+ "GenreItems": [
+  {
+   "Id": "id-2",
+   "Name": "Drama"
+  },
+  {
+   "Id": "id-3",
+   "Name": "Mystery"
+  }
+ ],
+ "Genres": [
+  "Drama",
+  "Mystery"
+ ],
+ "Id": "id-4",
+ "ImageBlurHashes": {},
+ "ImageTags": {
+  "Logo": "local",
+  "Primary": "local"
+ },
+ "IsFolder": true,
+ "LocationType": "FileSystem",
+ "MediaType": "Unknown",
+ "Name": "The Ashen Coast",
+ "OfficialRating": "TV-14",
+ "Overview": "When a lighthouse goes dark for the first time in a century, a small coastal community begins to unravel its own secrets. Each season peels back another layer of the shoreline.",
+ "People": [
+  {
+   "Id": "id-5",
+   "Name": "Joren Pike",
+   "Role": "Elowen",
+   "Type": "Actor"
+  },
+  {
+   "Id": "id-6",
+   "Name": "Caspian Rhee",
+   "Role": "Orrin",
+   "Type": "Actor"
+  },
+  {
+   "Id": "id-7",
+   "Name": "Odessa Finch",
+   "Role": "The Keeper",
+   "Type": "Actor"
+  },
+  {
+   "Id": "id-8",
+   "Name": "Lucan Ashby",
+   "Role": "Captain Rook",
+   "Type": "Actor"
+  },
+  {
+   "Id": "id-9",
+   "Name": "Anselm Dray",
+   "Role": "Tovah",
+   "Type": "Actor"
+  }
+ ],
+ "PlayAccess": "Full",
+ "ProductionYear": 2020,
+ "ProviderIds": {
+  "Tvdb": "910001"
+ },
+ "RecursiveItemCount": 13,
+ "ServerId": "id-10",
+ "SortName": "the ashen coast",
+ "Status": "Continuing",
+ "Studios": [
+  {
+   "Id": "id-11",
+   "Name": "Greywater Studio"
+  }
+ ],
+ "Taglines": [],
+ "Tags": [],
+ "Type": "Series",
+ "UserData": {
+  "IsFavorite": false,
+  "ItemId": "id-4",
+  "Key": "series:2000002:The Ashen Coast",
+  "PlayCount": 0,
+  "PlaybackPositionTicks": 0,
+  "Played": false
+ }
+}

@@ -1,0 +1,47 @@
+{
+ "Items": [
+  {
+   "BackdropImageTags": [],
+   "CanDelete": false,
+   "CanDownload": true,
+   "DateCreated": "2026-12-23T08:51:06.0000000Z",
+   "Etag": "id-1",
+   "GenreItems": [],
+   "Genres": [],
+   "Height": 360,
+   "Id": "id-2",
+   "ImageBlurHashes": {},
+   "ImageTags": {
+    "Primary": "placeholder"
+   },
+   "IsFolder": false,
+   "IsHD": false,
+   "LocationType": "FileSystem",
+   "MediaType": "Video",
+   "Name": "Split Reel",
+   "People": [],
+   "PlayAccess": "Full",
+   "ProductionYear": 2012,
+   "ProviderIds": {},
+   "RunTimeTicks": 160000000,
+   "ServerId": "id-3",
+   "SortName": "split reel",
+   "Studios": [],
+   "Taglines": [],
+   "Tags": [],
+   "Type": "Movie",
+   "UserData": {
+    "IsFavorite": false,
+    "ItemId": "id-2",
+    "Key": "2000001:10",
+    "PlayCount": 0,
+    "PlaybackPositionTicks": 0,
+    "Played": false
+   },
+   "VideoType": "VideoFile",
+   "Width": 640
+  }
+ ],
+ "StartIndex": 0,
+ "TotalRecordCount": 1
+}

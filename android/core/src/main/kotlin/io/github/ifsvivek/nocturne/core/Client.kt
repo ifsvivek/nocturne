@@ -18,10 +18,19 @@ import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import java.io.IOException
+import java.security.cert.CertPathValidatorException
+import java.security.cert.CertificateException
 import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLException
+import javax.net.ssl.SSLPeerUnverifiedException
 
-/** An answer that is not a success. 401 means: sign in again. */
-class HttpError(val code: Int, val path: String) : IOException("HTTP $code for $path")
+/** An answer that is not a success. 401 means: sign in again. [retryAfter]: seconds the server asks to wait. */
+class HttpError(val code: Int, val path: String, val retryAfter: Int? = null) : IOException("HTTP $code for $path")
+
+private fun HttpUrl.sameOrigin(o: HttpUrl) = host == o.host && port == o.port && scheme == o.scheme
+
+/** The certificate was the problem, not the connection: a plain-http port that is spoken to in TLS fails with an [SSLException] too. */
+private fun untrusted(e: Throwable) = e is SSLPeerUnverifiedException || generateSequence(e) { it.cause }.take(8).any { it is CertificateException || it is CertPathValidatorException }
 
 data class Device(val id: String, val name: String, val version: String)
 
@@ -39,8 +48,8 @@ class Client(val base: String, val device: Device, val token: String? = null, va
     val http: OkHttpClient = http.newBuilder().addNetworkInterceptor(Interceptor { chain ->
         // A network interceptor sees every hop, so a redirect to another host does not get the token.
         val r = chain.request()
-        val own = r.url.host == root.host && r.url.port == root.port && r.url.scheme == root.scheme
-        chain.proceed(if (own) r.newBuilder().header("Authorization", authorization(device, token)).build() else r.newBuilder().removeHeader("Authorization").build())
+        if (root.isHttps && !r.url.isHttps) throw IOException("the server leads from https to http")
+        chain.proceed(if (r.url.sameOrigin(root)) r.newBuilder().header("Authorization", authorization(device, token)).build() else r.newBuilder().removeHeader("Authorization").build())
     }).build()
 
     fun url(path: String, vararg query: Pair<String, Any?>): HttpUrl = root.newBuilder().apply {
@@ -51,7 +60,11 @@ class Client(val base: String, val device: Device, val token: String? = null, va
     private suspend fun <T> call(method: String, url: HttpUrl, body: JsonObject? = null, read: (Response) -> T): T = withContext(Dispatchers.IO) {
         val payload: RequestBody? = body?.toString()?.toRequestBody(JSON) ?: if (method == "POST") ByteArray(0).toRequestBody(null) else null
         http.newCall(Request.Builder().url(url).method(method, payload).build()).execute().use {
-            if (!it.isSuccessful) throw HttpError(it.code, url.encodedPath)
+            if (!it.isSuccessful) {
+                // The token was left out after a redirect to another address, so a refusal there says nothing about it.
+                if (!it.request.url.sameOrigin(root)) throw IOException("HTTP ${it.code} after a redirect")
+                throw HttpError(it.code, url.encodedPath, it.header("Retry-After")?.toIntOrNull())
+            }
             read(it)
         }
     }
@@ -66,13 +79,29 @@ class Client(val base: String, val device: Device, val token: String? = null, va
         throw IOException("unexpected answer from the server", e)
     }
 
+    /** The first [count] entries of a list, asked for page by page: the gateway sends 500 at most, whatever is asked for. [have] is what is known already. */
+    private suspend fun paged(count: Int, have: List<Item> = emptyList(), page: suspend (start: Int, limit: Int) -> ItemList): ItemList {
+        val all = LinkedHashMap<String, Item>()
+        have.associateByTo(all) { it.playlistItemId ?: it.id }
+        var start = have.size
+        while (true) {
+            val p = page(start, minOf(PAGE, count - start))
+            val before = all.size
+            p.items.associateByTo(all) { it.playlistItemId ?: it.id }
+            start += p.items.size
+            // A page without anything new: the server does not page, or the list became shorter meanwhile.
+            if (start >= minOf(count, p.total) || all.size == before) return ItemList(all.values.toList(), if (all.size == before) all.size else p.total)
+        }
+    }
+
     // ---- sign-in
 
-    suspend fun publicInfo(): PublicInfo = get("System/Info/Public")
-    suspend fun login(name: String, pw: String): AuthResult = post("Users/AuthenticateByName", buildJsonObject { put("Username", name); put("Pw", pw) })
+    suspend fun publicInfo(): PublicInfo = get(INFO)
+    suspend fun login(name: String, pw: String): AuthResult = signedIn(post("Users/AuthenticateByName", buildJsonObject { put("Username", name); put("Pw", pw) }))
     suspend fun quickConnectStart(): QuickConnect = post("QuickConnect/Initiate")
     suspend fun quickConnectState(secret: String): QuickConnect = get("QuickConnect/Connect", "secret" to secret)
-    suspend fun quickConnectLogin(secret: String): AuthResult = post("Users/AuthenticateWithQuickConnect", buildJsonObject { put("Secret", secret) })
+    suspend fun quickConnectLogin(secret: String): AuthResult = signedIn(post("Users/AuthenticateWithQuickConnect", buildJsonObject { put("Secret", secret) }))
+    private fun signedIn(r: AuthResult) = if (r.token.isEmpty() || r.user.id.isEmpty()) throw IOException("unexpected answer from the server") else r
 
     /** Lets another device in as this account: `code` is what that device shows. */
     suspend fun quickConnectApprove(code: String): Boolean = post("QuickConnect/Authorize", null, "code" to code)
@@ -90,16 +119,22 @@ class Client(val base: String, val device: Device, val token: String? = null, va
     suspend fun trailers(id: String): List<Item> = get("Items/$id/LocalTrailers", "userId" to userId)
     suspend fun seasons(seriesId: String): List<Item> = get<ItemList>("Shows/$seriesId/Seasons", "userId" to userId).items
     suspend fun episodes(seriesId: String, seasonId: String? = null): List<Item> =
-        get<ItemList>("Shows/$seriesId/Episodes", "userId" to userId, "seasonId" to seasonId, "fields" to "Overview").items
+        paged(Int.MAX_VALUE) { start, limit -> get("Shows/$seriesId/Episodes", "userId" to userId, "seasonId" to seasonId, "fields" to "Overview", "startIndex" to start, "limit" to limit) }.items
+
+    /** The files after the first of a film split over several: items of their own, each with its own file. */
+    suspend fun parts(id: String): List<Item> = get<ItemList>("Videos/$id/AdditionalParts", "userId" to userId).items
 
     suspend fun genres(viewId: String): List<String> = get<ItemList>("Genres", "userId" to userId, "parentId" to viewId).items.map { it.name }
 
-    suspend fun library(viewId: String, types: String, q: LibraryQuery, start: Int, limit: Int): ItemList = get(
-        "Items", "userId" to userId, "parentId" to viewId, "recursive" to true, "includeItemTypes" to types,
-        "sortBy" to q.sort.key, "sortOrder" to if (q.sort.descending) "Descending" else "Ascending",
-        "genres" to q.genre, "filters" to listOfNotNull("IsUnplayed".takeIf { q.unwatched }, "IsFavorite".takeIf { q.favourites }).joinToString(",").ifEmpty { null },
-        "startIndex" to start, "limit" to limit,
-    )
+    /** The first [count] titles of a library; [have] is the beginning of the same list, which is not asked for again. */
+    suspend fun library(viewId: String, types: String, q: LibraryQuery, count: Int, have: List<Item> = emptyList()): ItemList = paged(count, have) { start, limit ->
+        get(
+            "Items", "userId" to userId, "parentId" to viewId, "recursive" to true, "includeItemTypes" to types,
+            "sortBy" to q.sort.key, "sortOrder" to if (q.sort.descending) "Descending" else "Ascending",
+            "genres" to q.genre, "filters" to listOfNotNull("IsUnplayed".takeIf { q.unwatched }, "IsFavorite".takeIf { q.favourites }).joinToString(",").ifEmpty { null },
+            "startIndex" to start, "limit" to limit,
+        )
+    }
 
     suspend fun search(term: String): List<Item> =
         get<ItemList>("Items", "userId" to userId, "recursive" to true, "searchTerm" to term, "includeItemTypes" to "Movie,Series,Episode,BoxSet", "limit" to 60).items
@@ -107,14 +142,14 @@ class Client(val base: String, val device: Device, val token: String? = null, va
     suspend fun byPerson(personId: String): List<Item> =
         get<ItemList>("Items", "userId" to userId, "recursive" to true, "personIds" to personId, "includeItemTypes" to "Movie,Series", "sortBy" to "PremiereDate", "sortOrder" to "Descending", "limit" to 60).items
 
-    suspend fun children(id: String): List<Item> = get<ItemList>("Items", "userId" to userId, "parentId" to id, "limit" to 500).items
+    suspend fun children(id: String): List<Item> = paged(Int.MAX_VALUE) { start, limit -> get("Items", "userId" to userId, "parentId" to id, "startIndex" to start, "limit" to limit) }.items
 
     // ---- the account's own marks and lists
 
     suspend fun setPlayed(id: String, on: Boolean) = send(if (on) "POST" else "DELETE", "UserPlayedItems/$id", null, "userId" to userId)
     suspend fun setFavourite(id: String, on: Boolean) = send(if (on) "POST" else "DELETE", "UserFavoriteItems/$id", null, "userId" to userId)
     suspend fun playlists(): List<Item> = get<ItemList>("Items", "userId" to userId, "recursive" to true, "includeItemTypes" to "Playlist", "sortBy" to "SortName", "limit" to 200).items
-    suspend fun playlistItems(id: String): List<Item> = get<ItemList>("Playlists/$id/Items", "userId" to userId).items
+    suspend fun playlistItems(id: String): List<Item> = paged(Int.MAX_VALUE) { start, limit -> get("Playlists/$id/Items", "userId" to userId, "startIndex" to start, "limit" to limit) }.items
     suspend fun createPlaylist(name: String, itemId: String): String =
         post<Created>("Playlists", buildJsonObject { put("Name", name); put("UserId", userId); put("Ids", kotlinx.serialization.json.JsonArray(listOf(kotlinx.serialization.json.JsonPrimitive(itemId)))) }).id
     suspend fun addToPlaylist(id: String, itemId: String) = send("POST", "Playlists/$id/Items", null, "ids" to itemId, "userId" to userId)
@@ -142,8 +177,9 @@ class Client(val base: String, val device: Device, val token: String? = null, va
     // ---- live updates
 
     /** `onChange` when the library or watched state changed on the server; `onClosed` once when the socket is gone. OkHttp runs no network interceptor for a socket, so the token is added here. */
-    fun listen(onChange: () -> Unit, onClosed: () -> Unit): WebSocket =
+    fun listen(onChange: () -> Unit, onClosed: () -> Unit, onOpen: () -> Unit = {}): WebSocket =
         http.newBuilder().pingInterval(30, TimeUnit.SECONDS).build().newWebSocket(Request.Builder().url(url("socket", "deviceId" to device.id)).header("Authorization", authorization(device, token)).build(), object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) = onOpen()
             override fun onMessage(webSocket: WebSocket, text: String) {
                 when (Regex("\"MessageType\"\\s*:\\s*\"(\\w+)\"").find(text)?.groupValues?.get(1)) {
                     "ForceKeepAlive", "KeepAlive" -> keepAlive(webSocket)
@@ -159,6 +195,8 @@ class Client(val base: String, val device: Device, val token: String? = null, va
 
     companion object {
         private val JSON = "application/json".toMediaType()
+        private const val PAGE = 500
+        private const val INFO = "System/Info/Public"
         val sharedHttp: OkHttpClient by lazy { OkHttpClient.Builder().connectTimeout(8, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).build() }
 
         private val timer by lazy { java.util.concurrent.Executors.newSingleThreadScheduledExecutor { Thread(it, "socket-keepalive").apply { isDaemon = true } } }
@@ -168,18 +206,21 @@ class Client(val base: String, val device: Device, val token: String? = null, va
             timer.schedule({ ws.send("{\"MessageType\":\"KeepAlive\"}") }, 30, TimeUnit.SECONDS)
         }
 
-        /** The first of [candidates] that answers like a server, with its answer; null when none does. */
+        /** The first of [candidates] that answers like a server, with its answer; null when none does, an [SSLException] when one was there whose certificate is not trusted. A server that sends http on to https is used at the https address: the token never follows a redirect. */
         suspend fun probe(input: String, device: Device, http: OkHttpClient = sharedHttp): Pair<Client, PublicInfo>? {
             val quick = http.newBuilder().connectTimeout(4, TimeUnit.SECONDS).readTimeout(6, TimeUnit.SECONDS).build()
+            var refused: IOException? = null
             for (u in candidates(input)) {
                 val c = Client(u, device, http = quick)
-                val info = try {
-                    c.publicInfo()
-                } catch (_: IOException) {
+                val (at, info) = try {
+                    c.call("GET", c.url(INFO)) { it.request.url.toString() to c.decode<PublicInfo>(it) }
+                } catch (e: IOException) {
+                    if (untrusted(e)) refused = e
                     continue
                 }
-                if (info.id.isNotEmpty()) return Client(u, device, http = http) to info
+                if (info.id.isNotEmpty()) return Client(if (at.endsWith("/$INFO")) at.removeSuffix("/$INFO") else u, device, http = http) to info
             }
+            refused?.let { throw SSLException("the certificate is not trusted", it) }
             return null
         }
     }

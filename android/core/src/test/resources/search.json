@@ -1,0 +1,106 @@
+{
+ "Items": [
+  {
+   "BackdropImageTags": [
+    "02ddd0aff908b48a-bd"
+   ],
+   "CanDelete": false,
+   "CanDownload": true,
+   "DateCreated": "2026-12-23T08:51:06.0000000Z",
+   "Etag": "id-1",
+   "GenreItems": [
+    {
+     "Id": "id-2",
+     "Name": "Documentary"
+    }
+   ],
+   "Genres": [
+    "Documentary"
+   ],
+   "Height": 360,
+   "Id": "id-3",
+   "ImageBlurHashes": {},
+   "ImageTags": {
+    "Primary": "placeholder"
+   },
+   "IsFolder": false,
+   "IsHD": false,
+   "LocationType": "FileSystem",
+   "MediaType": "Video",
+   "Name": "Reel AVone",
+   "Overview": "One codec test.",
+   "PlayAccess": "Full",
+   "ProductionYear": 2010,
+   "ProviderIds": {},
+   "RunTimeTicks": 200230000,
+   "ServerId": "id-4",
+   "SortName": "reel avone",
+   "Studios": [],
+   "Taglines": [],
+   "Tags": [],
+   "Type": "Movie",
+   "UserData": {
+    "IsFavorite": false,
+    "ItemId": "id-3",
+    "Key": "2000001:18",
+    "PlayCount": 0,
+    "PlaybackPositionTicks": 0,
+    "Played": false
+   },
+   "VideoType": "VideoFile",
+   "Width": 640
+  },
+  {
+   "BackdropImageTags": [
+    "68f2e5d125206c63-bd"
+   ],
+   "CanDelete": false,
+   "CanDownload": true,
+   "DateCreated": "2026-12-23T08:51:06.0000000Z",
+   "Etag": "id-5",
+   "GenreItems": [
+    {
+     "Id": "id-6",
+     "Name": "Drama"
+    }
+   ],
+   "Genres": [
+    "Drama"
+   ],
+   "Height": 360,
+   "Id": "id-7",
+   "ImageBlurHashes": {},
+   "ImageTags": {
+    "Primary": "placeholder"
+   },
+   "IsFolder": false,
+   "IsHD": false,
+   "LocationType": "FileSystem",
+   "MediaType": "Video",
+   "Name": "Reel Cut Off",
+   "Overview": "The copy stopped half way.",
+   "PlayAccess": "Full",
+   "ProductionYear": 2010,
+   "ProviderIds": {},
+   "RunTimeTicks": 300000000,
+   "ServerId": "id-4",
+   "SortName": "reel cut off",
+   "Studios": [],
+   "Taglines": [],
+   "Tags": [],
+   "Type": "Movie",
+   "UserData": {
+    "IsFavorite": false,
+    "ItemId": "id-7",
+    "Key": "2000001:17",
+    "PlayCount": 0,
+    "PlaybackPositionTicks": 0,
+    "Played": false
+   },
+   "VideoType": "VideoFile",
+   "Width": 640
+  }
+ ],
+ "StartIndex": 0,
+ "TotalRecordCount": 9
+}

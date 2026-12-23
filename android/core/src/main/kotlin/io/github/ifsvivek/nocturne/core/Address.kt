@@ -19,9 +19,10 @@ fun candidates(input: String): List<String> {
     val scheme = Regex("^(https?)://", RegexOption.IGNORE_CASE).find(text)?.groupValues?.get(1)?.lowercase()
     if (scheme == null && "://" in text) return emptyList()
     val rest = if (scheme != null) text.substringAfter("://") else text
-    val hostPort = rest.substringBefore('/')
+    // An IPv6 address typed without its brackets; a port cannot be told apart from it then.
+    val hostPort = rest.substringBefore('/').let { if (it.count { c -> c == ':' } > 1 && '[' !in it) "[$it]" else it }
     val hasPort = Regex(":\\d+$").containsMatchIn(hostPort) && (hostPort.count { it == ':' } == 1 || "]:" in hostPort)
-    val path = rest.removePrefix(hostPort)
+    val path = rest.substringBefore('/').let(rest::removePrefix).trimEnd('/')
     val schemes = scheme?.let(::listOf) ?: listOf("https", "http")
     val urls = if (hasPort) schemes.map { "$it://$hostPort$path" }
     else schemes.map { "$it://$hostPort:$GATEWAY_PORT$path" } + schemes.map { "$it://$hostPort$path" }

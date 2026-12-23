@@ -1,0 +1,260 @@
+{
+ "Items": [
+  {
+   "AspectRatio": "16:9",
+   "BackdropImageTags": [
+    "a8865731238b3bfb-bd"
+   ],
+   "CanDelete": false,
+   "CanDownload": true,
+   "Chapters": [
+    {
+     "ImageDateModified": "2026-12-23T08:51:16.0000000Z",
+     "ImageTag": "6b2b8b84",
+     "Name": "Intro",
+     "StartPositionTicks": 0
+    },
+    {
+     "ImageDateModified": "2026-12-23T08:51:16.0000000Z",
+     "ImageTag": "6b2b8b84",
+     "Name": "The Pier",
+     "StartPositionTicks": 300000000
+    },
+    {
+     "ImageDateModified": "2026-12-23T08:51:16.0000000Z",
+     "ImageTag": "6b2b8b84",
+     "Name": "Credits",
+     "StartPositionTicks": 1000000000
+    }
+   ],
+   "Container": "mp4",
+   "DateCreated": "2026-12-23T08:51:06.0000000Z",
+   "Etag": "id-1",
+   "ExternalUrls": [],
+   "GenreItems": [
+    {
+     "Id": "id-2",
+     "Name": "Drama"
+    }
+   ],
+   "Genres": [
+    "Drama"
+   ],
+   "HasSubtitles": true,
+   "Height": 720,
+   "Id": "id-3",
+   "ImageBlurHashes": {
+    "Backdrop": {
+     "a8865731238b3bfb-bd": "L~JucO$Fnmz5jcW.fQjubHaybHf6"
+    }
+   },
+   "ImageTags": {
+    "Primary": "placeholder"
+   },
+   "IsFolder": false,
+   "IsHD": true,
+   "LocalTrailerCount": 0,
+   "LocationType": "FileSystem",
+   "MediaSourceCount": 1,
+   "MediaSources": [
+    {
+     "Bitrate": 2652795,
+     "Container": "mp4",
+     "Formats": [],
+     "GenPtsInput": false,
+     "HasSegments": false,
+     "Id": "id-4",
+     "IgnoreDts": false,
+     "IgnoreIndex": false,
+     "IsInfiniteStream": false,
+     "IsRemote": false,
+     "ItemId": "id-3",
+     "MediaAttachments": [],
+     "MediaStreams": [
+      {
+       "AspectRatio": "16:9",
+       "AudioSpatialFormat": "None",
+       "AverageFrameRate": 24.0,
+       "BitDepth": 8,
+       "BitRate": 2577219,
+       "Codec": "h264",
+       "ColorPrimaries": "",
+       "ColorSpace": "",
+       "ColorTransfer": "",
+       "DisplayTitle": "720p H264",
+       "Height": 720,
+       "Index": 0,
+       "IsAVC": true,
+       "IsAnamorphic": false,
+       "IsDefault": true,
+       "IsExternal": false,
+       "IsForced": false,
+       "IsHearingImpaired": false,
+       "IsInterlaced": false,
+       "IsOriginal": false,
+       "IsTextSubtitleStream": false,
+       "Level": 31,
+       "PixelFormat": "yuv420p",
+       "Profile": "High",
+       "RealFrameRate": 24.0,
+       "SupportsExternalStream": false,
+       "Type": "Video",
+       "VideoRange": "SDR",
+       "VideoRangeType": "SDR",
+       "Width": 1280
+      },
+      {
+       "AudioSpatialFormat": "None",
+       "BitRate": 69284,
+       "ChannelLayout": "mono",
+       "Channels": 1,
+       "Codec": "aac",
+       "DisplayTitle": "English - AAC - Mono - Default",
+       "Index": 1,
+       "IsDefault": true,
+       "IsExternal": false,
+       "IsForced": false,
+       "IsHearingImpaired": false,
+       "IsInterlaced": false,
+       "IsOriginal": false,
+       "IsTextSubtitleStream": false,
+       "Language": "eng",
+       "Profile": "LC",
+       "SampleRate": 44100,
+       "SupportsExternalStream": false,
+       "Type": "Audio",
+       "VideoRange": "Unknown",
+       "VideoRangeType": "Unknown"
+      },
+      {
+       "AudioSpatialFormat": "None",
+       "Codec": "subrip",
+       "DisplayTitle": "English - SUBRIP - External",
+       "Index": 3,
+       "IsDefault": false,
+       "IsExternal": true,
+       "IsForced": false,
+       "IsHearingImpaired": false,
+       "IsInterlaced": false,
+       "IsOriginal": false,
+       "IsTextSubtitleStream": true,
+       "Language": "en",
+       "SupportsExternalStream": true,
+       "Type": "Subtitle",
+       "VideoRange": "Unknown",
+       "VideoRangeType": "Unknown"
+      }
+     ],
+     "Name": "Harbour Signal",
+     "Protocol": "File",
+     "ReadAtNativeFramerate": false,
+     "RequiresClosing": false,
+     "RequiresLooping": false,
+     "RequiresOpening": false,
+     "RunTimeTicks": 1200000000,
+     "Size": 39791933,
+     "SupportsDirectPlay": true,
+     "SupportsDirectStream": true,
+     "SupportsProbing": true,
+     "SupportsTranscoding": false,
+     "TranscodingSubProtocol": "http",
+     "Type": "Default",
+     "UseMostCompatibleTranscodingProfile": false
+    }
+   ],
+   "MediaStreams": [
+    {
+     "AspectRatio": "16:9",
+     "AverageFrameRate": 24.0,
+     "BitDepth": 8,
+     "BitRate": 2577219,
+     "Codec": "h264",
+     "ColorPrimaries": "",
+     "ColorSpace": "",
+     "ColorTransfer": "",
+     "DisplayTitle": "720p H264",
+     "Height": 720,
+     "Index": 0,
+     "IsAVC": true,
+     "IsAnamorphic": false,
+     "IsDefault": true,
+     "IsExternal": false,
+     "IsForced": false,
+     "IsHearingImpaired": false,
+     "IsInterlaced": false,
+     "IsTextSubtitleStream": false,
+     "Level": 31,
+     "PixelFormat": "yuv420p",
+     "Profile": "High",
+     "RealFrameRate": 24.0,
+     "SupportsExternalStream": false,
+     "Type": "Video",
+     "VideoRange": "SDR",
+     "VideoRangeType": "SDR",
+     "Width": 1280
+    },
+    {
+     "BitRate": 69284,
+     "ChannelLayout": "mono",
+     "Channels": 1,
+     "Codec": "aac",
+     "DisplayTitle": "English - AAC - Mono - Default",
+     "Index": 1,
+     "IsDefault": true,
+     "IsExternal": false,
+     "IsForced": false,
+     "IsHearingImpaired": false,
+     "IsInterlaced": false,
+     "IsTextSubtitleStream": false,
+     "Language": "eng",
+     "Profile": "LC",
+     "SampleRate": 44100,
+     "SupportsExternalStream": false,
+     "Type": "Audio"
+    },
+    {
+     "Codec": "subrip",
+     "DisplayTitle": "English - SUBRIP - External",
+     "Index": 3,
+     "IsDefault": false,
+     "IsExternal": true,
+     "IsForced": false,
+     "IsHearingImpaired": false,
+     "IsInterlaced": false,
+     "IsTextSubtitleStream": true,
+     "Language": "en",
+     "SupportsExternalStream": true,
+     "Type": "Subtitle"
+    }
+   ],
+   "MediaType": "Video",
+   "Name": "Harbour Signal",
+   "Overview": "A lamp on the pier answers questions nobody asked.",
+   "People": [],
+   "PlayAccess": "Full",
+   "PlaylistItemId": "id-5",
+   "ProductionYear": 2025,
+   "ProviderIds": {},
+   "RunTimeTicks": 1200000000,
+   "ServerId": "id-6",
+   "SortName": "harbour signal",
+   "SpecialFeatureCount": 0,
+   "Studios": [],
+   "Taglines": [],
+   "Tags": [],
+   "Type": "Movie",
+   "UserData": {
+    "IsFavorite": false,
+    "ItemId": "id-3",
+    "Key": "2000001:25",
+    "PlayCount": 0,
+    "PlaybackPositionTicks": 0,
+    "Played": false
+   },
+   "VideoType": "VideoFile",
+   "Width": 1280
+  }
+ ],
+ "StartIndex": 0,
+ "TotalRecordCount": 1
+}
