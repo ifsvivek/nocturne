@@ -382,6 +382,12 @@ fn probes() -> &'static Probes {
     P.get_or_init(Default::default)
 }
 
+/// Files ffprobe could not read, as they were then: not asked again until the file changes.
+fn unreadable() -> &'static Mutex<HashMap<PathBuf, ProbeKey>> {
+    static P: OnceLock<Mutex<HashMap<PathBuf, ProbeKey>>> = OnceLock::new();
+    P.get_or_init(Default::default)
+}
+
 fn probe_file(path: &Path) -> Option<Arc<Media>> {
     let meta = std::fs::metadata(path).ok()?;
     let key = (meta.len(), meta.modified().ok());
@@ -390,6 +396,17 @@ fn probe_file(path: &Path) -> Option<Arc<Media>> {
     {
         return Some(m.clone());
     }
+    if unreadable().lock().unwrap().get(path) == Some(&key) {
+        return None;
+    }
+    let failed = || {
+        let mut c = unreadable().lock().unwrap();
+        // ponytail: cleared when full, like the probes.
+        if c.len() >= 4096 {
+            c.clear();
+        }
+        c.insert(path.to_path_buf(), key);
+    };
     let out = std::process::Command::new(&tools()?.ffprobe)
         .args([
             "-v",
@@ -405,9 +422,13 @@ fn probe_file(path: &Path) -> Option<Arc<Media>> {
         .output()
         .ok()?;
     if !out.status.success() {
+        failed();
         return None;
     }
-    let v: Value = serde_json::from_slice(&out.stdout).ok()?;
+    let Ok(v) = serde_json::from_slice::<Value>(&out.stdout) else {
+        failed();
+        return None;
+    };
     let m = Arc::new(parse_probe(&v, &container_of(path), meta.len()));
     let mut c = probes().lock().unwrap();
     // ponytail: cleared when full, an LRU if libraries ever outgrow it.

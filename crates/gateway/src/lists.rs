@@ -142,6 +142,16 @@ impl Sort {
             seed,
         )
     }
+    /// The order as text, to key a kept result by; `None` when it differs from one request to the next.
+    pub fn canon(&self) -> Option<String> {
+        (!self.is_random()).then(|| {
+            self.0
+                .iter()
+                .map(|(k, d)| format!("{}{}", k.to_ascii_lowercase(), if *d { '-' } else { '+' }))
+                .collect::<Vec<_>>()
+                .join(",")
+        })
+    }
     pub fn is_random(&self) -> bool {
         self.0.iter().any(|(k, _)| k.eq_ignore_ascii_case("Random"))
     }
@@ -214,6 +224,30 @@ fn key_of(v: &Value, k: &str, seed: u64) -> Key {
         }
         _ => Key::Text(String::new()),
     }
+}
+
+/// The positions of `items` in the order of `s` (stable), with each sort key made once per item and not once per comparison.
+pub fn order_by<T>(items: &[T], dto: impl Fn(&T) -> &Value, s: &Sort) -> Vec<usize> {
+    let keys: Vec<Vec<Key>> = items
+        .iter()
+        .map(|i| s.0.iter().map(|(k, _)| key_of(dto(i), k, s.1)).collect())
+        .collect();
+    let mut at: Vec<usize> = (0..items.len()).collect();
+    at.sort_by(|a, b| {
+        for (n, (_, desc)) in s.0.iter().enumerate() {
+            let o = match (&keys[*a][n], &keys[*b][n]) {
+                (Key::Text(x), Key::Text(y)) => x.cmp(y),
+                (Key::Num(x), Key::Num(y)) => x.total_cmp(y),
+                _ => Ordering::Equal,
+            };
+            let o = if *desc { o.reverse() } else { o };
+            if o != Ordering::Equal {
+                return o;
+            }
+        }
+        Ordering::Equal
+    });
+    at
 }
 
 pub fn compare(a: &Value, b: &Value, s: &Sort) -> Ordering {
@@ -380,6 +414,46 @@ impl PageCache {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn order_by_is_the_stable_sort_by_compare() {
+        let items: Vec<Value> = (0..200)
+            .map(|i: u64| {
+                let name = ["Beta", "alpha", "Çedille", "Alpha", ""][(i % 5) as usize];
+                serde_json::json!({
+                    "Id": format!("{i:04}"),
+                    "Name": name,
+                    "ProductionYear": (i * 7) % 11,
+                    "DateCreated": format!("2020-01-{:02}", i % 9),
+                    "UserData": {"PlayCount": i % 3},
+                })
+            })
+            .collect();
+        for by in [
+            "SortBy=SortName",
+            "SortBy=ProductionYear&SortOrder=Descending",
+            "SortBy=DateCreated,SortName&SortOrder=Descending,Ascending",
+            "SortBy=PlayCount,ProductionYear",
+            "SortBy=Unknown",
+            "SortBy=Random",
+        ] {
+            let s = Sort::of(&Query::parse(Some(by)));
+            let mut want: Vec<usize> = (0..items.len()).collect();
+            want.sort_by(|a, b| compare(&items[*a], &items[*b], &s));
+            assert_eq!(order_by(&items, |v| v, &s), want, "{by}");
+        }
+        assert!(
+            Sort::of(&Query::parse(Some("SortBy=Random")))
+                .canon()
+                .is_none()
+        );
+        assert_eq!(
+            Sort::of(&Query::parse(Some("SortBy=Name,Year&SortOrder=Descending")))
+                .canon()
+                .as_deref(),
+            Some("name-,year-")
+        );
+    }
     use serde_json::json;
 
     fn copy(src: usize, v: Value) -> Entry {

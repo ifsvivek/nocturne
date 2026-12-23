@@ -38,16 +38,32 @@ const URL_FIELDS: [&str; 3] = ["TranscodingUrl", "DirectStreamUrl", "DeliveryUrl
 /// From a single-origin id to the merged id that now stands for it (set when a group of copies is merged), so references such as `SeriesId` point at the merged series.
 /// ponytail: in memory only; after a restart an old single id still resolves to its one server until a list merges the group again.
 #[derive(Default)]
-pub struct Aliases(Mutex<HashMap<Gid, Gid>>);
+pub struct Aliases {
+    map: Mutex<HashMap<Gid, Gid>>,
+    /// Moves whenever an alias is added or changed: what was built with the older ones is out of date.
+    epoch: std::sync::atomic::AtomicU64,
+}
 
 impl Aliases {
     pub fn set(&self, single: Gid, merged: Gid) {
-        if single != merged {
-            self.0.lock().unwrap().insert(single, merged);
+        if single == merged {
+            return;
+        }
+        let mut m = self.map.lock().unwrap();
+        // ponytail: forgotten when this many, as after a restart (a single id then resolves to its one server until a list merges the group again); an LRU if that ever shows.
+        if m.len() >= 200_000 {
+            m.clear();
+        }
+        if m.insert(single, merged) != Some(merged) {
+            self.epoch
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
     }
     pub fn get(&self, g: Gid) -> Gid {
-        self.0.lock().unwrap().get(&g).copied().unwrap_or(g)
+        self.map.lock().unwrap().get(&g).copied().unwrap_or(g)
+    }
+    pub fn epoch(&self) -> u64 {
+        self.epoch.load(std::sync::atomic::Ordering::Relaxed)
     }
 }
 

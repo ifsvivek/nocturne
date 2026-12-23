@@ -348,6 +348,7 @@ async fn local_source(
     let (st2, id, server_id) = (st.clone(), member.to_string(), rwv.server_id.clone());
     let dto = tokio::task::spawn_blocking(move || {
         let h = items::hub(&st2);
+        local_dto::probe_ahead(&st2, src, &id);
         local_dto::with_lib(&st2, src, |lib| {
             let cx = local_dto::Ctx {
                 ids: &st2.ids,
@@ -479,7 +480,7 @@ async fn report(st: State, ctx: AuthCtx, kind: Kind, body: Bytes) -> StatusCode 
             let (st2, id) = (st.clone(), m.id.clone());
             let secs = (ticks / TICKS) as u64;
             let _ = tokio::task::spawn_blocking(move || {
-                local_dto::with_lib(&st2, src, |lib| {
+                local_dto::with_lib_mut(&st2, src, |lib| {
                     local_dto::record(
                         lib,
                         &id,

@@ -113,11 +113,7 @@ fn build(shape: Shape) -> Fx {
             lib.set_played(v.id, true).unwrap();
         }
     }
-    Fx {
-        _d: d,
-        media,
-        data,
-    }
+    Fx { _d: d, media, data }
 }
 
 struct Gw {
@@ -205,8 +201,28 @@ impl Gw {
         serde_json::from_slice(&b).unwrap()
     }
 
+    async fn post(&self, p: &str) -> u16 {
+        self.http
+            .post(format!("{}{p}", self.base))
+            .header(
+                "Authorization",
+                format!(r#"MediaBrowser Token="{}""#, self.token),
+            )
+            .send()
+            .await
+            .unwrap()
+            .status()
+            .as_u16()
+    }
+
+    async fn items(&self, p: &str, key: &str) -> Vec<Value> {
+        let v = self.get(p).await;
+        v.get(key).unwrap_or(&v).as_array().unwrap().clone()
+    }
+
     async fn names(&self, q: &str) -> Vec<String> {
-        self.get(&format!("/Items?Recursive=true&SortBy=SortName&{q}")).await["Items"]
+        self.get(&format!("/Items?Recursive=true&SortBy=SortName&{q}"))
+            .await["Items"]
             .as_array()
             .unwrap()
             .iter()
@@ -229,12 +245,25 @@ fn pct(v: &mut [Duration], p: f64) -> f64 {
 async fn big_gateway_timings() {
     let shape = Shape::from_env();
     let fx = build(shape);
+    {
+        // Where a search spends its time: the kept text of the titles, then each part of a hint.
+        let lib = Library::open(&fx.data).unwrap();
+        scale::timed("first question (builds the titles)", || {
+            lib.has_kind(Kind::Movie)
+        });
+        scale::timed("search_n silent, 80 hits", || lib.search_n("silent", 80));
+        scale::timed("search_n zzz, no hit", || lib.search_n("zzz", 80));
+    }
     let g = Arc::new(start(&fx).await);
-    let sid = g.get("/Items?IncludeItemTypes=Series&Recursive=true&Limit=1").await["Items"][0]["Id"]
+    let sid = g
+        .get("/Items?IncludeItemTypes=Series&Recursive=true&Limit=1")
+        .await["Items"][0]["Id"]
         .as_str()
         .unwrap()
         .to_string();
-    let mid = g.get("/Items?IncludeItemTypes=Movie&Recursive=true&Limit=1").await["Items"][0]["Id"]
+    let mid = g
+        .get("/Items?IncludeItemTypes=Movie&Recursive=true&Limit=1")
+        .await["Items"][0]["Id"]
         .as_str()
         .unwrap()
         .to_string();
@@ -276,7 +305,24 @@ async fn big_gateway_timings() {
     for (n, p) in &calls {
         let t = Instant::now();
         let (s, b) = g.raw(p).await;
-        println!("SCALE first {n:<30} {:>9.1} ms  {s}  {} bytes", ms(t.elapsed()), b.len());
+        println!(
+            "SCALE first {n:<30} {:>9.1} ms  {s}  {} bytes",
+            ms(t.elapsed()),
+            b.len()
+        );
+    }
+    for p in [
+        "/Search/Hints?SearchTerm=silent&Limit=1",
+        "/Search/Hints?SearchTerm=silent&Limit=5",
+        "/Search/Hints?SearchTerm=silent&Limit=20",
+        "/Search/Hints?SearchTerm=neon+river&Limit=20",
+        "/Search/Hints?SearchTerm=zzz&Limit=20",
+    ] {
+        for _ in 0..2 {
+            let t = Instant::now();
+            g.raw(p).await;
+            println!("SCALE {p:<48} {:>9.1} ms", ms(t.elapsed()));
+        }
     }
     let ids1 = g.st.ids.len();
     let run = |clients: usize| {
@@ -295,7 +341,13 @@ async fn big_gateway_timings() {
                             let t = Instant::now();
                             let (s, _) = g.raw(p).await;
                             assert!(s == 200, "{p}: {s}");
-                            got.lock().unwrap().entry(n.clone()).or_default().push(t.elapsed());
+                            got.lock()
+                                .unwrap()
+                                .entry(n.clone())
+                                .or_default()
+                                .push(t.elapsed());
+                            // The gateway answers a client address at most 100 calls a second (`limits.rs`): eight clients stay under it.
+                            tokio::time::sleep(Duration::from_millis(110)).await;
                         }
                     }
                 }));
@@ -308,7 +360,10 @@ async fn big_gateway_timings() {
     };
     for clients in [1, 8] {
         let (got, wall) = run(clients).await;
-        println!("SCALE --- {clients} client(s), {rounds} rounds, {:.1} s wall", wall.as_secs_f64());
+        println!(
+            "SCALE --- {clients} client(s), {rounds} rounds, {:.1} s wall",
+            wall.as_secs_f64()
+        );
         for (n, v) in got.lock().unwrap().iter_mut() {
             println!(
                 "SCALE {clients}c {n:<30} p50 {:>8.1} ms  p95 {:>8.1} ms  ({} calls)",
@@ -318,23 +373,36 @@ async fn big_gateway_timings() {
             );
         }
     }
-    println!("SCALE ids after first pass {ids1}, after the rest {}", g.st.ids.len());
+    println!(
+        "SCALE ids after first pass {ids1}, after the rest {}",
+        g.st.ids.len()
+    );
 
     // The first call after a rescan: 50 films added by another process, the index file changes, the gateway reopens it.
     for i in 0..50 {
         scale::extra_movie(&fx.media, i, "y");
     }
     let mut lib = Library::open(&fx.data).unwrap();
-    lib.scan(std::slice::from_ref(&fx.media), &AtomicBool::new(false), |_| {})
-        .unwrap();
+    lib.scan(
+        std::slice::from_ref(&fx.media),
+        &AtomicBool::new(false),
+        |_| {},
+    )
+    .unwrap();
     drop(lib);
     for (n, p) in calls.iter().take(5) {
         let t = Instant::now();
         g.raw(p).await;
-        println!("SCALE after rescan, first {n:<30} {:>9.1} ms", ms(t.elapsed()));
+        println!(
+            "SCALE after rescan, first {n:<30} {:>9.1} ms",
+            ms(t.elapsed())
+        );
         let t = Instant::now();
         g.raw(p).await;
-        println!("SCALE after rescan, second {n:<29} {:>9.1} ms", ms(t.elapsed()));
+        println!(
+            "SCALE after rescan, second {n:<29} {:>9.1} ms",
+            ms(t.elapsed())
+        );
     }
     println!("SCALE peak RSS {} MiB", peak_rss_mib());
 }
@@ -357,14 +425,57 @@ async fn a_small_library_is_served_and_changes_show_up() {
     let again = g.names(q).await;
     assert_eq!(before, again, "the same question, the same answer");
 
+    // Search stops at its limit, with the same first hits as a longer one.
+    let name = |v: &Vec<Value>| {
+        v.iter()
+            .map(|d| d["Name"].as_str().unwrap().to_string())
+            .collect::<Vec<_>>()
+    };
+    let long = name(
+        &g.items("/Search/Hints?SearchTerm=e&Limit=100", "SearchHints")
+            .await,
+    );
+    let short = name(
+        &g.items("/Search/Hints?SearchTerm=e&Limit=5", "SearchHints")
+            .await,
+    );
+    assert_eq!(short.len(), 5);
+    assert_eq!(short, long[..5]);
+
+    // What was started is listed, what was watched moves the shows on, with the next call.
+    assert_eq!(
+        g.items("/UserItems/Resume?Limit=100", "Items").await.len(),
+        40
+    );
+    let next = g.items("/Shows/NextUp", "Items").await;
+    assert_eq!(next.len(), 6);
+    assert!(
+        next.iter()
+            .all(|e| e["ParentIndexNumber"] == 1 && e["IndexNumber"] == 3)
+    );
+    let show = next[0]["SeriesId"].as_str().unwrap();
+    let ep = next[0]["Id"].as_str().unwrap();
+    assert_eq!(g.post(&format!("/UserPlayedItems/{ep}")).await, 200);
+    let next = g.items("/Shows/NextUp", "Items").await;
+    let mine = next.iter().find(|e| e["SeriesId"] == show).unwrap();
+    assert_eq!(
+        (&mine["ParentIndexNumber"], &mine["IndexNumber"]),
+        (&json!(2), &json!(1))
+    );
+    assert_eq!(next.len(), 6);
+
     // Files added.
     for i in 0..3 {
         scale::extra_movie(&fx.media, i, "n");
     }
     let rescan = |fx: &Fx| {
         let mut lib = Library::open(&fx.data).unwrap();
-        lib.scan(std::slice::from_ref(&fx.media), &AtomicBool::new(false), |_| {})
-            .unwrap();
+        lib.scan(
+            std::slice::from_ref(&fx.media),
+            &AtomicBool::new(false),
+            |_| {},
+        )
+        .unwrap();
     };
     // The gateway notices a changed index by its modification time: leave a tick between the writes.
     tokio::time::sleep(Duration::from_millis(1100)).await;
@@ -391,7 +502,10 @@ async fn a_small_library_is_served_and_changes_show_up() {
     rescan(&fx);
     let renamed = g.names(q).await;
     assert!(renamed.iter().any(|n| n == "Renamed Film"), "{renamed:?}");
-    assert!(!renamed.iter().any(|n| *n == victim || *n == gone.0), "{renamed:?}");
+    assert!(
+        !renamed.iter().any(|n| *n == victim || *n == gone.0),
+        "{renamed:?}"
+    );
     assert_eq!(renamed.len(), 42);
 
     // An override applies with the next answer.
