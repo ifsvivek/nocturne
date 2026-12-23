@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import cfg from "../../site.config.json";
 
 // Read at build time (prerender). RELEASED env overrides the file so tests can build both variants.
@@ -55,58 +55,42 @@ function webpSize(b) {
   if (t === "VP8L") { const v = b.readUInt32LE(21); return { width: (v & 0x3fff) + 1, height: ((v >> 14) & 0x3fff) + 1 }; }
   return { width: b.readUInt16LE(26) & 0x3fff, height: b.readUInt16LE(28) & 0x3fff };
 }
-// Only the derived, size-suffixed files are bundled (scripts/make-assets.py); the 3840 captures stay out of the build.
-const shots = import.meta.glob("/src/lib/screens/sized/*.webp", { eager: true, query: "?url", import: "default" });
-// key ("home", "playback", "picker", ...) -> every width variant. NN-name-W.webp -> name.
+// Screenshots live in static/screens as <area>-<scene>-<width>.webp (scripts/capture/publish.sh); the key is <area>-<scene>.
+const SHOT_DIR = process.cwd() + "/static/screens";
 const bySize = {};
-for (const [path, url] of Object.entries(shots)) {
-  const { width, height } = webpSize(readFileSync(process.cwd() + path));
-  const key = path.split("/").pop().replace(/\.webp$/, "").replace(/^\d+-/, "").replace(/-\d+$/, "");
-  (bySize[key] ??= []).push({ url, width, height });
+for (const f of readdirSync(SHOT_DIR).filter((f) => /-\d+\.webp$/.test(f))) {
+  const { width, height } = webpSize(readFileSync(`${SHOT_DIR}/${f}`));
+  (bySize[f.replace(/-\d+\.webp$/, "")] ??= []).push({ url: `/screens/${f}`, width, height });
 }
 const ALT = {
-  home: "NOCTURNE home screen: a hero banner, the All sources filter, and Continue watching with a source mark on every card",
-  library: "A movie library grid with sort, filters, an A-Z rail and a source mark on every poster: Local, Living room or 2 sources",
-  "series-episodes": "A series page with season tabs and an episode card grid",
-  playback: "In-window playback with the player controls drawn over the video",
-  loading: "The loading overlay: the film's backdrop, its title half filled with light and a thin line showing the buffer",
-  settings: "Settings: Sources, Run setup again, the switch that allows changes to the server (off), then playback options",
-  "settings-dropdown": "Settings with the audio language drop-down open, the current choice ticked",
-  "picker-crop": "The Who's watching? profile picker: two round profile tiles, an Add profile tile and a Use as default profile box",
-  "account-menu": "The account menu with Settings, Sources, Admin, Watch together, Add another account, Switch server and Sign out",
-  "admin-dashboard": "The administrator dashboard of one server, view-only while changes are off",
-  "search-crop": "The search palette over the Movies library: a query with matching movies, people and genres, each with a thumbnail and a source mark",
-  "settings-crop": "The setting Allow NOCTURNE to change data on the server, switched off and described as off by default",
-  "video-crop": "The video picture on its own, without the player controls",
-  "controls-crop": "The player control bar: seek, play, chapters, audio, subtitles and volume",
-  "alternates-crop": "Versions and sources: one film on three sources, Living room, Local and Study, with quality, and Always prefer this source",
-  "first-run": "Setup, step 2 of 5: Where is your media? Local folders, A Jellyfin server, or Both",
-  sources: "Settings, Sources: This computer with one folder, and the servers Living room and Study, all online",
-  "local-folders": "Local folders: one indexed folder, Online details switched on for TVmaze and MusicBrainz with TMDB off, and the providers' credits",
-  couch: "Couch mode: Home in a larger layout with a thick focus ring on Play and a hint bar for the gamepad buttons",
-  smart: "The smart collection Added this week: a poster grid over every source, each card marked Local, Living room or Study",
-  "smart-menu-crop": "The Smart menu in the header: Unwatched 4K movies, Added this week, Unwatched shows, Continue watching, Top rated not watched, Manage smart collections",
-  "downloads-crop": "The Downloads panel: Northbound Lights downloading, 50 MB of 417 MB, with Pause and Cancel",
-  "hdr-crop": "The HDR question in the player: Play here in SDR, or Open in HDR pop-out window, with Remember my choice",
-  "trakt-crop": "The Trakt dialog: what is sent to Trakt, then Connect Trakt and Advanced: use your own Client ID",
-  "server-ui": "Home in a server's own layout (Study) with only that server in the source filter: its My media tiles, Continue Watching, Next Up and Recently Added rows",
-  calendar: "The Calendar in week view: Night Shift Radio episodes marked On your server and Airing soon, and other shows marked Not on your servers, each with season, episode and air time",
-  requests: "The Requests page: three requested films, each with a poster, year, request date and an Approved tag, under tabs All, Pending, Approved, Available and Declined",
-  gateway: "Settings, Gateway: the gateway switched on, its status Online at a loopback address, a QR code, and the sign-in with Regenerate password",
-  discover: "Requests, Discover: search, All, Movies and Shows filters, Trending, Popular and Upcoming, genre buttons and a grid of poster cards marked Available on your servers, Pending or Not requested",
-  dashboard: "The server's web dashboard: counters for titles, missing, downloading and speeds, module health with Downloads, Library manager, Requests, Storage, Sources and Gateway running, one download in progress, disk space, scheduled jobs and recent activity",
-  queue: "The dashboard's Queue: one film seeding at 100 percent and another downloading at 80 percent, with Pause and Remove",
-  "web-library": "The dashboard's Library: films, shows, an artist and an author as cards with All, Movies, Shows, Music and Books tabs and an Add title button",
-  "web-servers": "The dashboard's Servers page with the Add a server dialog: kind Jellyfin, address, and sign-in by password, Quick Connect or API key",
-  "app-servers": "The app's Settings, NOCTURNE Servers: this computer's server online at version 0.7.5 with its modules, Use this server, Open dashboard and Install, and a field to add another server by address",
-  "app-downloads": "The app's Server pages, Downloads: two films downloading with progress, Pause and Remove, and the DHT, local peer discovery and UPnP switches",
-  users: "The server dashboard's Users page: seven people with the roles Administrator, Guest, Teenagers, Member, Owner, Library manager and Restricted / Kids, their library access and parental limits, devices and last sign-in, with Add user and Invite",
-  role: "The dashboard's role editor for a custom role, Teenagers: permission switches by area with Risky marks, play, history and requests switched on, and a Can do and Cannot do summary",
-  "server-library": "The dashboard's Library after a scan of existing folders: twelve films and two shows, each with how many of its files are on disk, and Unmatched (0), Scan folders and Add title",
-  "web-play": "The Jellyfin web client playing a film from the NOCTURNE server's own library folder through its gateway, with the player controls shown",
-  "home-server": "The app's Home browsing a NOCTURNE server: a billboard of one of its films and the Latest in Movies row with posters from the server's scan",
-  "first-run-server": "Setup, step 2 of 5: Where is your media? Local folders, A Jellyfin server, A NOCTURNE server (chosen) or Both",
-  "sections-crop": "Home of Living room: the server's home sections, each with On or Off and up and down arrows, view-only until server changes are on",
+  "app-home": "NOCTURNE Home: a full-width hero for a film with Play and More info, then a Latest in Movies row of posters",
+  "app-home-light": "NOCTURNE Home in light mode: the same hero and rows on a light page",
+  "app-movies": "The Movies library as a poster grid with sort, filters, an A to Z rail and Poster, Thumb and List views",
+  "app-shows": "The Shows library as a poster grid with season count badges",
+  "app-detail": "A film page with its backdrop, title, Play, Mark watched and Favourite buttons, rating, genres and the added date",
+  "app-show": "A show page with a season tab and a grid of episode thumbnails, each with its title, rating and short summary",
+  "app-search": "Search over the Movies library: a query with Shows and Episodes chips and a list of matching titles",
+  "app-player": "Playback inside the app window: the film fills the window and the player controls are drawn over it with seek bar, play, skip and volume",
+  "app-player-video": "The video picture on its own, without the player controls",
+  "app-player-controls": "The player control bar: seek, play, skip, audio, subtitles and volume",
+  "app-discover": "Requests, Discover: search, filters for All, Movies and Shows, Trending, Popular and Upcoming, genre buttons and a grid of poster cards",
+  "app-server-library": "The app's server pages, Library: the titles a NOCTURNE server follows, each with Search now and Releases and a monitored switch",
+  "app-server-queue": "The app's server pages, Downloads: transfers in progress with their progress and speed",
+  "app-appearance": "Settings, Appearance: Mode, Accent colour with seven accents, the Glass effect switch, grid density and reduce motion",
+  "app-general": "Settings, Sources: the Server changes group with the switch Allow NOCTURNE to change data on the server, off by default",
+  "app-mystuff": "The My stuff menu in the header: Collections, Playlists, Favourites, Calendar and the smart collections",
+  "dash-home": "The server dashboard: a hero for a recently added title and shelves of recently added titles and missing ones",
+  "dash-home-light": "The server dashboard in light mode",
+  "dash-home-phone": "The server dashboard on a phone: hero, navigation bar at the bottom and a Recently added shelf",
+  "dash-library": "The dashboard's Library: a poster wall of films and shows with filters for All, Movies, Shows, Music and Books",
+  "dash-title": "A title page on the dashboard: hero, file on disk with its quality, and a Search releases button",
+  "dash-queue": "The dashboard's Queue: two films downloading and one seeding, each with progress, speed and Pause or Remove",
+  "dash-calendar": "The dashboard's Calendar for the month with episodes and film premieres on their days",
+  "dash-requests": "The dashboard's Requests: films and a show with the status Available, Approved or Pending and who asked",
+  "dash-users": "The dashboard's Users: seven people with their roles, access, devices and last sign-in",
+  "dash-roles": "The dashboard's Roles: Owner, Administrator, Library manager, Member, Restricted / Kids and Guest with their permission counts",
+  "dash-settings": "The dashboard's Settings: the server's modules with Running and Off states and switches",
+  "dash-palette": "The dashboard's command palette over Home: a search for pages and titles with matching films",
 };
 // Image props for one screenshot: src (largest), srcset, intrinsic size and alt, so layout never shifts.
 export function shot(key) {

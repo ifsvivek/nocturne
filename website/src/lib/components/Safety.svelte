@@ -53,8 +53,7 @@
     </dl>
 
     <div class="reveal mx-auto mt-[clamp(56px,7vw,96px)] max-w-[1000px]">
-      <Shot name="settings-crop" sizes="(min-width: 1040px) 1000px, 100vw">
-        <span class="reticle" aria-hidden="true"></span>
+      <Shot name="app-general" sizes="(min-width: 1040px) 1000px, 100vw">
       </Shot>
       <p class="mt-5 text-center text-sm text-ink-3">The browsing and playback crate only sends GET requests, and a test in the repository fails if a write call appears. The capture shows a fresh install's default: off. Setup shows the same switch, with what it allows in plain words, before you start.</p>
     </div>

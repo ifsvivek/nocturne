@@ -1,7 +1,7 @@
 <script>
   import { UI, shot } from "#lib/site.js";
   import Next from "./Next.svelte";
-  const s = shot("playback");
+  const s = shot("app-player");
 </script>
 
 <!-- The features page opens on the app playing a film, between two black letterbox bars. -->
