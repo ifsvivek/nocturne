@@ -217,7 +217,7 @@ def scene(w, h, seed, pal, kind):
                                 a = int(rng.integers(110, 255))
                                 dd.rectangle((wx, wy, wx + 6, wy + 9), fill=(min(255, 200 + a // 10), min(255, 150 + a // 4), 90))
                 x += bw + int(rng.integers(0, 10))
-    out = np.asarray(im, np.float32) + rng.normal(0, 1.6, (h, w, 1))  # dither so gradients do not band
+    out = np.asarray(im, np.float32) + rng.normal(0, 2.2, (h, w, 3))  # dither (per channel) so gradients do not band, even after JPEG
     return Image.fromarray(np.clip(out, 0, 255).astype(np.uint8))
 
 
@@ -302,9 +302,9 @@ def square(sc, title, sub, seed, n=700):
     return s
 
 
-def save_jpg(im, path, q=84):
+def save_jpg(im, path, q=93):
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    im.convert("RGB").save(path, "JPEG", quality=q, optimize=True, progressive=True)
+    im.convert("RGB").save(path, "JPEG", quality=q, subsampling=0, optimize=True, progressive=True)
 
 
 # ----------------------------------------------------------------------------------------- nfo / media

@@ -1,8 +1,8 @@
 <script>
   import { shot } from "#lib/site.js";
   import Next from "./Next.svelte";
-  const video = shot("video-crop");
-  const controls = shot("controls-crop");
+  const video = shot("app-player-video");
+  const controls = shot("app-player-controls");
   const steps = [
     ["Your sources", "Local files are read where they sit on disk. Jellyfin servers are only read from while you browse and play.", true],
     ["Controls, drawn on the GPU", "The whole interface is a native Rust app rendered on the GPU: libraries, details, the player controls and the admin dashboard."],

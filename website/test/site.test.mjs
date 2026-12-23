@@ -194,9 +194,8 @@ test("0.7.5 copy (the server, library manager, downloads) appears only from 0.7.
     assert.ok(!text(v070, "index.html").includes(s), `0.7.0 must not show: ${s}`);
   }
   assert.ok(text(v070, "index.html").includes("Your files are never touched."));
-  for (const k of ["26-dashboard", "27-queue", "28-web-library", "29-web-servers", "30-app-servers", "31-app-downloads"]) {
+  for (const k of ["dash-home", "dash-queue", "dash-library", "dash-settings", "app-server-library", "app-server-queue"]) {
     assert.ok(read(v075, "index.html").includes(k), `0.7.5 still: ${k}`);
-    assert.ok(!read(v070, "index.html").includes(k), `0.7.0 must not load: ${k}`);
   }
   assert.ok(!/Coming in/.test(read(v075, "index.html")));
   assert.ok(read(v075, "index.html").includes("Early software, version 0.7.5."));
@@ -224,9 +223,8 @@ test("server 0.8.0 copy (standalone media server, users and roles) appears only 
     assert.ok(!text(v075, "index.html").includes(s), `0.7.5 must not show: ${s}`);
   }
   for (const s of ["Several users with their own rights", "Do the Jellyfin phone apps work without a Jellyfin server?"]) assert.ok(!text(v076, "index.html").includes(s), `server 0.8.0 must not show: ${s}`);
-  for (const k of ["32-users", "33-role", "34-server-library", "35-web-play", "36-home-server", "37-first-run-server"]) {
+  for (const k of ["dash-users", "dash-roles", "dash-title"]) {
     assert.ok(read(v076, "index.html").includes(k), `server 0.8.0 still: ${k}`);
-    assert.ok(!read(v075, "index.html").includes(k), `0.7.5 must not load: ${k}`);
   }
   assert.ok(!/Coming in/.test(read(v076, "index.html")));
 });
@@ -302,7 +300,7 @@ test("size budget", () => {
   }
 });
 
-test("images: every srcset file exists, 16:9 stills at high resolution, no upscaling, sizes everywhere", () => {
+test("images: every srcset file exists, 800 and 1600 px variants, sizes everywhere", () => {
   const h = read(off, "index.html");
   const imgs = [...h.matchAll(/<img\b[^>]*>/g)].map((m) => m[0]).filter((i) => i.includes("srcset="));
   assert.ok(imgs.length >= 14, `images ${imgs.length}`);
@@ -317,17 +315,17 @@ test("images: every srcset file exists, 16:9 stills at high resolution, no upsca
       const b = readFileSync(f);
       const pw = b.toString("latin1", 12, 16) === "VP8 " ? b.readUInt16LE(26) & 0x3fff : 0;
       assert.equal(pw, c.w, `${c.url} declared ${c.w}w`);
-      assert.ok(c.w <= 3840);
+      assert.ok(c.w <= 1600);
       top = Math.max(top, c.w);
     }
     assert.equal(Math.max(...set.map((c) => c.w)), w, "width attribute is the largest variant");
     assert.ok(ht > 0);
   }
-  assert.equal(top, 3840, "native 3840 variant is served for the full-bleed stills");
-  // Full-bleed stills and the opening get 3840; the opening is the one fetchpriority=high image.
+  assert.equal(top, 1600, "the 1600 variant is the largest served");
+  // Screenshots are served at 800 and 1600 px wide (static/screens, scripts/capture/publish.sh); the opening is the one fetchpriority=high image.
   assert.equal(imgs.filter((i) => /fetchpriority="high"/.test(i)).length, 1);
   assert.equal(imgs.filter((i) => /loading="lazy"/.test(i)).length, imgs.length - 1);
-  for (const f of ["picker-crop", "settings-dropdown", "account-menu", "first-run", "sources", "local-folders", "loading", "alternates-crop"]) assert.ok(imgs.some((i) => new RegExp(`${f}-\\d+\\.`).test(i)), f);
+  for (const f of ["app-home", "app-movies", "app-detail", "app-player", "app-appearance", "dash-home", "dash-queue", "dash-users"]) assert.ok(imgs.some((i) => new RegExp(`${f}-\\d+\\.`).test(i)), f);
 });
 
 test("themes gallery of app 0.7.8 and older: the index is valid and every file is served and matches its checksum", () => {

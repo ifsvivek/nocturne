@@ -144,16 +144,6 @@
       <figcaption class="sr-only">Local folders, a Jellyfin server and another server flow into one library.</figcaption>
     </figure>
     <p class="subtitle">Point NOCTURNE at folders on your disk, at one or several Jellyfin servers, or at both. Everything lands in one catalog you browse and search in one place, and the same film on two sources shows once, with the other copy listed as an alternate.</p>
-    <div class="reveal mx-auto mt-[clamp(56px,7vw,96px)] w-[min(1320px,100%-40px)]"><Shot name="first-run" sizes={framed} /></div>
-    <div class="stagger mx-auto mt-6 grid w-[min(1520px,100%-40px)] gap-6 md:grid-cols-2">
-      <figure class="m-0"><Shot name="sources" sizes={two} /><figcaption class="mt-4 text-sm text-ink-2">Settings, Sources: the order is the priority when a title is in more than one place.</figcaption></figure>
-      <figure class="m-0"><Shot name="local-folders" sizes={two} /><figcaption class="mt-4 text-sm text-ink-2">Local folders: indexed in place. Online details are optional, per provider, with their credits on the page.</figcaption></figure>
-    </div>
-    <div class="stagger wrap mt-[clamp(56px,7vw,96px)] grid gap-x-8 gap-y-12 md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] md:items-end">
-      <figure class="m-0"><Shot name="smart" sizes={left} /><figcaption class="mt-4 text-sm text-ink-2">A smart collection: a saved rule over every source, kept on this computer.</figcaption></figure>
-      <figure class="m-0"><Shot name="smart-menu-crop" sizes={right} /><figcaption class="mt-4 text-sm text-ink-2">Five starters in the header's Smart menu; make your own with a live match count.</figcaption></figure>
-    </div>
-    <figure class="reveal mx-auto mt-[clamp(56px,7vw,96px)] mb-0 w-[min(760px,100%-40px)]"><Shot name="downloads-crop" sizes={narrow} /><figcaption class="mt-4 text-center text-sm text-ink-2">Download to this computer: the copy lands in your local library as a second source. Plain reads, resumable, one at a time.</figcaption></figure>
     <div class="wrap mt-14">
       <ul class="tick stagger gap-x-12 sm:grid-cols-2 lg:grid-cols-3">{#each sources.map(tick) as [t, v]}<li>{t}{#if v} <Next {v} />{/if}</li>{/each}</ul>
       <p class="m-0 mt-10 max-w-[80ch] text-sm text-ink-3">Online details come from <a href="https://www.themoviedb.org" rel="noopener">TMDB</a>, <a href="https://www.tvmaze.com" rel="noopener">TVmaze</a>, MusicBrainz and the Cover Art Archive. This product uses the TMDB API but is not endorsed or certified by TMDB. TV data from TVmaze.com, licensed CC BY-SA 4.0.</p>
@@ -162,31 +152,27 @@
 
   <section class="pb-[clamp(110px,14vw,220px)]" aria-labelledby="s1">
     <header class="reveal wrap mb-[clamp(32px,4vw,56px)] text-center"><span class="role">Scene 2</span><h2 id="s1" class="scene-title">Browse</h2></header>
-    <Shot name="home" bleed sizes={bleed} class="reveal" />
+    <Shot name="app-home" bleed sizes={bleed} class="reveal" />
     <p class="subtitle">Home picks up where you left off with Continue Watching and Next Up, from every source at once. Libraries page through with sort, filters and an A-Z rail.</p>
     <div class="stagger wrap mt-[clamp(56px,7vw,96px)] grid gap-x-8 gap-y-12 md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] md:items-end">
-      <figure class="m-0"><Shot name="library" sizes={left} /><figcaption class="mt-4 text-sm text-ink-2">Posters, thumbs or lists, by genre, studio, year, tag, collection, playlist or favourite.</figcaption></figure>
-      <figure class="m-0"><Shot name="search-crop" sizes={right} /><figcaption class="mt-4 text-sm text-ink-2"><kbd>Ctrl</kbd> <kbd>K</kbd> or <kbd>/</kbd> searches every source from any screen.</figcaption></figure>
+      <figure class="m-0"><Shot name="app-movies" sizes={left} /><figcaption class="mt-4 text-sm text-ink-2">One catalog of films from local folders and servers: posters, thumbs or lists, sorted and filtered.</figcaption></figure>
+      <figure class="m-0"><Shot name="app-search" sizes={right} /><figcaption class="mt-4 text-sm text-ink-2"><kbd>Ctrl</kbd> <kbd>K</kbd> or <kbd>/</kbd> searches every source from any screen, with chips for shows, episodes and people.</figcaption></figure>
     </div>
   </section>
 
   <section class="pb-[clamp(110px,14vw,220px)]" aria-labelledby="s2">
     <header class="reveal wrap mb-[clamp(32px,4vw,56px)] text-center"><span class="role">Scene 3</span><h2 id="s2" class="scene-title">Details</h2></header>
     <div class="stagger mx-auto grid w-[min(1520px,100%-40px)] gap-6 md:grid-cols-2">
-      <Shot name="alternates-crop" sizes={two} />
-      <Shot name="series-episodes" sizes={two} />
+      <Shot name="app-detail" sizes={two} />
+      <Shot name="app-show" sizes={two} />
     </div>
     <p class="subtitle">Movies, series, seasons and episodes get full pages with cast, chapters, similar items, extras and media info. Season tabs lead into an episode grid and autoplay into the next one. When a title lives on more than one source, Versions and sources lists every copy with its quality, and Play uses the one you prefer. <Next /> Movie and show pages also list the collections a title is included in (Jellyfin 12 and newer). <Next v="0.4.0" /></p>
   </section>
 
   <section class="pb-[clamp(110px,14vw,220px)]" aria-labelledby="s3">
     <header class="reveal wrap mb-[clamp(32px,4vw,56px)] text-center"><span class="role">Scene 4</span><h2 id="s3" class="scene-title">Playback</h2></header>
-    <Shot name="playback" bleed sizes={bleed} class="letterbox" />
+    <Shot name="app-player" bleed sizes={bleed} class="letterbox" />
     <p class="subtitle">The film plays inside the window, whether it streams from a server or sits on your disk. libmpv renders with hardware decoding into a Wayland subsurface, and the controls are drawn over the picture.</p>
-    <div class="stagger mx-auto mt-[clamp(56px,7vw,96px)] grid w-[min(1520px,100%-40px)] gap-6 md:grid-cols-2">
-      <figure class="m-0"><Shot name="loading" sizes={two} /><figcaption class="mt-4 text-sm text-ink-2">While it loads, the film's backdrop fills the screen and its title fills with light as the buffer grows.</figcaption></figure>
-      <figure class="m-0"><Shot name="hdr-crop" sizes={two} /><figcaption class="mt-4 text-sm text-ink-2">An HDR film asks: SDR in the window, or the HDR pop-out window. Real HDR needs an HDR display and mpv 0.42 or newer.</figcaption></figure>
-    </div>
     <div class="wrap mt-14">
       <ul class="tick stagger gap-x-12 sm:grid-cols-2 lg:grid-cols-3">{#each player.map(tick) as [t, v]}<li>{t}{#if v} <Next {v} />{/if}</li>{/each}</ul>
     </div>
@@ -194,7 +180,6 @@
 
   <section class="pb-[clamp(110px,14vw,220px)]" aria-labelledby="s7">
     <header class="reveal wrap mb-[clamp(32px,4vw,56px)] text-center"><span class="role">Scene 5</span><h2 id="s7" class="scene-title">Living room</h2><Next v="0.4.0" class="mt-5 ml-0" /></header>
-    <div class="reveal mx-auto w-[min(1320px,100%-40px)]"><Shot name="couch" sizes={framed} /></div>
     <p class="subtitle">Couch mode turns NOCTURNE into a ten-foot screen: a larger layout, a thicker focus ring and a hint bar, driven by a gamepad, a remote or the keyboard. Set it On, or Automatic to switch it on when a gamepad connects or on a large display.</p>
     <div class="wrap mt-14">
       <ul class="tick stagger gap-x-12 sm:grid-cols-2">{#each couch as c}<li>{c}</li>{/each}</ul>
@@ -210,23 +195,18 @@
         <div class="rule pt-5"><dt class="role">{t}</dt><dd class="m-0 mt-3 text-ink-2">{d}{#if credit}<span class="mt-3 block text-sm text-ink-3">{credit}</span>{/if}</dd></div>
       {/each}
     </dl>
-    <figure class="reveal mx-auto mt-14 mb-0 w-[min(760px,100%-40px)]"><Shot name="trakt-crop" sizes={narrow} /><figcaption class="mt-4 text-center text-sm text-ink-2">Connect Trakt: one click, then a sign-in on trakt.tv in your browser. Your own Trakt app's Client ID stays an advanced option.</figcaption></figure>
   </section>
 
   <section class="pb-[clamp(110px,14vw,220px)]" aria-labelledby="s4">
     <header class="reveal wrap mb-[clamp(32px,4vw,56px)] text-center"><span class="role">Scene 7</span><h2 id="s4" class="scene-title">Profiles</h2></header>
-    <div class="stagger mx-auto grid w-[min(1520px,100%-40px)] gap-6 md:grid-cols-2">
-      <Shot name="picker-crop" sizes={two} />
-      <Shot name="account-menu" sizes={two} />
-    </div>
     <p class="subtitle">With two or more remembered accounts on a Jellyfin server, NOCTURNE opens on Who's watching?. Pick a profile with the mouse or the arrow keys and Enter, no password. Tick Use as default profile to skip the picker next time. The account menu has Switch profile, and profile pictures show in the header and the menu. Switching is a local sign-in: nothing is written to the server.</p>
   </section>
 
   <section class="pb-[clamp(110px,14vw,220px)]" aria-labelledby="s5">
     <header class="reveal wrap mb-[clamp(32px,4vw,56px)] text-center"><span class="role">Scene 8</span><h2 id="s5" class="scene-title">Settings</h2></header>
     <div class="stagger mx-auto grid w-[min(1520px,100%-40px)] gap-6 md:grid-cols-2">
-      <Shot name="settings" sizes={two} />
-      <Shot name="settings-dropdown" sizes={two} />
+      <Shot name="app-appearance" sizes={two} />
+      <Shot name="app-general" sizes={two} />
     </div>
     <p class="subtitle">Options with several choices are drop-downs: click the value, pick one, and Esc closes it unchanged. On and Off settings are switches. A Default profile drop-down sets who opens at launch, and a Sources section adds, orders and signs in to your folders and servers. <Next /> A server behind a gateway or reverse proxy can get an extra header, kept in the keyring. <Next v="0.4.0" /> Every text field edits like any other: select with the mouse or Shift and the arrows, double-click a word, copy, cut and paste. <Next v="0.5.0" /> Changes apply immediately and are saved on this device.</p>
   </section>
@@ -238,15 +218,10 @@
         <div class="rule pt-5"><dt class="role">{t}</dt><dd class="m-0 mt-3 text-ink-2">{d}</dd></div>
       {/each}
     </dl>
-    <div class="stagger wrap mt-[clamp(56px,7vw,96px)] grid gap-x-8 gap-y-12 md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] md:items-end">
-      <figure class="m-0"><Shot name="server-ui" sizes={left} /><figcaption class="mt-4 text-sm text-ink-2">Server UI: with Study alone in the source filter, Home follows that server's own layout.</figcaption></figure>
-      <figure class="m-0"><Shot name="sections-crop" sizes={right} /><figcaption class="mt-4 text-sm text-ink-2">Settings, Sources, Sections: the server's home sections for your account, editable once server changes are on.</figcaption></figure>
-    </div>
   </section>
 
   <section class="pb-[clamp(110px,14vw,220px)]" aria-labelledby="s6">
     <header class="reveal wrap mb-[clamp(32px,4vw,56px)] text-center"><span class="role">Scene 10</span><h2 id="s6" class="scene-title">Admin</h2></header>
-    <div class="reveal mx-auto w-[min(1320px,100%-40px)]"><Shot name="admin-dashboard" sizes={framed} /></div>
     <p class="subtitle">Administrators get each server's dashboard in the same app: activity, sessions, devices, tasks, libraries, users, plugins, API keys and logs. It stays view-only until changes are allowed, and every change asks first.</p>
   </section>
 
@@ -260,8 +235,8 @@
       {/each}
     </dl>
     <div class="stagger wrap mt-14 grid gap-10 md:grid-cols-2">
-      <figure class="m-0"><Shot name="calendar" sizes={two} /><figcaption class="mt-4 text-sm text-ink-2">Calendar, week view: on your server, airing soon and not on your servers.</figcaption></figure>
-      <figure class="m-0"><Shot name="requests" sizes={two} /><figcaption class="mt-4 text-sm text-ink-2">Requests: what you asked your Seerr server for, and its status.</figcaption></figure>
+      <figure class="m-0"><Shot name="dash-calendar" sizes={two} /><figcaption class="mt-4 text-sm text-ink-2">The dashboard's Calendar: what the server watches for, by day.</figcaption></figure>
+      <figure class="m-0"><Shot name="dash-requests" sizes={two} /><figcaption class="mt-4 text-sm text-ink-2">The dashboard's Requests: what people asked for and its status.</figcaption></figure>
     </div>
   </section>
   {/if}
@@ -271,8 +246,7 @@
     <header class="reveal wrap mb-[clamp(32px,4vw,56px)] text-center"><span class="role">Scene 12</span><h2 id="s11" class="scene-title">The gateway and Discover</h2></header>
     <p class="subtitle">Your phone and TV apps can use everything NOCTURNE gathers, and finding something new starts in the same window. Both are optional and off until you turn them on.</p>
     <div class="stagger wrap mt-14 grid gap-10 md:grid-cols-2">
-      <figure class="m-0"><Shot name="gateway" sizes={two} /><figcaption class="mt-4 text-sm text-ink-2">Settings, Gateway: the address with a QR code, who may connect, and the devices signed in.</figcaption></figure>
-      <figure class="m-0"><Shot name="discover" sizes={two} /><figcaption class="mt-4 text-sm text-ink-2">Requests, Discover: trending titles with their status on your sources.</figcaption></figure>
+      <figure class="m-0"><Shot name="app-discover" sizes={two} /><figcaption class="mt-4 text-sm text-ink-2">Requests, Discover: trending titles with their status on your sources.</figcaption></figure>
     </div>
     <dl class="stagger mx-auto mt-14 grid w-[min(1000px,100%-40px)] gap-x-14 gap-y-10 md:grid-cols-2">
       {#each [...gateway, ...discover] as [t, d]}
@@ -286,10 +260,10 @@
   <section class="pb-[clamp(110px,14vw,220px)]" aria-labelledby="s12">
     <header class="reveal wrap mb-[clamp(32px,4vw,56px)] text-center"><span class="role">Scene 13</span><h2 id="s12" class="scene-title">The server</h2></header>
     <p class="subtitle">NOCTURNE now comes in two parts: the app you watch in, and a server that looks after your library, on the same computer or another one.</p>
-    <div class="reveal mx-auto mt-14 w-[min(1320px,100%-40px)]"><Shot name="dashboard" sizes={framed} /></div>
+    <div class="reveal mx-auto mt-14 w-[min(1320px,100%-40px)]"><Shot name="dash-home" sizes={framed} /></div>
     <div class="stagger wrap mt-10 grid gap-10 md:grid-cols-2">
-      <figure class="m-0"><Shot name="app-servers" sizes={two} /><figcaption class="mt-4 text-sm text-ink-2">Settings, NOCTURNE Servers: this computer's server with its modules, and a field to add another by address.</figcaption></figure>
-      <figure class="m-0"><Shot name="web-servers" sizes={two} /><figcaption class="mt-4 text-sm text-ink-2">The dashboard's Servers page: add a Jellyfin or NOCTURNE server by password, Quick Connect or API key.</figcaption></figure>
+      <figure class="m-0"><Shot name="app-server-library" sizes={two} /><figcaption class="mt-4 text-sm text-ink-2">The app's server pages, Library: every title the server follows, with a Search now button and a release list.</figcaption></figure>
+      <figure class="m-0"><Shot name="dash-settings" sizes={two} /><figcaption class="mt-4 text-sm text-ink-2">The dashboard's Settings: switch the server's modules on and off.</figcaption></figure>
     </div>
     <dl class="stagger mx-auto mt-14 grid w-[min(1000px,100%-40px)] gap-x-14 gap-y-10 md:grid-cols-2">
       {#each server as [t, d]}
@@ -302,9 +276,9 @@
     <header class="reveal wrap mb-[clamp(32px,4vw,56px)] text-center"><span class="role">Scene 14</span><h2 id="s13" class="scene-title">Library manager and downloads</h2></header>
     <p class="subtitle">Tell it what you want to watch, listen to or read, and it fills the library while you sleep. Everything here is off until you switch it on.</p>
     <div class="stagger wrap mt-14 grid gap-10 md:grid-cols-2">
-      <figure class="m-0"><Shot name="web-library" sizes={two} /><figcaption class="mt-4 text-sm text-ink-2">The dashboard's Library: films, shows, music and books the server follows.</figcaption></figure>
-      <figure class="m-0"><Shot name="queue" sizes={two} /><figcaption class="mt-4 text-sm text-ink-2">The Queue: a film downloading, another seeding after its import.</figcaption></figure>
-      <figure class="m-0 md:col-span-2 md:mx-auto md:w-1/2"><Shot name="app-downloads" sizes={two} /><figcaption class="mt-4 text-sm text-ink-2">The same downloads in the app, with the torrent engine's network switches.</figcaption></figure>
+      <figure class="m-0"><Shot name="dash-library" sizes={two} /><figcaption class="mt-4 text-sm text-ink-2">The dashboard's Library: films and shows the server follows, with their posters.</figcaption></figure>
+      <figure class="m-0"><Shot name="dash-queue" sizes={two} /><figcaption class="mt-4 text-sm text-ink-2">The Queue: two films downloading and one seeding after its import.</figcaption></figure>
+      <figure class="m-0 md:col-span-2 md:mx-auto md:w-1/2"><Shot name="app-server-queue" sizes={two} /><figcaption class="mt-4 text-sm text-ink-2">The same downloads in the app, with the torrent engine's progress.</figcaption></figure>
     </div>
     <dl class="stagger mx-auto mt-14 grid w-[min(1000px,100%-40px)] gap-x-14 gap-y-10 md:grid-cols-2">
       {#each manager as [t, d]}
@@ -318,13 +292,8 @@
   <section class="pb-[clamp(110px,14vw,220px)]" aria-labelledby="s14">
     <header class="reveal wrap mb-[clamp(32px,4vw,56px)] text-center"><span class="role">Scene 15</span><h2 id="s14" class="scene-title">Your own media server</h2></header>
     <p class="subtitle">The server can be the whole show: your folders, your artwork, your phone and TV apps, with no other media server anywhere in the house.</p>
-    <div class="reveal mx-auto mt-14 w-[min(1320px,100%-40px)]"><Shot name="web-play" sizes={framed} /></div>
     <div class="stagger wrap mt-10 grid gap-10 md:grid-cols-2">
-      <figure class="m-0"><Shot name="server-library" sizes={two} /><figcaption class="mt-4 text-sm text-ink-2">The dashboard's Library after a scan: what was already in your folders, with what is on disk.</figcaption></figure>
-      {#if v076}
-      <figure class="m-0"><Shot name="home-server" sizes={two} /><figcaption class="mt-4 text-sm text-ink-2">The same films in the app, browsed through the server.</figcaption></figure>
-      <figure class="m-0 md:col-span-2 md:mx-auto md:w-1/2"><Shot name="first-run-server" sizes={two} /><figcaption class="mt-4 text-sm text-ink-2">First run: A NOCTURNE server, next to local folders and Jellyfin.</figcaption></figure>
-      {/if}
+      <figure class="m-0"><Shot name="dash-title" sizes={two} /><figcaption class="mt-4 text-sm text-ink-2">A title page on the dashboard: its files, quality and a search for new copies.</figcaption></figure>
     </div>
     <dl class="stagger mx-auto mt-14 grid w-[min(1000px,100%-40px)] gap-x-14 gap-y-10 md:grid-cols-2">
       {#each standalone as [t, d]}
@@ -337,8 +306,8 @@
     <header class="reveal wrap mb-[clamp(32px,4vw,56px)] text-center"><span class="role">Scene 16</span><h2 id="s15" class="scene-title">Family: users and roles</h2></header>
     <p class="subtitle">One server for the whole household, and everyone gets their own corner of it.</p>
     <div class="stagger wrap mt-14 grid gap-10 md:grid-cols-2">
-      <figure class="m-0"><Shot name="users" sizes={two} /><figcaption class="mt-4 text-sm text-ink-2">Users: each person's roles, libraries, age limit and devices.</figcaption></figure>
-      <figure class="m-0"><Shot name="role" sizes={two} /><figcaption class="mt-4 text-sm text-ink-2">A role of your own: switch on what it may do, and read what it cannot.</figcaption></figure>
+      <figure class="m-0"><Shot name="dash-users" sizes={two} /><figcaption class="mt-4 text-sm text-ink-2">Users: each person's roles, libraries, age limit and devices.</figcaption></figure>
+      <figure class="m-0"><Shot name="dash-roles" sizes={two} /><figcaption class="mt-4 text-sm text-ink-2">The roles that come with the server, and a matrix of what each one may do.</figcaption></figure>
     </div>
     <dl class="stagger mx-auto mt-14 grid w-[min(1000px,100%-40px)] gap-x-14 gap-y-10 md:grid-cols-2">
       {#each family as [t, d]}
