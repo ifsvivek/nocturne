@@ -39,6 +39,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.layout
@@ -326,10 +327,17 @@ fun SearchScreen(vm: Model) {
         delay(300)
         term = text.trim()
     }
+    // A television that comes back to its results goes to them, not into the field, which would open the keyboard over them.
+    val tv = LocalTv.current
+    var typing by remember { mutableStateOf(!tv || term.length < 2) }
+    LaunchedEffect(Unit) {
+        delay(800)
+        typing = true
+    }
     val l = if (term.length < 2) null else load(vm, "search/$term") { it.search(term) }
     LazyColumn(Modifier.fillMaxSize().testTag("search"), contentPadding = LocalPagePadding.current, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item(key = "field") {
-            Box(Modifier.padding(horizontal = pagePad, vertical = 8.dp)) { Field(text, { text = it }, "Search", "", Modifier.testTag("query"), action = ImeAction.Search) { term = text.trim() } }
+            Box(Modifier.padding(horizontal = pagePad, vertical = 8.dp)) { Field(text, { text = it }, "Search", "", Modifier.testTag("query").focusProperties { canFocus = typing }, action = ImeAction.Search) { term = text.trim() } }
         }
         if (l != null) {
             val d = l.data

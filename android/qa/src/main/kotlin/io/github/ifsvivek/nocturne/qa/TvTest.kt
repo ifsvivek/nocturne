@@ -132,6 +132,17 @@ class TvTest : Qa() {
         until(4_000, "the row forgot $at, it is ${focused()}") { name(focused()) == name(at) }
     }
 
+    /** Back from a film to the results it was found in: on the film, without the keyboard. */
+    @Test
+    fun b4_searchRemembers() {
+        signedIn()
+        open("Quiet Orbit")
+        keys(KEYCODE_BACK, gap = 1_500)
+        find(tag("query"))
+        until(4_000, "came back to ${focused()}") { focusIn(By.desc("Quiet Orbit")) }
+        check("mInputShown=true" !in dumpsys("input_method")) { "the keyboard is open" }
+    }
+
     private val films by lazy { ask { views() }.flatMap { v -> ask { latest(v.id) } }.map { it.name }.toSet() }
     /** Without the place on the screen, which may differ by the scrolling. */
     private fun name(f: String?) = f?.replace(Regex("\\[-?\\d+,-?\\d+]\\[-?\\d+,-?\\d+]"), "")

@@ -31,10 +31,13 @@ class MeasureTest : Qa() {
     @Test
     fun pages() {
         signIn()
+        open("Glass Harbour")
+        keys(KeyEvent.KEYCODE_BACK, gap = 800)
         fun round() {
-            open("Glass Harbour")
-            Thread.sleep(400)
-            keys(KeyEvent.KEYCODE_BACK, gap = 500)
+            if (tv) keys(KeyEvent.KEYCODE_DPAD_CENTER) else open("Glass Harbour")
+            find(tag("detail"))
+            Thread.sleep(600)
+            keys(KeyEvent.KEYCODE_BACK, gap = 600)
         }
         repeat(5) { round() }
         val a = memory()
