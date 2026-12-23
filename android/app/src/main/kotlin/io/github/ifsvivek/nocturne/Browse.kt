@@ -30,13 +30,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.layout
@@ -52,6 +55,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import io.github.ifsvivek.nocturne.core.Client
+import io.github.ifsvivek.nocturne.core.HttpError
 import io.github.ifsvivek.nocturne.core.Item
 import io.github.ifsvivek.nocturne.core.LibraryQuery
 import io.github.ifsvivek.nocturne.core.Sort
@@ -65,11 +69,18 @@ private class HomeData(val resume: List<Item>, val nextUp: List<Item>, val lates
     val hero = (latest.flatMap { it.second } + resume + nextUp).firstOrNull { it.backdropTags.isNotEmpty() }
 }
 
+/** One row the server cannot make (an error of its own, not a refused sign-in or a lost connection) leaves the others. */
+private suspend fun row(block: suspend () -> List<Item>): List<Item> = try {
+    block()
+} catch (e: HttpError) {
+    if (e.code == 404 || e.code >= 500) emptyList() else throw e
+}
+
 private suspend fun home(c: Client): HomeData = coroutineScope {
-    val resume = async { c.resume() }
-    val next = async { c.nextUp() }
-    val views = c.views().filter { it.collectionType in setOf("movies", "tvshows", "homevideos", null) }
-    val latest = views.map { v -> async { v to c.latest(v.id) } }.awaitAll()
+    val resume = async { row { c.resume() } }
+    val next = async { row { c.nextUp() } }
+    val views = c.views().distinctBy { it.id }.filter { it.collectionType in setOf("movies", "tvshows", "homevideos", null) }
+    val latest = views.map { v -> async { v to row { c.latest(v.id) } } }.awaitAll()
     // A show has one place: what is already under way is not also next.
     val started = resume.await()
     val busy = started.mapNotNull { it.seriesId }.toSet()
@@ -77,7 +88,7 @@ private suspend fun home(c: Client): HomeData = coroutineScope {
 }
 
 @Composable
-fun HomeScreen(vm: Model) = Loaded(vm, load(vm, "home", ::home), Modifier.fillMaxSize().padding(top = 80.dp)) { d ->
+fun HomeScreen(vm: Model) = Loaded(vm, load(vm, "home", block = ::home), Modifier.fillMaxSize().padding(top = 80.dp)) { d ->
     val pad = LocalPagePadding.current
     if (d.hero == null && d.latest.all { it.second.isEmpty() } && d.resume.isEmpty()) {
         Note("Nothing here yet", Modifier.padding(top = 120.dp), "Refresh", vm::refresh)
@@ -162,8 +173,8 @@ fun PageHead(vm: Model, title: String, back: Boolean = vm.stack.size > 1 && vm.s
 @Composable
 private fun Grid(vm: Model, min: Int, modifier: Modifier = Modifier, onEnd: () -> Unit = {}, head: @Composable () -> Unit, content: LazyGridScope.() -> Unit) {
     val state = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
-    val atEnd = state.layoutInfo.run { totalItemsCount > 1 && (visibleItemsInfo.lastOrNull()?.index ?: 0) >= totalItemsCount - 12 }
-    LaunchedEffect(atEnd) { if (atEnd) onEnd() }
+    val end by remember { derivedStateOf { state.layoutInfo.run { totalItemsCount.takeIf { it > 1 && (visibleItemsInfo.lastOrNull()?.index ?: 0) >= it - 60 } } } }
+    LaunchedEffect(end) { if (end != null) onEnd() }
     LazyVerticalGrid(
         GridCells.Adaptive(min.dp), modifier.fillMaxSize(), state, contentPadding = PaddingValues(start = pagePad, end = pagePad, top = LocalPagePadding.current.calculateTopPadding(), bottom = LocalPagePadding.current.calculateBottomPadding()),
         horizontalArrangement = Arrangement.spacedBy(if (LocalTv.current) 20.dp else 12.dp), verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -186,10 +197,10 @@ fun LibrariesScreen(vm: Model) {
     val lists = load(vm, "playlists") { it.playlists() }
     Grid(vm, if (LocalTv.current) 220 else 150, Modifier.testTag("libraries"), head = { PageHead(vm, "Libraries") }) {
         if (views.data == null) item(span = { GridItemSpan(maxLineSpan) }) { Loaded(vm, views) {} }
-        items(views.data.orEmpty().filter { it.collectionType !in setOf("music", "playlists") }, key = { it.id }) { Tile(vm, it) }
+        items(views.data.orEmpty().distinctBy { it.id }.filter { it.collectionType !in setOf("music", "playlists") }, key = { it.id }) { Tile(vm, it) }
         if (!lists.data.isNullOrEmpty()) {
             item(span = { GridItemSpan(maxLineSpan) }) { Box(Modifier.bleed(pagePad)) { RailTitle("Playlists") } }
-            items(lists.data, key = { it.id }) { Tile(vm, it) }
+            items(lists.data.distinctBy { it.id }, key = { it.id }) { Tile(vm, it) }
         }
     }
 }
@@ -218,16 +229,18 @@ fun LibraryScreen(vm: Model, view: Item) {
     var genre by rememberSaveable { mutableStateOf<String?>(null) }
     var unwatched by rememberSaveable { mutableStateOf(false) }
     var favourites by rememberSaveable { mutableStateOf(false) }
-    // ponytail: the next page is asked for as "four times as many from the start", so a refresh is one request; ranges if libraries of many thousands get slow.
-    var limit by rememberSaveable { mutableStateOf(120) }
     var pick by remember { mutableStateOf<String?>(null) }
     val q = LibraryQuery(sort, genre, unwatched, favourites)
-    val l = load(vm, "lib/${view.id}/$q/$limit") { it.library(view.id, types(view), q, 0, limit) }
+    var count by rememberSaveable(q) { mutableIntStateOf(PAGE) }
+    // More of the same list is asked for from where it ends; after a change on the server all of it again.
+    val known = remember(q, vm.client) { arrayOfNulls<Pair<Int, List<Item>>>(1) }
+    val l = load(vm, "lib/${view.id}/$q", count) { c ->
+        val now = vm.revision
+        c.library(view.id, types(view), q, count, known[0]?.takeIf { it.first == now }?.second.orEmpty()).also { known[0] = now to it.items }
+    }
     val genres = load(vm, "genres/${view.id}") { it.genres(view.id) }
-    var shown by remember(q) { mutableStateOf(l.data) }
-    l.data?.let { shown = it }
-    val all = shown
-    Grid(vm, if (LocalTv.current) 132 else 104, Modifier.testTag("library"), onEnd = { if (all != null && all.items.size < all.total) limit *= 4 }, head = {
+    val all = l.data
+    Grid(vm, if (LocalTv.current) 132 else 104, Modifier.testTag("library"), onEnd = { if (all != null && all.items.size in count..<all.total) count = all.items.size + PAGE }, head = {
         Column {
             PageHead(vm, view.name)
             Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = pagePad, vertical = 4.dp), Arrangement.spacedBy(8.dp)) {
@@ -249,6 +262,8 @@ fun LibraryScreen(vm: Model, view: Item) {
         "genre" -> Pick("Genre", listOf<String?>(null) + genres.data.orEmpty(), genre, { it ?: "All genres" }, { pick = null }) { genre = it }
     }
 }
+
+private const val PAGE = 240
 
 /** A list to choose one entry from, over the page. */
 @Composable
@@ -298,7 +313,7 @@ fun CastScreen(vm: Model, s: Screen.Cast) {
     val l = load(vm, "cast/${s.id}") { it.byPerson(s.id) }
     Grid(vm, if (LocalTv.current) 132 else 104, head = { PageHead(vm, s.name) }) {
         if (l.data.isNullOrEmpty()) item(span = { GridItemSpan(maxLineSpan) }) { Loaded(vm, l) { Note("Nothing else") } }
-        items(l.data.orEmpty(), key = { it.id }) { PosterCard(vm, it) }
+        items(l.data.orEmpty().distinctBy { it.id }, key = { it.id }) { PosterCard(vm, it) }
     }
 }
 
@@ -312,10 +327,17 @@ fun SearchScreen(vm: Model) {
         delay(300)
         term = text.trim()
     }
+    // A television that comes back to its results goes to them, not into the field, which would open the keyboard over them.
+    val tv = LocalTv.current
+    var typing by remember { mutableStateOf(!tv || term.length < 2) }
+    LaunchedEffect(Unit) {
+        delay(800)
+        typing = true
+    }
     val l = if (term.length < 2) null else load(vm, "search/$term") { it.search(term) }
     LazyColumn(Modifier.fillMaxSize().testTag("search"), contentPadding = LocalPagePadding.current, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item(key = "field") {
-            Box(Modifier.padding(horizontal = pagePad, vertical = 8.dp)) { Field(text, { text = it }, "Search", "", Modifier.testTag("query"), action = ImeAction.Search) { term = text.trim() } }
+            Box(Modifier.padding(horizontal = pagePad, vertical = 8.dp)) { Field(text, { text = it }, "Search", "", Modifier.testTag("query").focusProperties { canFocus = typing }, action = ImeAction.Search) { term = text.trim() } }
         }
         if (l != null) {
             val d = l.data

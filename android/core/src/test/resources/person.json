@@ -1,0 +1,153 @@
+{
+ "Items": [
+  {
+   "BackdropImageTags": [
+    "local"
+   ],
+   "CanDelete": false,
+   "CanDownload": true,
+   "CommunityRating": 7.5,
+   "CriticRating": 81.0,
+   "DateCreated": "2026-12-23T08:51:06.0000000Z",
+   "Etag": "id-1",
+   "ForcedSortName": "Ember Tide",
+   "GenreItems": [
+    {
+     "Id": "id-2",
+     "Name": "Thriller"
+    },
+    {
+     "Id": "id-3",
+     "Name": "Drama"
+    }
+   ],
+   "Genres": [
+    "Thriller",
+    "Drama"
+   ],
+   "HasSubtitles": true,
+   "Height": 720,
+   "Id": "id-4",
+   "ImageBlurHashes": {
+    "Backdrop": {
+     "local": "LFAu:e^PEM0z}u-UEM9]9@WVR+o2"
+    },
+    "Primary": {
+     "local": "LZEB2C$*9[Ip}txZI:NHNsj[n+jZ"
+    }
+   },
+   "ImageTags": {
+    "Logo": "local",
+    "Primary": "local"
+   },
+   "IsFolder": false,
+   "IsHD": true,
+   "LocationType": "FileSystem",
+   "MediaType": "Video",
+   "Name": "Ember Tide",
+   "OfficialRating": "R",
+   "Overview": "A night-shift harbour inspector notices one cargo manifest that does not add up. By dawn, someone is making sure she never files the report.",
+   "PlayAccess": "Full",
+   "PremiereDate": "2022-04-13T00:00:00.0000000Z",
+   "ProductionYear": 2022,
+   "ProviderIds": {},
+   "RunTimeTicks": 180230000,
+   "ServerId": "id-5",
+   "ShortOverview": "A night-shift harbour inspector notices one cargo manifest that does not add up. By dawn, someone is making sure she never files the report.",
+   "SortName": "ember tide",
+   "Studios": [
+    {
+     "Id": "id-6",
+     "Name": "Ashwood Films"
+    }
+   ],
+   "Taglines": [
+    "The city burns slow."
+   ],
+   "Tags": [],
+   "Type": "Movie",
+   "UserData": {
+    "IsFavorite": false,
+    "ItemId": "id-4",
+    "Key": "2000001:30",
+    "PlayCount": 0,
+    "PlaybackPositionTicks": 0,
+    "Played": false
+   },
+   "VideoType": "VideoFile",
+   "Width": 1280
+  },
+  {
+   "BackdropImageTags": [
+    "local"
+   ],
+   "CanDelete": false,
+   "CanDownload": true,
+   "CommunityRating": 7.900000095367432,
+   "CriticRating": 86.0,
+   "DateCreated": "2026-12-23T08:51:06.0000000Z",
+   "Etag": "id-7",
+   "ForcedSortName": "Midnight at Orrin Station",
+   "GenreItems": [
+    {
+     "Id": "id-8",
+     "Name": "Mystery"
+    },
+    {
+     "Id": "id-2",
+     "Name": "Thriller"
+    }
+   ],
+   "Genres": [
+    "Mystery",
+    "Thriller"
+   ],
+   "HasSubtitles": true,
+   "Height": 720,
+   "Id": "id-9",
+   "ImageBlurHashes": {},
+   "ImageTags": {
+    "Logo": "local",
+    "Primary": "local"
+   },
+   "IsFolder": false,
+   "IsHD": true,
+   "LocationType": "FileSystem",
+   "MediaType": "Video",
+   "Name": "Midnight at Orrin Station",
+   "OfficialRating": "PG-13",
+   "Overview": "A stationmaster counts one passenger too many on the final train of the night. As the hours pass, the platform clocks begin to disagree.",
+   "PlayAccess": "Full",
+   "PremiereDate": "2020-06-15T00:00:00.0000000Z",
+   "ProductionYear": 2020,
+   "ProviderIds": {},
+   "RunTimeTicks": 190230000,
+   "ServerId": "id-5",
+   "ShortOverview": "A stationmaster counts one passenger too many on the final train of the night. As the hours pass, the platform clocks begin to disagree.",
+   "SortName": "midnight at orrin station",
+   "Studios": [
+    {
+     "Id": "id-10",
+     "Name": "Northfold Pictures"
+    }
+   ],
+   "Taglines": [
+    "The last train never leaves empty."
+   ],
+   "Tags": [],
+   "Type": "Movie",
+   "UserData": {
+    "IsFavorite": false,
+    "ItemId": "id-9",
+    "Key": "2000001:22",
+    "PlayCount": 0,
+    "PlaybackPositionTicks": 0,
+    "Played": false
+   },
+   "VideoType": "VideoFile",
+   "Width": 1280
+  }
+ ],
+ "StartIndex": 0,
+ "TotalRecordCount": 4
+}

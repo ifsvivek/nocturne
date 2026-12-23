@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Every warning of `lintRelease` is an error (build.gradle.kts) except these, each looked at and meant so. -->
+<lint>
+    <!-- API 36 is a step of its own (libraries, edge-to-edge and back behaviour to test again); there is no television image for it. -->
+    <issue id="OldTargetApi" severity="ignore" />
+    <issue id="GradleDependency" severity="ignore" />
+    <issue id="AndroidGradlePluginVersion" severity="ignore" />
+    <issue id="NewerVersionAvailable" severity="ignore" />
+    <!-- Cleartext is allowed on purpose: res/xml/network_security.xml says why. -->
+    <issue id="InsecureBaseConfiguration" severity="ignore" />
+    <!-- Backups are off altogether (allowBackup is false), so the older backup rules have nothing to say. -->
+    <issue id="DataExtractionRules" severity="ignore" />
+    <!-- x86_64 is built, by the splits block. -->
+    <issue id="ChromeOsAbiSupport" severity="ignore" />
+    <!-- 320 x 180 is the size a television launcher asks for. -->
+    <issue id="VectorRaster"><ignore path="**/tv_banner.xml" /></issue>
+    <!-- Without the version the resource linker does not find the adaptive icon. -->
+    <issue id="ObsoleteSdkInt"><ignore path="**/mipmap-anydpi-v26" /></issue>
+    <!-- The label's icon reads better before the modifier in `Btn` and `RailTitle`-like helpers of this one module. -->
+    <issue id="ModifierParameter" severity="ignore" />
+</lint>

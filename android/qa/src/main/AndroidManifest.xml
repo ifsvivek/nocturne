@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <instrumentation android:name="androidx.test.runner.AndroidJUnitRunner" android:targetPackage="io.github.ifsvivek.nocturne.qa" />
+    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+    <application android:label="NOCTURNE QA" android:usesCleartextTraffic="true" />
+</manifest>

@@ -27,4 +27,7 @@ jobs:
         run: |
           mkdir -p "$ANDROID_USER_HOME"
           export JAVA_HOME="$JAVA_HOME_21_X64"
-          ./gradlew --no-daemon --console=plain :core:test :app:testDebugUnitTest :app:assembleDebug
+          ./gradlew --no-daemon --console=plain :core:test :app:testDebugUnitTest :app:assembleDebug :qa:assembleDebug
+          # A task with "Release" in its name switches the ABI splits on, so lint runs by itself.
+          ./gradlew --no-daemon --console=plain :app:lintRelease
+          GRADLE_USER_HOME="$HOME/.gradle" ./scripts/licenses.sh --check

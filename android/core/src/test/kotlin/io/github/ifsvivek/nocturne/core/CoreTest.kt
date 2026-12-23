@@ -37,6 +37,14 @@ class CoreTest {
     }
 
     @Test
+    fun aSeasonHasItsEpisodesWhateverTheirIds() {
+        val all = listOf(ep("s", 0, 1), ep("a", 1, 1), ep("b", 1, 2)).map { it.copy(seasonId = "another id") } + Item(id = "x", type = "Episode", seasonId = "s1")
+        assertEquals(listOf("s"), episodesOf(Item(id = "s0", index = 0), all).map { it.id })
+        assertEquals("one without a number goes by the id", listOf("a", "b", "x"), episodesOf(Item(id = "s1", index = 1), all).map { it.id })
+        assertEquals(all, episodesOf(null, all))
+    }
+
+    @Test
     fun theCountdownStartsWithTheCreditsOrNearTheEnd() {
         val outro = listOf(Segment("Outro", 900_000 * TICKS_PER_MS, 1_000_000 * TICKS_PER_MS))
         assertNull(nextCountdown(899_000, 1_000_000, outro))

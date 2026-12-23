@@ -116,9 +116,11 @@ data class Item(
     @SerialName("CommunityRating") val rating: Double? = null,
     @SerialName("RunTimeTicks") val runTimeTicks: Long? = null,
     @SerialName("ChildCount") val childCount: Int? = null,
-    @SerialName("ImageTags") val imageTags: Map<String, String> = emptyMap(),
+    /** Files a film is split over; the ones after the first are asked for with [Client.parts]. */
+    @SerialName("PartCount") val partCount: Int? = null,
+    @SerialName("ImageTags") val imageTags: Map<String, String?> = emptyMap(),
     @SerialName("BackdropImageTags") val backdropTags: List<String> = emptyList(),
-    @SerialName("ImageBlurHashes") val blurHashes: Map<String, Map<String, String>> = emptyMap(),
+    @SerialName("ImageBlurHashes") val blurHashes: Map<String, Map<String, String?>?> = emptyMap(),
     @SerialName("ParentBackdropItemId") val parentBackdropId: String? = null,
     @SerialName("ParentBackdropImageTags") val parentBackdropTags: List<String> = emptyList(),
     @SerialName("SeriesPrimaryImageTag") val seriesPrimaryTag: String? = null,

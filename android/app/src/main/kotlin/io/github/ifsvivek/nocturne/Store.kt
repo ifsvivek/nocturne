@@ -5,13 +5,16 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import io.github.ifsvivek.nocturne.core.lenientJson
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
+import java.io.IOException
 import java.security.KeyStore
 import java.util.UUID
 import javax.crypto.Cipher
@@ -41,7 +44,7 @@ data class Saved(val device: String = UUID.randomUUID().toString(), val accounts
     val account get() = accounts.firstOrNull { it.key == active }
 }
 
-private val Context.dataStore by preferencesDataStore("nocturne")
+private val Context.dataStore by preferencesDataStore("nocturne", ReplaceFileCorruptionHandler { emptyPreferences() })
 private val STATE = stringPreferencesKey("state")
 
 class Store(private val ctx: Context) {
@@ -51,7 +54,8 @@ class Store(private val ctx: Context) {
     }
 
     suspend fun save(s: Saved) {
-        ctx.dataStore.edit { it[STATE] = lenientJson.encodeToString(s) }
+        // A full disk costs the change after a restart, not the app.
+        runCatching { ctx.dataStore.edit { it[STATE] = lenientJson.encodeToString(s) } }.onFailure { if (it !is IOException) throw it }
     }
 }
 

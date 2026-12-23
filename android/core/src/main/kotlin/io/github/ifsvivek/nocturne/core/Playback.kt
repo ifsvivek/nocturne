@@ -71,6 +71,10 @@ fun nextEpisode(all: List<Item>, current: Item): Item? {
     return all.drop(i + 1).firstOrNull { (it.parentIndex == 0) == (current.parentIndex == 0) }
 }
 
+/** The episodes of [season]. By its number first: a gateway that has just read its library can name one season by two ids. */
+fun episodesOf(season: Item?, all: List<Item>): List<Item> =
+    if (season == null) all else all.filter { if (season.index != null && it.parentIndex != null) it.parentIndex == season.index else it.seasonId == season.id }
+
 fun formatTime(ms: Long): String {
     val s = ms.coerceAtLeast(0) / 1000
     return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60)

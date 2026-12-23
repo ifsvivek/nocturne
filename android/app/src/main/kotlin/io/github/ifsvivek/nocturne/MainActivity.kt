@@ -71,6 +71,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.core.graphics.drawable.toDrawable
 import androidx.core.view.WindowCompat
 import kotlinx.coroutines.delay
 
@@ -85,7 +86,7 @@ class MainActivity : ComponentActivity() {
             NocturneTheme(vm.settings, tv) {
                 val look = LocalLook.current
                 LaunchedEffect(look.isDark, vm.underBar) {
-                    window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(look.frame.toArgb()))
+                    window.setBackgroundDrawable(look.frame.toArgb().toDrawable())
                     WindowCompat.getInsetsController(window, window.decorView).run {
                         isAppearanceLightStatusBars = !look.isDark && !vm.underBar
                         isAppearanceLightNavigationBars = !look.isDark
@@ -97,10 +98,23 @@ class MainActivity : ComponentActivity() {
                         vm.client == null -> SignIn(vm, first = true)
                         else -> Shell(vm)
                     }
-                    Toast(vm, Modifier.align(Alignment.BottomCenter))
+                    Column(Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.navigationBars).padding(bottom = 84.dp, start = 20.dp, end = 20.dp), Arrangement.spacedBy(8.dp), Alignment.CenterHorizontally) {
+                        Toast(vm)
+                        if (vm.offline && vm.client != null && vm.stack.lastOrNull() !is Screen.Player) Offline(vm)
+                    }
                 }
             }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        vm.visible(true)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations) vm.visible(false)
     }
 }
 
@@ -202,7 +216,7 @@ private fun Rail(vm: Model) {
     val here = remember { FocusRequester() }
     Column(
         // Coming from the page, the focus goes to the open tab, not to whichever icon is level with it.
-        Modifier.fillMaxHeight().padding(start = 28.dp, end = 8.dp, top = 28.dp, bottom = 28.dp).focusProperties { onEnter = { here.requestFocus() } }.focusGroup(), Arrangement.spacedBy(12.dp), Alignment.CenterHorizontally,
+        Modifier.fillMaxHeight().padding(start = 36.dp, end = 8.dp, top = 28.dp, bottom = 28.dp).focusProperties { onEnter = { here.requestFocus() } }.focusGroup(), Arrangement.spacedBy(12.dp), Alignment.CenterHorizontally,
     ) {
         Mark(36.dp)
         Gap(12)
@@ -229,14 +243,30 @@ private fun Page(vm: Model, s: Screen) = when (s) {
 }
 
 @Composable
-private fun Toast(vm: Model, modifier: Modifier) {
+private fun Toast(vm: Model) {
     val text = vm.message ?: return
     val look = LocalLook.current
     LaunchedEffect(text) {
         delay(4_000)
         if (vm.message == text) vm.message = null
     }
-    Box(modifier.windowInsetsPadding(WindowInsets.navigationBars).padding(bottom = 84.dp, start = 20.dp, end = 20.dp).background(look.raised, PanelShape).padding(16.dp, 12.dp)) {
+    Box(Modifier.background(look.raised, PanelShape).padding(16.dp, 12.dp)) {
         Text(text, color = look.text, style = Type.body, modifier = Modifier.semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite })
+    }
+}
+
+/** What is on the page is older than it looks. It tries again by itself; a television shows no button, which would only be in the way of the focus. */
+@Composable
+private fun Offline(vm: Model) {
+    val look = LocalLook.current
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(10_000)
+            if (vm.shown) vm.refresh()
+        }
+    }
+    Row(Modifier.background(look.raised, PanelShape).padding(16.dp, 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+        Text("Server not reachable", Modifier.padding(vertical = 8.dp), look.text, style = Type.body)
+        if (!LocalTv.current) Btn("Try again", onClick = vm::refresh)
     }
 }

@@ -41,6 +41,7 @@ na_setup() (
   find "$ANDROID_HOME/system-images" -name '*.img' -exec fallocate --dig-holes {} \;
   avds=$(emulator -list-avds)
   grep -qx phone <<<"$avds" || echo no | avdmanager create avd -n phone -k "$PHONE_IMAGE" -d pixel_6 >/dev/null
+  grep -qx tablet <<<"$avds" || echo no | avdmanager create avd -n tablet -k "$PHONE_IMAGE" -d pixel_tablet >/dev/null
   grep -qx tv <<<"$avds" || echo no | avdmanager create avd -n tv -k "$TV_IMAGE" -d tv_1080p >/dev/null
   du -sh "$NA"
 )

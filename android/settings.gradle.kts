@@ -14,4 +14,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "nocturne-android"
-include(":core", ":app")
+include(":core", ":app", ":qa")

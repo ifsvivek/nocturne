@@ -1,0 +1,110 @@
+{
+ "Items": [
+  {
+   "BackdropImageTags": [
+    "68b0df962aef2895-bd"
+   ],
+   "CanDelete": false,
+   "CanDownload": true,
+   "DateCreated": "2026-12-23T08:51:06.0000000Z",
+   "Etag": "id-1",
+   "GenreItems": [
+    {
+     "Id": "id-2",
+     "Name": "Drama"
+    }
+   ],
+   "Genres": [
+    "Drama"
+   ],
+   "Height": 720,
+   "Id": "id-3",
+   "ImageBlurHashes": {
+    "Backdrop": {
+     "68b0df962aef2895-bd": "L~JuZG#fa$z5oMbEjZnma$WVW;bH"
+    }
+   },
+   "ImageTags": {
+    "Primary": "placeholder"
+   },
+   "IsFolder": false,
+   "IsHD": true,
+   "LocationType": "FileSystem",
+   "MediaType": "Video",
+   "Name": "Glass Harbour",
+   "Overview": "Two cuts of the same evening.",
+   "PlayAccess": "Full",
+   "ProductionYear": 2020,
+   "ProviderIds": {},
+   "RunTimeTicks": 600000000,
+   "ServerId": "id-4",
+   "SortName": "glass harbour",
+   "Studios": [],
+   "Taglines": [],
+   "Tags": [],
+   "Type": "Movie",
+   "UserData": {
+    "IsFavorite": false,
+    "ItemId": "id-3",
+    "Key": "2000001:27",
+    "PlayCount": 0,
+    "PlaybackPositionTicks": 0,
+    "Played": false
+   },
+   "VideoType": "VideoFile",
+   "Width": 1280
+  },
+  {
+   "BackdropImageTags": [
+    "4feffc85b7338cb6-bd"
+   ],
+   "CanDelete": false,
+   "CanDownload": true,
+   "DateCreated": "2026-12-23T08:51:06.0000000Z",
+   "Etag": "id-5",
+   "GenreItems": [
+    {
+     "Id": "id-2",
+     "Name": "Drama"
+    }
+   ],
+   "Genres": [
+    "Drama"
+   ],
+   "Height": 360,
+   "Id": "id-6",
+   "ImageBlurHashes": {},
+   "ImageTags": {
+    "Primary": "placeholder"
+   },
+   "IsFolder": false,
+   "IsHD": false,
+   "LocationType": "FileSystem",
+   "MediaType": "Video",
+   "Name": "Split Reel",
+   "Overview": "One film on two discs.",
+   "PlayAccess": "Full",
+   "ProductionYear": 2012,
+   "ProviderIds": {},
+   "RunTimeTicks": 140000000,
+   "ServerId": "id-4",
+   "SortName": "split reel",
+   "Studios": [],
+   "Taglines": [],
+   "Tags": [],
+   "Type": "Movie",
+   "UserData": {
+    "IsFavorite": false,
+    "ItemId": "id-6",
+    "Key": "2000001:9",
+    "PlayCount": 0,
+    "PlaybackPositionTicks": 0,
+    "Played": false
+   },
+   "VideoType": "VideoFile",
+   "Width": 640
+  }
+ ],
+ "StartIndex": 0,
+ "TotalRecordCount": 2
+}

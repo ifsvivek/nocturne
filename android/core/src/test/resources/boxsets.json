@@ -1,0 +1,40 @@
+{
+ "Items": [
+  {
+   "BackdropImageTags": [
+    "68b0df962aef2895-bd"
+   ],
+   "CanDelete": false,
+   "CanDownload": false,
+   "ChildCount": 2,
+   "Id": "id-1",
+   "ImageBlurHashes": {
+    "Backdrop": {
+     "68b0df962aef2895-bd": "L~JuZG#fa$z5oMbEjZnma$WVW;bH"
+    }
+   },
+   "ImageTags": {
+    "Primary": "placeholder"
+   },
+   "IsFolder": true,
+   "LocationType": "FileSystem",
+   "MediaType": "Unknown",
+   "Name": "Harbour Nights",
+   "PlayAccess": "Full",
+   "RecursiveItemCount": 2,
+   "ServerId": "id-2",
+   "SortName": "harbour nights",
+   "Type": "BoxSet",
+   "UserData": {
+    "IsFavorite": false,
+    "ItemId": "id-1",
+    "Key": "boxset:2000001:Harbour Nights",
+    "PlayCount": 0,
+    "PlaybackPositionTicks": 0,
+    "Played": false
+   }
+  }
+ ],
+ "StartIndex": 0,
+ "TotalRecordCount": 1
+}
