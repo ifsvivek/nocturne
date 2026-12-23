@@ -372,6 +372,7 @@ private fun BoxScope.Playing(vm: Model, c: Client, s: Screen.Player, session: Se
     val root = remember(s) { FocusRequester() }
     val first = remember(s) { FocusRequester() }
     LaunchedEffect(controls) { runCatching { if (controls && tv) first.requestFocus() else root.requestFocus() } }
+    val held = remember(s) { mutableIntStateOf(0) }
     fun toggle() {
         if (player.isPlaying) player.pause() else player.play()
         wake()
@@ -381,6 +382,11 @@ private fun BoxScope.Playing(vm: Model, c: Client, s: Screen.Player, session: Se
         Modifier.fillMaxSize().focusRequester(root).testTag("player").onPreviewKeyEvent { e ->
             val code = e.key.nativeKeyCode
             val down = e.type == KeyEventType.KeyDown
+            // The key that brought the controls up is still held: its repeats and its release are not for the button that has the focus now.
+            if (code == held.value) {
+                if (!down) held.value = 0
+                if (!down || e.nativeKeyEvent.repeatCount > 0) return@onPreviewKeyEvent true
+            }
             val act: (() -> Unit)? = when (code) {
                 KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_HEADSETHOOK, KeyEvent.KEYCODE_SPACE -> ::toggle
                 KeyEvent.KEYCODE_MEDIA_PLAY -> ({ player.play(); wake() })
@@ -400,7 +406,10 @@ private fun BoxScope.Playing(vm: Model, c: Client, s: Screen.Player, session: Se
                 }
             }
             // Holding a key goes on seeking, but does not pause and play in turns or close one page after the other.
-            if (act != null && down && (e.nativeKeyEvent.repeatCount == 0 || code in SEEK_KEYS)) act()
+            if (act != null && down && (e.nativeKeyEvent.repeatCount == 0 || code in SEEK_KEYS)) {
+                if (code !in SEEK_KEYS) held.value = code
+                act()
+            }
             act != null
         }.focusable(),
     ) {

@@ -5,6 +5,7 @@
 #   scripts/android-qa.sh run <apk> [filter]     the tests of android/qa against that APK, whatever signed it; filter: PhoneTest, PhoneTest#c1_controls,PhoneTest#c3_tracks, ...
 #   scripts/android-qa.sh down
 #   scripts/android-qa.sh test phone|tablet|tv <apk> [filter]     all three
+#   scripts/android-qa.sh sign                                    the release APKs (:app:assembleRelease) under the throwaway debug key, as ~/nocturne-android/qa/release-<abi>.apk: what the runs should use in the end
 #   scripts/android-qa.sh monkey <apk> <seed>... [--system]       20,000 random events per seed on the emulator that is up
 #   scripts/android-qa.sh measure <apk>                           start-up time, memory over 20 pages, playback, wake locks
 # Logs and screenshots go to ~/nocturne-android/qa/out, outside the tree.
@@ -62,6 +63,13 @@ for l in open(sys.argv[1], errors="replace"):
 for (k, at), c in n.most_common(12): print(f"  strict: {c} x {k} at {at}")
 PY
   return $bad
+}
+sign() {
+  for abi in universal x86_64 x86; do
+    "$bt/zipalign" -f -P 16 4 "$NOCTURNE_ANDROID_BUILD/app/outputs/apk/release/app-$abi-release-unsigned.apk" "$qa/release-$abi.apk"
+    "$bt/apksigner" sign --ks "$ANDROID_USER_HOME/debug.keystore" --ks-pass pass:android "$qa/release-$abi.apk"
+    echo "$qa/release-$abi.apk"
+  done
 }
 SIGN_IN=MeasureTest#signIn
 monkey() {
@@ -126,8 +134,9 @@ case "${1:-}" in
   up) up "$2" ;;
   down) down ;;
   run) run "$2" "${3:-}" ;;
+  sign) sign ;;
   monkey) shift; monkey "$@" ;;
   measure) measure "$2" ;;
   test) trap down EXIT; up "$2"; run "$3" "${4:-}" ;;
-  *) sed -n 3,12p "$0"; exit 2 ;;
+  *) sed -n 3,13p "$0"; exit 2 ;;
 esac

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package io.github.ifsvivek.nocturne
 
+import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -31,6 +32,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.autofill.ContentType
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.nativeKeyCode
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentType
 import androidx.compose.ui.semantics.semantics
@@ -184,8 +192,19 @@ private fun Credentials(vm: Model, c: Client, info: PublicInfo) {
 
 @Composable
 fun Field(value: String, set: (String) -> Unit, label: String, hint: String, modifier: Modifier = Modifier, type: KeyboardType = KeyboardType.Text, action: ImeAction = ImeAction.Done, go: (() -> Unit)? = null) {
+    val focus = LocalFocusManager.current
+    // Compose lets only a built-in D-pad leave a text field; keys sent by a phone used as a remote would be stuck in it. The caret has its own keys on the keyboard, which takes all of these while it is open.
+    val leave = if (!LocalTv.current) Modifier else Modifier.onPreviewKeyEvent { e ->
+        val to = when (e.key.nativeKeyCode) {
+            KeyEvent.KEYCODE_DPAD_DOWN -> FocusDirection.Down
+            KeyEvent.KEYCODE_DPAD_UP -> FocusDirection.Up
+            KeyEvent.KEYCODE_DPAD_LEFT -> FocusDirection.Left
+            else -> null
+        }
+        to != null && e.type == KeyEventType.KeyDown && focus.moveFocus(to)
+    }
     OutlinedTextField(
-        value, set, modifier.fillMaxWidth(), label = { Text(label) }, placeholder = { Text(hint) }, singleLine = true, shape = ControlShape, textStyle = Type.body,
+        value, set, modifier.then(leave).fillMaxWidth(), label = { Text(label) }, placeholder = { Text(hint) }, singleLine = true, shape = ControlShape, textStyle = Type.body,
         visualTransformation = if (type == KeyboardType.Password) PasswordVisualTransformation() else VisualTransformation.None,
         keyboardOptions = KeyboardOptions(KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = type, imeAction = action),
         keyboardActions = KeyboardActions(onGo = { go?.invoke() }, onSearch = { go?.invoke() }, onDone = { go?.invoke() }),

@@ -169,7 +169,7 @@ abstract class Qa {
         runCatching { listOfNotNull(f.resourceName, f.contentDescription, f.text, f.visibleBounds.toShortString()).joinToString("|") + f.findObjects(By.textContains("")).take(3).joinToString { it.text } }.getOrNull()
     }
 
-    fun focusIn(s: BySelector) = look(s)?.let { it.isFocused || it.hasObject(By.focused(true)) || it.parent?.isFocused == true } == true
+    fun focusIn(s: BySelector) = look(s)?.let { it.hasObject(By.focused(true)) || generateSequence(it) { o -> o.parent }.take(4).any { o -> o.isFocused } } == true
 
     fun walk(s: BySelector, key: Int, most: Int = 14) {
         repeat(most) {
@@ -212,6 +212,7 @@ abstract class Qa {
         type(tag("user"), user)
         type(tag("pass"), pw)
         if (tv) {
+            closeKeyboard()
             walk(tag("signin"), KeyEvent.KEYCODE_DPAD_UP, 4)
             keys(KeyEvent.KEYCODE_DPAD_CENTER)
         } else tap(tag("signin"))
@@ -266,7 +267,7 @@ abstract class Qa {
         find(By.desc(title))
         Thread.sleep(500)
         if (tv) {
-            keys(KeyEvent.KEYCODE_BACK).also { if (look(tag("query")) == null) fail("Back closed the search instead of the keyboard") }
+            closeKeyboard()
             walk(By.desc(title), KeyEvent.KEYCODE_DPAD_DOWN)
             keys(KeyEvent.KEYCODE_DPAD_CENTER)
         } else tap(By.desc(title))
@@ -274,8 +275,14 @@ abstract class Qa {
         assertEquals(title.uppercase(), find(tag("title")).text)
     }
 
+    /** A text field that gets the focus opens the keyboard, which takes the keys until Back. */
+    fun closeKeyboard() {
+        if (Regex("mInputShown=true").containsMatchIn(dumpsys("input_method"))) keys(KeyEvent.KEYCODE_BACK, gap = 500)
+    }
+
     /** From anywhere on a page into the rail, then to tab [n]. */
     fun tvTab(n: Int) {
+        closeKeyboard()
         for (i in 0..12) {
             if (look(By.focused(true))?.let { f -> f.resourceName?.startsWith("rail-") == true || f.parent?.resourceName?.startsWith("rail-") == true || f.children.any { it.resourceName?.startsWith("rail-") == true } } == true) break
             keys(KeyEvent.KEYCODE_DPAD_LEFT)

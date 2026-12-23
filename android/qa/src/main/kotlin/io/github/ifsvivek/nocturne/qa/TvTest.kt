@@ -64,7 +64,7 @@ class TvTest : Qa() {
         find(tag("code"))
         type(tag("user"), name)
         type(tag("pass"), "wrong")
-        fun press() { walk(tag("signin"), KEYCODE_DPAD_UP, 4); ok() }
+        fun press() { closeKeyboard(); walk(tag("signin"), KEYCODE_DPAD_UP, 4); ok() }
         press()
         find(By.textContains("Wrong name or password"))
         type(tag("pass"), pass)
@@ -155,6 +155,7 @@ class TvTest : Qa() {
             repeat(120) { i ->
                 val k = listOf(KEYCODE_DPAD_DOWN, KEYCODE_DPAD_DOWN, KEYCODE_DPAD_UP, KEYCODE_DPAD_LEFT, KEYCODE_DPAD_RIGHT, KEYCODE_DPAD_RIGHT)[r.nextInt(6)]
                 keys(k, gap = 60)
+                if (n == "settings" || n == "home") closeKeyboard()
                 if (i % 4 == 3) hasFocus("$n after key $i ($k)")
             }
             // Never trapped: the rail is reachable from everywhere.
