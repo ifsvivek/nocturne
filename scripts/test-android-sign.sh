@@ -4,7 +4,7 @@
 # Run on the build server: scripts/remote-ci.sh scripts/test-android-sign.sh
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-command -v keytool >/dev/null || source "$here/android-env.sh"
+{ command -v keytool >/dev/null && [ -n "${ANDROID_HOME:-}" ]; } || source "$here/android-env.sh"
 sign=$here/android-sign.sh
 t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
