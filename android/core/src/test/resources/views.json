@@ -1,0 +1,44 @@
+{
+ "Items": [
+  {
+   "BackdropImageTags": [],
+   "CollectionType": "movies",
+   "Id": "id-1",
+   "ImageTags": {},
+   "IsFolder": true,
+   "LocationType": "FileSystem",
+   "Name": "Movies",
+   "ServerId": "id-2",
+   "SortName": "movies",
+   "Type": "CollectionFolder",
+   "UserData": {
+    "IsFavorite": false,
+    "Key": "id-1",
+    "PlayCount": 0,
+    "PlaybackPositionTicks": 0,
+    "Played": false
+   }
+  },
+  {
+   "BackdropImageTags": [],
+   "CollectionType": "tvshows",
+   "Id": "id-3",
+   "ImageTags": {},
+   "IsFolder": true,
+   "LocationType": "FileSystem",
+   "Name": "Shows",
+   "ServerId": "id-2",
+   "SortName": "shows",
+   "Type": "CollectionFolder",
+   "UserData": {
+    "IsFavorite": false,
+    "Key": "id-3",
+    "PlayCount": 0,
+    "PlaybackPositionTicks": 0,
+    "Played": false
+   }
+  }
+ ],
+ "StartIndex": 0,
+ "TotalRecordCount": 2
+}

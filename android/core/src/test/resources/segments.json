@@ -1,0 +1,20 @@
+{
+ "Items": [
+  {
+   "EndTicks": 300000000,
+   "Id": "672da65a-b591-2eed-70f7-97f11a99f72f",
+   "ItemId": "id-1",
+   "StartTicks": 0,
+   "Type": "Intro"
+  },
+  {
+   "EndTicks": 1200000000,
+   "Id": "2b16a0dc-7093-f98d-4e34-d522647a334b",
+   "ItemId": "id-1",
+   "StartTicks": 1000000000,
+   "Type": "Outro"
+  }
+ ],
+ "StartIndex": 0,
+ "TotalRecordCount": 2
+}

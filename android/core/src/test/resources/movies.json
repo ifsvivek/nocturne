@@ -1,0 +1,266 @@
+{
+ "Items": [
+  {
+   "BackdropImageTags": [
+    "local"
+   ],
+   "CanDelete": false,
+   "CanDownload": true,
+   "CommunityRating": 7.5,
+   "CriticRating": 81.0,
+   "DateCreated": "2026-12-23T04:43:12.0000000Z",
+   "Etag": "id-1",
+   "ForcedSortName": "Ember Tide",
+   "GenreItems": [
+    {
+     "Id": "id-2",
+     "Name": "Thriller"
+    },
+    {
+     "Id": "id-3",
+     "Name": "Drama"
+    }
+   ],
+   "Genres": [
+    "Thriller",
+    "Drama"
+   ],
+   "HasSubtitles": true,
+   "Height": 720,
+   "Id": "id-4",
+   "ImageBlurHashes": {},
+   "ImageTags": {
+    "Logo": "local",
+    "Primary": "local"
+   },
+   "IsFolder": false,
+   "IsHD": true,
+   "LocationType": "FileSystem",
+   "MediaType": "Video",
+   "Name": "Ember Tide",
+   "OfficialRating": "R",
+   "Overview": "A night-shift harbour inspector notices one cargo manifest that does not add up. By dawn, someone is making sure she never files the report.",
+   "PlayAccess": "Full",
+   "PremiereDate": "2022-04-13T00:00:00.0000000Z",
+   "ProductionYear": 2022,
+   "ProviderIds": {},
+   "RunTimeTicks": 180230000,
+   "ServerId": "id-5",
+   "ShortOverview": "A night-shift harbour inspector notices one cargo manifest that does not add up. By dawn, someone is making sure she never files the report.",
+   "SortName": "ember tide",
+   "Studios": [
+    {
+     "Id": "id-6",
+     "Name": "Ashwood Films"
+    }
+   ],
+   "Taglines": [
+    "The city burns slow."
+   ],
+   "Tags": [],
+   "Type": "Movie",
+   "UserData": {
+    "IsFavorite": false,
+    "ItemId": "id-4",
+    "Key": "2000001:14",
+    "PlayCount": 0,
+    "PlaybackPositionTicks": 0,
+    "Played": false
+   },
+   "VideoType": "VideoFile",
+   "Width": 1280
+  },
+  {
+   "BackdropImageTags": [
+    "f04ddc4bcde52e94-bd"
+   ],
+   "CanDelete": false,
+   "CanDownload": true,
+   "DateCreated": "2026-12-23T04:43:12.0000000Z",
+   "Etag": "id-7",
+   "GenreItems": [
+    {
+     "Id": "id-3",
+     "Name": "Drama"
+    }
+   ],
+   "Genres": [
+    "Drama"
+   ],
+   "Height": 720,
+   "Id": "id-8",
+   "ImageBlurHashes": {},
+   "ImageTags": {
+    "Primary": "placeholder"
+   },
+   "IsFolder": false,
+   "IsHD": true,
+   "LocationType": "FileSystem",
+   "MediaType": "Video",
+   "Name": "Harbour Signal",
+   "Overview": "A lamp on the pier answers questions nobody asked.",
+   "PlayAccess": "Full",
+   "ProductionYear": 2025,
+   "ProviderIds": {},
+   "RunTimeTicks": 1200000000,
+   "ServerId": "id-5",
+   "SortName": "harbour signal",
+   "Studios": [],
+   "Taglines": [],
+   "Tags": [],
+   "Type": "Movie",
+   "UserData": {
+    "IsFavorite": false,
+    "ItemId": "id-8",
+    "Key": "2000001:13",
+    "PlayCount": 0,
+    "PlaybackPositionTicks": 0,
+    "Played": false
+   },
+   "VideoType": "VideoFile",
+   "Width": 1280
+  },
+  {
+   "BackdropImageTags": [
+    "local"
+   ],
+   "CanDelete": false,
+   "CanDownload": true,
+   "CommunityRating": 7.800000190734863,
+   "CriticRating": 84.0,
+   "DateCreated": "2026-12-23T04:43:12.0000000Z",
+   "Etag": "id-9",
+   "ForcedSortName": "Hollow Meridian",
+   "GenreItems": [
+    {
+     "Id": "id-10",
+     "Name": "Science Fiction"
+    },
+    {
+     "Id": "id-11",
+     "Name": "Mystery"
+    }
+   ],
+   "Genres": [
+    "Science Fiction",
+    "Mystery"
+   ],
+   "HasSubtitles": true,
+   "Height": 720,
+   "Id": "id-12",
+   "ImageBlurHashes": {},
+   "ImageTags": {
+    "Logo": "local",
+    "Primary": "local"
+   },
+   "IsFolder": false,
+   "IsHD": true,
+   "LocationType": "FileSystem",
+   "MediaType": "Video",
+   "Name": "Hollow Meridian",
+   "OfficialRating": "PG-13",
+   "Overview": "A radio astronomer in a remote valley picks up a transmission that arrives a little earlier every night. Following it leads her to a place the maps leave blank.",
+   "PlayAccess": "Full",
+   "PremiereDate": "2019-01-10T00:00:00.0000000Z",
+   "ProductionYear": 2019,
+   "ProviderIds": {},
+   "RunTimeTicks": 120230000,
+   "ServerId": "id-5",
+   "ShortOverview": "A radio astronomer in a remote valley picks up a transmission that arrives a little earlier every night. Following it leads her to a place the maps leave blank.",
+   "SortName": "hollow meridian",
+   "Studios": [
+    {
+     "Id": "id-13",
+     "Name": "Northfold Pictures"
+    }
+   ],
+   "Taglines": [
+    "Some signals are meant to be missed."
+   ],
+   "Tags": [],
+   "Type": "Movie",
+   "UserData": {
+    "IsFavorite": false,
+    "ItemId": "id-12",
+    "Key": "2000001:12",
+    "PlayCount": 0,
+    "PlaybackPositionTicks": 0,
+    "Played": false
+   },
+   "VideoType": "VideoFile",
+   "Width": 1280
+  },
+  {
+   "BackdropImageTags": [
+    "local"
+   ],
+   "CanDelete": false,
+   "CanDownload": true,
+   "CommunityRating": 8.0,
+   "CriticRating": 89.0,
+   "DateCreated": "2026-12-23T04:43:12.0000000Z",
+   "Etag": "id-14",
+   "ForcedSortName": "Low Tide Choir",
+   "GenreItems": [
+    {
+     "Id": "id-15",
+     "Name": "Documentary"
+    },
+    {
+     "Id": "id-16",
+     "Name": "Music"
+    }
+   ],
+   "Genres": [
+    "Documentary",
+    "Music"
+   ],
+   "HasSubtitles": true,
+   "Height": 720,
+   "Id": "id-17",
+   "ImageBlurHashes": {},
+   "ImageTags": {
+    "Logo": "local",
+    "Primary": "local"
+   },
+   "IsFolder": false,
+   "IsHD": true,
+   "LocationType": "FileSystem",
+   "MediaType": "Video",
+   "Name": "Low Tide Choir",
+   "OfficialRating": "PG",
+   "Overview": "A documentary following a village choir that only rehearses when the tide is out, and the one winter they decide to perform on the exposed seabed.",
+   "PlayAccess": "Full",
+   "PremiereDate": "2022-03-12T00:00:00.0000000Z",
+   "ProductionYear": 2022,
+   "ProviderIds": {},
+   "RunTimeTicks": 130230000,
+   "ServerId": "id-5",
+   "ShortOverview": "A documentary following a village choir that only rehearses when the tide is out, and the one winter they decide to perform on the exposed seabed.",
+   "SortName": "low tide choir",
+   "Studios": [
+    {
+     "Id": "id-18",
+     "Name": "Little Kiln Animation"
+    }
+   ],
+   "Taglines": [
+    "Sing while the water is away."
+   ],
+   "Tags": [],
+   "Type": "Movie",
+   "UserData": {
+    "IsFavorite": false,
+    "ItemId": "id-17",
+    "Key": "2000001:11",
+    "PlayCount": 0,
+    "PlaybackPositionTicks": 0,
+    "Played": false
+   },
+   "VideoType": "VideoFile",
+   "Width": 1280
+  }
+ ],
+ "StartIndex": 0,
+ "TotalRecordCount": 14
+}

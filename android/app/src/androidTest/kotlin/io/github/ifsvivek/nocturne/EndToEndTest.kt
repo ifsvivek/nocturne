@@ -1,0 +1,367 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package io.github.ifsvivek.nocturne
+
+import android.app.UiModeManager
+import android.content.Intent
+import android.content.res.Configuration
+import android.view.KeyEvent
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.By
+import androidx.test.uiautomator.BySelector
+import androidx.test.uiautomator.Direction
+import androidx.test.uiautomator.UiDevice
+import androidx.test.uiautomator.UiObject2
+import androidx.test.uiautomator.Until
+import io.github.ifsvivek.nocturne.core.Client
+import io.github.ifsvivek.nocturne.core.Device
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Before
+import org.junit.FixMethodOrder
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.junit.runners.MethodSorters
+import java.io.File
+
+/** The app from outside, on an emulator, against the throwaway server of scripts/android-test-server.sh (run by scripts/android-e2e.sh, which hands over its address and account and clears the app's data first). The tests build on each other in name order. */
+@RunWith(AndroidJUnit4::class)
+@FixMethodOrder(MethodSorters.NAME_ASCENDING)
+class EndToEndTest {
+    private val ins = InstrumentationRegistry.getInstrumentation()
+    private val args = InstrumentationRegistry.getArguments()
+    private val ctx = ins.targetContext
+    private val d = UiDevice.getInstance(ins)
+    private val tv = ctx.getSystemService(UiModeManager::class.java).currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
+    private val url = args.getString("url") ?: ""
+    private val name = args.getString("user") ?: ""
+    private val pass = args.getString("pass") ?: ""
+
+    /** A second device on the same account: it asks the server what the app told it. */
+    private val other: Client by lazy {
+        runBlocking {
+            val c = Client(url, Device("e2e", "e2e", "1"))
+            c.login(name, pass).let { Client(url, c.device, it.token, it.user.id) }
+        }
+    }
+
+    private fun tag(t: String): BySelector = By.res(t)
+    private fun find(s: BySelector, ms: Long = 15_000): UiObject2 = d.wait(Until.findObject(s), ms) ?: run {
+        shot("failure")
+        throw AssertionError("not on screen: $s")
+    }
+
+    private fun shot(n: String) {
+        d.waitForIdle(2_000)
+        val dir = File(ctx.getExternalFilesDir(null), "shots").apply { mkdirs() }
+        d.takeScreenshot(File(dir, "${if (tv) "tv" else "phone"}-$n.png"))
+    }
+
+    private fun keys(vararg codes: Int) = codes.forEach {
+        d.pressKeyCode(it)
+        Thread.sleep(350)
+    }
+
+    private fun millis(t: String) = t.split(':').fold(0) { a, s -> a * 60 + s.toInt() } * 1000L
+
+    /** Shows the controls and reads the position. */
+    private fun position(): Long {
+        for (i in 0..5) {
+            d.findObject(tag("position"))?.let { o -> runCatching { return millis(o.text) } }
+            if (tv) keys(KeyEvent.KEYCODE_DPAD_UP) else d.click(d.displayWidth / 2, d.displayHeight / 4)
+            Thread.sleep(500)
+        }
+        shot("failure")
+        throw AssertionError("no position")
+    }
+
+    private fun movie(name: String) = runBlocking { other.search(name).first { it.name == name } }
+
+    /** Moves the focus until [s] holds it. */
+    private fun walk(s: BySelector, key: Int, most: Int = 12) {
+        repeat(most) {
+            if (d.findObject(s)?.let { it.isFocused || it.hasObject(By.focused(true)) || it.parent?.isFocused == true } == true) return
+            keys(key)
+        }
+        shot("failure")
+        throw AssertionError("focus never reached $s")
+    }
+
+    @Before
+    fun launch() {
+        assumeTrue("needs -e url", url.isNotEmpty())
+        d.pressHome()
+        ctx.startActivity(ctx.packageManager.run { getLaunchIntentForPackage(ctx.packageName) ?: getLeanbackLaunchIntentForPackage(ctx.packageName) }!!.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+        d.wait(Until.hasObject(By.pkg(ctx.packageName)), 10_000)
+        if (!tv) d.setOrientationNatural()
+    }
+
+    @Test
+    fun a_signIn() {
+        find(tag("address")).text = url
+        shot("01-address")
+        find(tag("connect")).click()
+        val code = find(tag("code"))
+        shot("02-sign-in")
+        if (tv) {
+            // Quick Connect: another signed-in device approves the code, nothing is typed on the television.
+            assertTrue(runBlocking { other.quickConnectApprove(code.text) })
+        } else {
+            find(tag("user")).text = name
+            find(tag("pass")).text = "wrong"
+            d.pressBack()
+            find(tag("signin")).click()
+            find(By.textContains("Wrong name"))
+            find(tag("pass")).text = pass
+            find(tag("signin")).click()
+        }
+        find(tag("home"), 25_000)
+        find(tag("title"))
+        Thread.sleep(2_000)
+        shot("03-home")
+    }
+
+    @Test
+    fun b_library() {
+        find(tag("home"))
+        if (tv) {
+            // Up to the hero, left into the rail, down to Libraries.
+            walk(tag("rail-Home"), KeyEvent.KEYCODE_DPAD_LEFT)
+            shot("04-rail")
+            keys(KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_CENTER)
+            find(tag("libraries"))
+            find(By.text("Movies"))
+            Thread.sleep(1_000)
+            shot("05-libraries")
+            keys(KeyEvent.KEYCODE_DPAD_CENTER)
+        } else {
+            find(tag("home")).scroll(Direction.DOWN, 0.8f)
+            Thread.sleep(1_000)
+            shot("04-home-rows")
+            find(By.text("Libraries")).click()
+            find(tag("libraries"))
+            Thread.sleep(1_000)
+            shot("05-libraries")
+            find(By.text("Movies")).parent.click()
+        }
+        find(tag("library"))
+        find(By.text("Ember Tide"))
+        Thread.sleep(1_500)
+        shot("06-library")
+        if (!tv) {
+            find(By.text("Sort: Name")).click()
+            find(By.text("Release date")).click()
+            find(By.text("Sort: Release date"))
+            find(By.text("Harbour Signal"))
+            shot("07-library-sorted")
+        }
+    }
+
+    private fun openMovie(name: String) {
+        if (tv) {
+            // Libraries, first library, then through the grid by name.
+            find(tag("home"))
+            walk(tag("rail-Home"), KeyEvent.KEYCODE_DPAD_LEFT)
+            keys(KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_CENTER)
+            find(tag("libraries"))
+            find(By.text("Movies"))
+            Thread.sleep(700)
+            keys(KeyEvent.KEYCODE_DPAD_CENTER)
+            find(tag("library"))
+            find(By.text("Ember Tide"))
+            Thread.sleep(700)
+            keys(KeyEvent.KEYCODE_DPAD_DOWN)
+            val all = runBlocking { other.views().first { it.collectionType == "movies" }.let { v -> other.library(v.id, "Movie", io.github.ifsvivek.nocturne.core.LibraryQuery(), 0, 100) } }.items.map { it.name }
+            val columns = d.findObjects(By.focusable(true).clickable(true)).map { it.visibleBounds }.filter { it.height() > it.width() }.groupBy { it.top }.values.maxOf { it.size }
+            val at = all.indexOf(name)
+            repeat(at / columns) { keys(KeyEvent.KEYCODE_DPAD_DOWN) }
+            repeat(at % columns) { keys(KeyEvent.KEYCODE_DPAD_RIGHT) }
+            keys(KeyEvent.KEYCODE_DPAD_CENTER)
+        } else {
+            find(By.text("Search")).click()
+            find(tag("query")).text = name
+            find(By.text(name).clazz("android.widget.TextView"))
+            Thread.sleep(700)
+            shot("08-search")
+            find(By.text(name).clazz("android.widget.TextView")).parent.click()
+        }
+        find(tag("detail"))
+        assertEquals(name.uppercase(), find(tag("title")).text)
+    }
+
+    @Test
+    fun c_playAndResume() {
+        val m = movie("Harbour Signal")
+        runBlocking { other.setPlayed(m.id, false) }
+        openMovie("Harbour Signal")
+        Thread.sleep(1_500)
+        shot("09-detail")
+        if (tv) keys(KeyEvent.KEYCODE_DPAD_CENTER) else find(tag("play")).click()
+        find(tag("player"))
+        find(tag("prompt"), 20_000)
+        shot("10-player-intro")
+        val p1 = position()
+        Thread.sleep(5_000)
+        val p2 = position()
+        assertTrue("$p1 to $p2", p2 - p1 in 3_000..12_000)
+
+        // The subtitle file beside the film.
+        if (tv) {
+            keys(KeyEvent.KEYCODE_DPAD_UP)
+            find(tag("playpause"))
+            walk(By.text("Subtitles"), KeyEvent.KEYCODE_DPAD_RIGHT)
+            keys(KeyEvent.KEYCODE_DPAD_CENTER)
+        } else {
+            position()
+            find(By.text("Subtitles")).click()
+        }
+        find(By.textContains("ng")) // "English ..." in the list
+        shot("11-subtitle-panel")
+        if (tv) keys(KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_CENTER) else d.findObjects(By.textContains("ng")).last { it.text.startsWith("Eng") }.click()
+        Thread.sleep(2_500)
+        shot("12-subtitles")
+
+        // Past the intro, then leave: the server has the position, and the page offers to resume.
+        if (tv) {
+            d.wait(Until.gone(tag("position")), 8_000)
+            keys(KeyEvent.KEYCODE_DPAD_CENTER)
+        } else {
+            find(tag("prompt")).click()
+        }
+        Thread.sleep(3_000)
+        assertTrue("skipped to the end of the intro", position() >= 30_000)
+        shot("13-player-controls")
+        d.pressBack()
+        if (d.wait(Until.hasObject(tag("detail")), 2_000) != true) d.pressBack()
+        find(By.textContains("Resume"))
+        val ticks = runBlocking { other.item(m.id) }.userData.positionTicks
+        assertTrue("$ticks", ticks > 300_000_000)
+        shot("14-resume")
+        if (tv) keys(KeyEvent.KEYCODE_DPAD_CENTER) else find(tag("play")).click()
+        find(tag("player"))
+        Thread.sleep(3_000)
+        assertTrue("resumed", position() >= 30_000)
+    }
+
+    @Test
+    fun d_marks() {
+        val m = movie("Ember Tide")
+        runBlocking { other.setPlayed(m.id, false); other.setFavourite(m.id, false) }
+        openMovie("Ember Tide")
+        if (tv) {
+            walk(tag("watched"), KeyEvent.KEYCODE_DPAD_RIGHT)
+            keys(KeyEvent.KEYCODE_DPAD_CENTER)
+        } else {
+            find(tag("watched")).click()
+        }
+        assertNotNull(d.wait(Until.findObject(By.desc("Mark as unwatched")), 8_000))
+        if (tv) {
+            walk(tag("favourite"), KeyEvent.KEYCODE_DPAD_RIGHT)
+            keys(KeyEvent.KEYCODE_DPAD_CENTER)
+        } else {
+            find(tag("favourite")).click()
+        }
+        assertNotNull(d.wait(Until.findObject(By.desc("Remove from favourites")), 8_000))
+        val u = runBlocking { other.item(m.id) }.userData
+        assertTrue(u.played && u.favourite)
+        shot("15-marked")
+    }
+
+    @Test
+    fun e_unsupportedFormat() {
+        openMovie("Unplayable Reel")
+        if (tv) keys(KeyEvent.KEYCODE_DPAD_CENTER) else find(tag("play")).click()
+        find(By.text("This format is not supported on this device"))
+        shot("16-unsupported")
+        d.pressBack()
+        find(tag("detail"))
+    }
+
+    @Test
+    fun f_showAndNextEpisode() {
+        assumeTrue(!tv)
+        val show = runBlocking { other.search("The Ashen Coast").first { it.type == "Series" } }
+        runBlocking { other.setPlayed(show.id, false) }
+        openMovie("The Ashen Coast")
+        find(By.text("Play S1 E1"))
+        Thread.sleep(1_000)
+        shot("17-show")
+        find(tag("detail")).scroll(Direction.DOWN, 0.7f)
+        Thread.sleep(1_000)
+        shot("18-episodes")
+        find(tag("detail")).scroll(Direction.UP, 1f)
+        find(By.text("Play S1 E1")).click()
+        find(tag("player"))
+        // The clips are some ten seconds long: the prompt comes for the last quarter, then the next one starts by itself.
+        find(By.textStartsWith("Next episode in"), 20_000)
+        shot("19-next-episode")
+        val eps = runBlocking { other.episodes(show.id) }
+        Thread.sleep(9_000)
+        position()
+        assertTrue(d.hasObject(By.textContains(eps[1].name)) || d.hasObject(By.textContains(eps[2].name)))
+        d.pressBack()
+        find(tag("detail"))
+        Thread.sleep(1_000)
+        assertTrue(runBlocking { other.item(eps[0].id) }.userData.played)
+    }
+
+    @Test
+    fun g_playlist() {
+        assumeTrue(!tv)
+        openMovie("Quiet Orbit")
+        find(By.desc("Add to playlist")).click()
+        find(By.text("New playlist"))
+        d.findObject(By.clazz("android.widget.EditText")).text = "Late nights"
+        shot("20-playlist-panel")
+        find(By.text("Create")).click()
+        find(By.text("Added to Late nights"))
+        val p = runBlocking { other.playlists() }.first { it.name == "Late nights" }
+        assertEquals(listOf("Quiet Orbit"), runBlocking { other.playlistItems(p.id) }.map { it.name })
+        find(By.text("Libraries")).click()
+        find(By.text("Late nights")).parent.click()
+        find(By.text("Remove")).click()
+        find(By.text("This list is empty."))
+        assertTrue(runBlocking { other.playlistItems(p.id) }.isEmpty())
+    }
+
+    @Test
+    fun h_lightModeAndAccent() {
+        find(tag("home"))
+        if (tv) {
+            walk(tag("rail-Home"), KeyEvent.KEYCODE_DPAD_LEFT)
+            keys(KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_CENTER)
+            find(tag("settings"))
+            Thread.sleep(700)
+            shot("21-settings")
+            walk(tag("mode-light"), KeyEvent.KEYCODE_DPAD_RIGHT)
+            keys(KeyEvent.KEYCODE_DPAD_CENTER)
+        } else {
+            find(By.text("Settings")).click()
+            find(tag("settings"))
+            shot("21-settings")
+            find(tag("mode-light")).click()
+        }
+        Thread.sleep(1_000)
+        shot("22-light-settings")
+        d.pressBack()
+        find(tag("home"))
+        Thread.sleep(1_500)
+        shot("23-light-home")
+        if (!tv) {
+            find(tag("home")).scroll(Direction.DOWN, 0.8f)
+            Thread.sleep(1_000)
+            shot("24-light-rows")
+        }
+        openMovie("Quiet Orbit")
+        Thread.sleep(1_500)
+        shot("25-light-detail")
+        if (!tv) {
+            find(tag("detail")).scroll(Direction.DOWN, 0.9f)
+            Thread.sleep(1_000)
+            shot("26-light-detail-rows")
+        }
+    }
+}
