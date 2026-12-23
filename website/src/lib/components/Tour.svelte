@@ -1,7 +1,7 @@
 <script>
   import Shot from "./Shot.svelte";
   import Next from "./Next.svelte";
-  import { APP_DIRECT, DIRECT, shipped, serverShipped } from "#lib/site.js";
+  import { APP_DIRECT, DIRECT, V2, shipped, serverShipped } from "#lib/site.js";
   // 0.5.2 copy is not marked ahead of time: it shows only once VERSION reaches 0.5.2 and replaces the 0.5 copy it outdates.
   const v052 = shipped("0.5.2");
   // 0.6.0 copy (player choice, Calendar, Requests, links) is gated the same way and text only until its captures exist.
@@ -32,11 +32,11 @@
     APP_DIRECT ? "The original file, always: no transcode, no quality menu" : "Quality choice with transcode fallback",
     "Mini player, stats overlay, MPRIS media keys",
     ["Local files play through the same player, with their own resume points", "0.3.0"],
-    ["Watch together (SyncPlay) on a Jellyfin server", "0.3.0"],
+    [V2 ? "Watch together (SyncPlay) on a Jellyfin server or a NOCTURNE server" : "Watch together (SyncPlay) on a Jellyfin server", "0.3.0"],
     ["A second subtitle track at once, and audio and subtitle languages remembered per show on this computer", "0.4.0"],
     ["HDR video: play it in the window in SDR, or in an HDR pop-out window. Real HDR output depends on your display and mpv 0.42 or newer", "0.4.0"],
     ["Find subtitles online for local files: OpenSubtitles, with your own key", "0.4.0"],
-    ["Playback reports tell the server whether it is direct play or a transcode", "0.4.0"],
+    [V2 ? "Playback reports tell the server it is a direct play" : "Playback reports tell the server whether it is direct play or a transcode", "0.4.0"],
     ...(v060 ? ["Choose where video plays: in the window (the default), in VLC or in an mpv window, each offered only when installed. VLC is controlled over a local, password-protected interface, so your place, progress sync, Trakt and Stop still work; use VLC's own subtitle and audio menus there"] : []),
   ];
   const couch = [
@@ -54,7 +54,9 @@
   ];
   // Server UI: [title, text].
   const layout = [
-    ...(v052 ? [
+    ...(V2 ? [
+    ["Home sections of a server", "A server's own home sections (Settings, Sources) still work, in NOCTURNE's look. Its style sheets and layout mode are not drawn since version 2."],
+    ] : v052 ? [
     ["One server's UI over another", "Each source, All and your local folders can use NOCTURNE's layout, their own server's or another server's: its home sections, filled with what you are browsing. Only in this app: nothing is written to either server."],
     ] : [
     ["Server UI", "Optional per server, off for new ones. With that server alone in the source filter, Home follows the server's own layout: its home sections in its order and its libraries in your order. Its sign-in page shows the server's login disclaimer."],
@@ -156,7 +158,7 @@
     <p class="subtitle">Home picks up where you left off with Continue Watching and Next Up, from every source at once. Libraries page through with sort, filters and an A-Z rail.</p>
     <div class="stagger wrap mt-[clamp(56px,7vw,96px)] grid gap-x-8 gap-y-12 md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] md:items-end">
       <figure class="m-0"><Shot name="app-movies" sizes={left} /><figcaption class="mt-4 text-sm text-ink-2">One catalog of films from local folders and servers: posters, thumbs or lists, sorted and filtered.</figcaption></figure>
-      <figure class="m-0"><Shot name="app-search" sizes={right} /><figcaption class="mt-4 text-sm text-ink-2"><kbd>Ctrl</kbd> <kbd>K</kbd> or <kbd>/</kbd> searches every source from any screen, with chips for shows, episodes and people.</figcaption></figure>
+      <figure class="m-0"><Shot name="app-search" sizes={right} /><figcaption class="mt-4 text-sm text-ink-2"><kbd>Ctrl</kbd> <kbd>K</kbd> or <kbd>/</kbd> searches every source from any screen, with chips for {V2 ? "type, genre and decade" : "shows, episodes and people"}.</figcaption></figure>
     </div>
   </section>
 

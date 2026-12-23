@@ -7,6 +7,8 @@ export const RELEASED = env !== undefined ? env === "true" : cfg.RELEASED === tr
 // VERSION is the desktop app's. The server is released apart from app 0.7.6 on, with its own SERVER_VERSION (the same as VERSION before that).
 export const VERSION = String(process.env.NOCTURNE_VERSION ?? cfg.VERSION ?? "0.1.0");
 export const SERVER_VERSION = String(process.env.NOCTURNE_SERVER_VERSION ?? cfg.SERVER_VERSION ?? VERSION);
+// The Android app has its own release (tag android-vX.Y.Z). Empty until it is published: the copy says "Coming soon" and no link or file name appears.
+export const ANDROID_VERSION = String(process.env.NOCTURNE_ANDROID_VERSION ?? cfg.ANDROID_VERSION ?? "");
 // Copy for features that ship in a later version carries a "Coming in X" mark until VERSION reaches it, so the site
 // can describe the next release without claiming it is the one you download. No extra config: bumping VERSION at
 // release retires every mark for that version.
@@ -47,6 +49,13 @@ export const REPO = "https://github.com/ifsvivek/nocturne";
 // "Latest" on GitHub is whichever of the app and server releases came last, so link the app's own release.
 export const RELEASES = SEPARATE ? `${REPO}/releases/tag/${APP_TAG}` : `${REPO}/releases/latest`;
 export const SERVER_RELEASE = `${REPO}/releases/tag/${SERVER_TAG}`;
+// Android downloads show only for a released site that names an Android version.
+export const ANDROID = RELEASED && ANDROID_VERSION !== "";
+export const ANDROID_RELEASE = `${REPO}/releases/tag/android-v${ANDROID_VERSION}`;
+export const androidApk = (abi) => `nocturne-android-${ANDROID_VERSION}-${abi}.apk`;
+export const androidAsset = (file) => `${REPO}/releases/download/android-v${ANDROID_VERSION}/${file}`;
+// 2.0 copy (app 2.0.0 and server 1.0.0, with the Android app that came the same day) shows only once both are the version you can download.
+export const V2 = shipped("2.0.0") && serverShipped("1.0.0");
 
 // Width/height from the WebP header (VP8, VP8L, VP8X) so every <img> reserves its space.
 function webpSize(b) {
@@ -76,7 +85,7 @@ const ALT = {
   "app-discover": "Requests, Discover: search, filters for All, Movies and Shows, Trending, Popular and Upcoming, genre buttons and a grid of poster cards",
   "app-server-library": "The app's server pages, Library: the titles a NOCTURNE server follows, each with a Search now button, a release list and a monitored switch",
   "app-server-queue": "The app's server pages, Downloads: transfers in progress with their progress and speed",
-  "app-appearance": "Settings, Appearance: Mode, Accent colour with seven accents, the Glass effect switch, grid density and reduce motion",
+  "app-appearance": "Settings, Appearance: Mode, Accent colour with its eight colours, the Glass effect switch, grid density and reduce motion",
   "app-general": "Settings, Sources: the Server changes group with the switch Allow NOCTURNE to change data on the server, off by default",
   "app-mystuff": "The My stuff menu in the header: Collections, Playlists, Favourites, Calendar and the smart collections",
   "dash-home": "The server dashboard: a hero for a recently added title and shelves of recently added titles and missing ones",
@@ -90,6 +99,9 @@ const ALT = {
   "dash-users": "The dashboard's Users: seven people with their roles, access, devices and last sign-in",
   "dash-roles": "The dashboard's Roles: Owner, Administrator, Library manager, Member, Restricted / Kids and Guest with their permission counts",
   "dash-settings": "The dashboard's Settings: the server's modules with Running and Off states and switches",
+  "android-home": "NOCTURNE on a phone: a hero for a film with Play and More info, then rows of posters for Movies and Shows and a bottom bar with Home, Search, Libraries and Settings",
+  "android-show": "A show page on a phone: backdrop, title, Play S1 E1, watched and favourite buttons, the plot, season chips and the first episodes with their thumbnails",
+  "android-tv": "NOCTURNE on Android TV: a rail of icons at the left and the Movies library as a poster grid with sort and filter chips, the focus ring on the first chip",
   "dash-palette": "The dashboard's command palette over Home: a search for pages and titles with matching films",
 };
 // Image props for one screenshot: src (largest), srcset, intrinsic size and alt, so layout never shifts.

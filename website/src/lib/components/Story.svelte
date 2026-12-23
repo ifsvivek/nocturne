@@ -1,6 +1,7 @@
 <script>
-  import { RELEASED, DIRECT, FILMS, SERVER_VERSION, shipped, serverShipped } from "#lib/site.js";
+  import { RELEASED, DIRECT, FILMS, SERVER_VERSION, V2, shipped, serverShipped } from "#lib/site.js";
   import Next from "./Next.svelte";
+  import AndroidGet from "./AndroidGet.svelte";
   // Each part shows once the version it describes is out (see lib/site.js); nothing here runs ahead of the download.
   const v070 = shipped("0.7.0");
   const v075 = shipped("0.7.5");
@@ -105,6 +106,17 @@
       <header class="reveal intro left"><p class="kicker">Requests and downloads</p><h2 id="requests-h" class="display-2">Ask for it. Then forget about it.</h2>
         <p class="lede">Anyone at home can ask for a film or a show. You approve it, or let the server approve it for them, and it turns up in the library when it is there.</p>
         <p class="lede mt-5">Downloads are off by default. NOCTURNE ships no indexers and no trackers: it searches only the ones you bring, and with downloads off it contacts nobody.</p></header>
+    </div>
+  </section>
+{/if}
+
+{#if V2}
+  <section id="android" class="section rule" aria-labelledby="android-h">
+    <div class="wrap">
+      <header class="reveal intro"><p class="kicker">Android</p><h2 id="android-h" class="display-2">In your pocket, and on the big screen.</h2>
+        <p class="lede">One small app for phones, tablets and Android TV. It plays the file as it is, signs in with a password or Quick Connect, and keeps your place. About 2.5 MB, no Google Play services, no analytics. A first release, tried on emulators so far.</p></header>
+      <div class="reveal mt-10 flex justify-center"><AndroidGet /></div>
+      <p class="reveal more"><a href="/features#android">What the Android app does</a></p>
     </div>
   </section>
 {/if}

@@ -1,7 +1,8 @@
 <script>
-  import { RELEASED, SITE, REPO, RELEASES, VERSION, SERVER_VERSION, SEPARATE, APP_TAG, SERVER_RELEASE, SPLIT, DEB_SERVER, RPM_SERVER, serverAsset } from "#lib/site.js";
+  import { RELEASED, SITE, REPO, RELEASES, VERSION, SERVER_VERSION, SEPARATE, APP_TAG, SERVER_RELEASE, SPLIT, DEB_SERVER, RPM_SERVER, serverAsset, V2 } from "#lib/site.js";
   import Next from "./Next.svelte";
-  const ways = [["arch", "Arch"], ["deb", "Debian, Ubuntu, Fedora"], ...(SPLIT ? [["server", "Server only"]] : []), ["tar", "Tarball"], ["source", "Source"]];
+  import AndroidGet from "./AndroidGet.svelte";
+  const ways = [["arch", "Arch"], ["deb", "Debian, Ubuntu, Fedora"], ...(SPLIT ? [["server", "Server only"]] : []), ...(V2 ? [["android", "Android"]] : []), ["tar", "Tarball"], ["source", "Source"]];
   const docs = [["Features", "FEATURES"], ["Architecture", "ARCHITECTURE"], ["Writes", "WRITES"], ["Packaging", "PACKAGING"], ["QA report", "QA_REPORT"], ["Roadmap", "ROADMAP"]];
 </script>
 
@@ -60,6 +61,13 @@ sudo dnf install nocturne</code></pre>{/if}
           {#if RELEASED}<pre class="code"><code>sudo pacman -Syu nocturne-server   # or apt / dnf install nocturne-server
 nocturne-server install</code></pre>{/if}
           {#if RELEASED && SEPARATE}<p class="m-0 mt-4 text-sm text-ink-2">The server is released apart from the app, with its own version and <a href={SERVER_RELEASE} rel="noopener">release notes</a>. Any app version works with any server version that speaks its API; the app says when one of them needs an update.</p>{/if}
+      </div>
+      {/if}
+      {#if V2}
+      <div class="panel" id="p-android">
+        <h3 class="panel-h">Android</h3>
+        <p class="m-0 mt-3 mb-5 text-ink-2">One APK for phones, tablets and Android TV (Android 8.0 and later), for your NOCTURNE server. It is a first release. Checksums, adb and the server setting are on the <a href="/features#android">Features page</a>.</p>
+        <AndroidGet table />
       </div>
       {/if}
       <div class="panel" id="p-tar">

@@ -12,10 +12,11 @@ import { gzipSync } from "node:zlib";
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const ALLOWED = new Set(["nocturne.ifsvivek.in", "jellyfin.org", "www.gpui.rs", "iced.rs", "www.themoviedb.org", "www.tvmaze.com", "mirrors.rpmfusion.org", "github.com", "mpv.io", "www.rust-lang.org", "www.w3.org", "www.sitemaps.org"]);
 
-function build(released, version, server) {
+// android: the Android version of the build, pinned here ("" = not published) so no test depends on site.config.json.
+function build(released, version, server, android = "") {
   const out = join(mkdtempSync(join(tmpdir(), "nocturne-site-")), "site");
   const r = spawnSync(process.execPath, [join(ROOT, "node_modules/vite/bin/vite.js"), "build"], {
-    cwd: ROOT, encoding: "utf8", env: { ...process.env, SITE_OUT: out, NOCTURNE_RELEASED: String(released), ...(version ? { NOCTURNE_VERSION: version } : {}), ...(server ?? version ? { NOCTURNE_SERVER_VERSION: server ?? version } : {}) },
+    cwd: ROOT, encoding: "utf8", env: { ...process.env, SITE_OUT: out, NOCTURNE_RELEASED: String(released), NOCTURNE_ANDROID_VERSION: android, ...(version ? { NOCTURNE_VERSION: version } : {}), ...(server ?? version ? { NOCTURNE_SERVER_VERSION: server ?? version } : {}) },
   });
   assert.equal(r.status, 0, r.stdout + r.stderr);
   return out;
@@ -26,16 +27,17 @@ const read = (dir, f) => f === "index.html" ? raw(dir, f) + raw(dir, "features.h
 const raw = (dir, f) => readFileSync(join(dir, f), "utf8");
 // Site files only: repo/ holds the generated, signed package repositories (checksums, upstream XML namespaces), not site copy.
 const own = (d) => files(d).filter((f) => !f.startsWith(join(d, "repo/")));
-let off, on, prev, v03, v04, v051, v052, v060, v070, v075, v076;
+let off, on, prev, v03, v04, v051, v052, v060, v070, v075, v076, droid, droidOff;
 // prev: the same site while VERSION was 0.2.0, when every new-in-0.3 claim must carry its "Coming in 0.3" mark.
 // v03 / v04: the page just before and just after 0.4.0 ships, for the 0.4 marks.
-before(() => { off = build(false); on = build(true); prev = build(true, "0.2.0"); v03 = build(true, "0.3.0"); v04 = build(true, "0.4.0"); v051 = build(true, "0.5.1"); v052 = build(true, "0.5.2"); v060 = build(true, "0.6.0"); v070 = build(true, "0.7.0"); v075 = build(true, "0.7.5"); v076 = build(true, "0.7.6", "0.8.0"); });
+before(() => { off = build(false); on = build(true); prev = build(true, "0.2.0"); v03 = build(true, "0.3.0"); v04 = build(true, "0.4.0"); v051 = build(true, "0.5.1"); v052 = build(true, "0.5.2"); v060 = build(true, "0.6.0"); v070 = build(true, "0.7.0"); v075 = build(true, "0.7.5"); v076 = build(true, "0.7.6", "0.8.0"); droid = build(true, undefined, undefined, "0.2.0"); droidOff = build(false, undefined, undefined, "0.2.0"); });
 
 test("RELEASED=false: no repo or release links, coming soon", () => {
-  for (const f of ["index.html", "features.html", "privacy.html", "404.html", "repo.html"]) {
-    const h = read(off, f);
+  for (const d of [off, droidOff]) for (const f of ["index.html", "features.html", "privacy.html", "404.html", "repo.html"]) {
+    const h = read(d, f);
     assert.doesNotMatch(h, /github\.com\/ifsvivek/i, f);
     assert.doesNotMatch(h, /releases/i, f);
+    assert.doesNotMatch(h, /android-v|\.apk|nocturne-android-/, `${f}: no Android download before release`);
   }
   assert.match(read(off, "index.html"), /Coming soon/);
   // Full product content shows while unreleased; only links and download buttons are gated.
@@ -229,8 +231,48 @@ test("server 0.8.0 copy (standalone media server, users and roles) appears only 
   assert.ok(!/Coming in/.test(read(v076, "index.html")));
 });
 
+test("2.0 copy (app 2.0.0 with server 1.0.0, and the Android scene) appears only from there, without a mark", () => {
+  const text = (d, f) => read(d, f).replace(/&#39;/g, "'").replace(/&amp;/g, "&");
+  const NEW = ["At a glance", "Which part does what.", "Scene 17", "The app, version 2", "Scene 18", "The server, version 1", "Scene 19", "One built-in look", "My stuff", "Search with chips",
+    "Prowlarr import", "Season packs", "Tag blocking and parental limits", "173 of the 184", "152,000 files", "24-thread build server", "What it will not do.", "Hardware transcoding",
+    "Does it replace Jellyfin?", "Do the official Jellyfin apps work?", "Why direct play only?", "Is it free?", "Is there an Android app?", "Gateway & remote", "Home network (HTTP)",
+    "About 2.5 MB per APK", "no Google Play services", "first release", "not yet on many real devices", "Requests and watch together (SyncPlay) in the app"];
+  for (const s of NEW) {
+    assert.ok(text(on, "index.html").includes(s), `2.0: ${s}`);
+    assert.ok(!text(v076, "index.html").includes(s), `0.7.6 must not show: ${s}`);
+  }
+  assert.ok(!/Coming in/.test(read(on, "index.html")));
+  // The features page keeps its heading order: one h1, scenes are h2, cards h3.
+  assert.equal((read(on, "features.html").match(/<h1\b/g) || []).length, 1);
+  assert.ok(!/<h3[^>]*>[^<]*<\/h3>\s*<h2/.test(read(on, "features.html")));
+  for (const id of ["glance", "app2", "server1", "android", "not-included"]) assert.ok(read(on, "features.html").includes(`<section id="${id}"`), id);
+  assert.ok(!read(v076, "features.html").includes('id="android"') && !read(v076, "home.html").includes('id="android"'));
+  assert.ok(read(on, "home.html").includes('<section id="android"'));
+  for (const k of ["Transcoding", "Live TV and DVR", "Plugins", "DLNA"]) assert.ok(read(on, "features.html").includes(`<strong class="text-ink">${k}.</strong>`), k);
+});
+
+test("Android downloads follow ANDROID_VERSION: Coming soon and no link while it is empty, files and checksums once it is set", () => {
+  // The build pins "" (no Android release yet), so this holds whatever site.config.json says.
+  for (const f of ["home.html", "features.html", "repo.html"]) assert.doesNotMatch(read(on, f), /android-v|\.apk|nocturne-android-|Download for Android/, f);
+  assert.match(read(on, "home.html"), /<span class="soon[^"]*">Coming soon<\/span>/);
+  assert.match(read(on, "features.html"), /<span class="soon[^"]*">Coming soon<\/span>/);
+  assert.doesNotMatch(read(on, "features.html"), /sha256sum -c/);
+  const rel = "https://github.com/ifsvivek/nocturne/releases";
+  for (const f of ["home.html", "features.html"]) {
+    const h = read(droid, f);
+    assert.ok(h.includes(`href="${rel}/tag/android-v0.2.0"`) && h.includes("Download for Android"), `${f}: release page`);
+  }
+  const h = read(droid, "features.html").replace(/&#39;/g, "'").replace(/&amp;/g, "&");
+  for (const abi of ["universal", "arm64-v8a", "armeabi-v7a", "x86_64", "x86"]) assert.ok(h.includes(`href="${rel}/download/android-v0.2.0/nocturne-android-0.2.0-${abi}.apk"`), abi);
+  for (const x of [`href="${rel}/download/android-v0.2.0/SHA256SUMS"`, "sha256sum -c SHA256SUMS --ignore-missing", "adb install", "Install unknown apps", "Gateway & remote", "Home network (HTTP)"]) assert.ok(h.includes(x), x);
+  assert.doesNotMatch(read(droid, "features.html"), /Coming soon<\/span>/, "no Coming soon once the Android version is set");
+  assert.ok(read(droid, "repo.html") && read(droid, "index.html").includes('id="p-android"'), "Install offers an Android tab");
+  // The home page stays drawings only.
+  assert.doesNotMatch(read(droid, "home.html"), /\.webp/);
+});
+
 test("content hygiene: no em dashes, no GPU model or compositor advice, every img has alt and size", () => {
-  for (const d of [off, on, prev, v04, v052, v060, v070, v075, v076]) for (const f of files(d).filter((f) => f.endsWith(".html"))) {
+  for (const d of [off, on, prev, v04, v052, v060, v070, v075, v076, droid]) for (const f of files(d).filter((f) => f.endsWith(".html"))) {
     const h = readFileSync(f, "utf8");
     assert.doesNotMatch(h, /\u2014|\u2013/, f);
     assert.doesNotMatch(h, /nvidia|nvdec|hyprland|geforce|radeon|\bRTX\b/i, f);
@@ -246,7 +288,7 @@ test("required copy, only the look and copy scripts, no inline style", () => {
   const h = read(off, "index.html");
   for (const s of ["YOUR MEDIA. YOUR NIGHT.", "not affiliated with or endorsed by Jellyfin", "GPL-3.0-or-later", "Copyright (C) 2026 ifsvivek", 'rel="canonical" href="https://nocturne.ifsvivek.in/"', "og:image", "og.jpg", "twitter:card"])
     assert.ok(h.includes(s), s);
-  for (const d of [off, on, prev, v04, v052, v060, v070, v075, v076]) for (const f of files(d).filter((f) => f.endsWith(".html"))) {
+  for (const d of [off, on, prev, v04, v052, v060, v070, v075, v076, droid]) for (const f of files(d).filter((f) => f.endsWith(".html"))) {
     const t = readFileSync(f, "utf8");
     assert.deepEqual(t.match(/<script\b[^>]*>[^<]*/gi), ['<script src="/look.js">', '<script src="/copy.js" defer>'], f);
     assert.doesNotMatch(t, /<style\b|\sstyle=/i, f);
@@ -260,7 +302,7 @@ test("required copy, only the look and copy scripts, no inline style", () => {
 });
 
 test("no external origins except upstream credit links", () => {
-  for (const d of [off, on, prev, v04, v052, v060, v070, v075, v076]) for (const f of own(d).filter((f) => /\.(html|css|svg|xml|txt)$/.test(f))) {
+  for (const d of [off, on, prev, v04, v052, v060, v070, v075, v076, droid]) for (const f of own(d).filter((f) => /\.(html|css|svg|xml|txt)$/.test(f))) {
     for (const m of readFileSync(f, "utf8").replace(/\/\*![\s\S]*?\*\//g, "").matchAll(/https?:\/\/([^\s"'<>)\\/]+)/g)) assert.ok(ALLOWED.has(m[1]), `${f}: ${m[1]}`);
   }
 });
@@ -325,7 +367,7 @@ test("images: every srcset file exists, 800 and 1600 px variants, sizes everywhe
   // Screenshots are served at 800 and 1600 px wide (static/screens, scripts/capture/publish.sh); the opening is the one fetchpriority=high image.
   assert.equal(imgs.filter((i) => /fetchpriority="high"/.test(i)).length, 1);
   assert.equal(imgs.filter((i) => /loading="lazy"/.test(i)).length, imgs.length - 1);
-  for (const f of ["app-home", "app-movies", "app-detail", "app-player", "app-appearance", "dash-home", "dash-queue", "dash-users"]) assert.ok(imgs.some((i) => new RegExp(`${f}-\\d+\\.`).test(i)), f);
+  for (const f of ["app-home", "app-movies", "app-detail", "app-player", "app-appearance", "dash-home", "dash-queue", "dash-users", "android-home", "android-show", "android-tv"]) assert.ok(imgs.some((i) => new RegExp(`${f}-\\d+\\.`).test(i)), f);
 });
 
 test("themes gallery of app 0.7.8 and older: the index is valid and every file is served and matches its checksum", () => {

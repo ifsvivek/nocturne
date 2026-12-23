@@ -189,7 +189,7 @@
 
 .ledger { margin-top: clamp(48px, 6vw, 80px); display: grid; gap: 20px; }
 @media (min-width: 768px) { .ledger { grid-template-columns: 1fr 1fr; } }
-.ledger > div { padding: clamp(24px, 3vw, 44px); border-radius: 28px; background: var(--surface); box-shadow: 0 0 0 1px var(--hairline); }
+.ledger > div { min-width: 0; padding: clamp(24px, 3vw, 44px); border-radius: 28px; background: var(--surface); box-shadow: 0 0 0 1px var(--hairline); }
 .ledger .wont { background: none; }
 .ledger ul { list-style: none; margin: 20px 0 0; padding: 0; }
 .ledger li { padding: 13px 0; border-top: 1px solid var(--hairline); }
@@ -216,7 +216,7 @@
 .picker input:focus-visible + span { outline: 2px solid var(--ring); outline-offset: 3px; }
 .panel { display: none; margin-top: 20px; padding: clamp(22px, 3vw, 40px); border-radius: 28px; background: var(--surface); box-shadow: 0 0 0 1px var(--hairline); min-width: 0; }
 .panel .code { background: var(--frame); }
-.picker:has([value="arch"]:checked) #p-arch, .picker:has([value="deb"]:checked) #p-deb, .picker:has([value="server"]:checked) #p-server, .picker:has([value="tar"]:checked) #p-tar, .picker:has([value="source"]:checked) #p-source { display: block; }
+.picker:has([value="arch"]:checked) #p-arch, .picker:has([value="deb"]:checked) #p-deb, .picker:has([value="server"]:checked) #p-server, .picker:has([value="android"]:checked) #p-android, .picker:has([value="tar"]:checked) #p-tar, .picker:has([value="source"]:checked) #p-source { display: block; }
 
 .faq { display: grid; gap: 48px clamp(40px, 6vw, 96px); }
 @media (min-width: 1024px) { .faq { grid-template-columns: 4fr 7fr; } .faq h2 { position: sticky; top: 110px; align-self: start; } }
