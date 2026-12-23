@@ -3,3 +3,5 @@
 -dontwarn org.bouncycastle.**
 -dontwarn org.conscrypt.**
 -dontwarn org.openjsse.**
+# Annotation-only classes that androidx.test (the releaseTest instrumented build) names and ships no jar for.
+-dontwarn com.google.errorprone.annotations.**

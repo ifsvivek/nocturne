@@ -2,7 +2,18 @@
 
 ## [Unreleased]
 
-First version (0.1.0), not published yet.
+Not published yet.
+
+## [0.2.0]
+
+- Release build: R8 full mode with obfuscation (the mapping file is kept for crash traces), shrunk resources, English-only resources and no library licence or Kotlin metadata files: the universal APK is 16 percent smaller (3.10 to 2.60 MB).
+- One APK per ABI (armeabi-v7a, arm64-v8a, x86, x86_64) next to a universal one, with their own version codes (20 to 24). Signing is done outside the build with `scripts/android-sign.sh`.
+- Cleartext HTTP goes through an explicit network security config, system certificates only.
+- A `releaseTest` build type runs the end-to-end test against the minified code.
+
+## [0.1.0]
+
+First version, not published.
 
 - One app for phones, tablets and Android TV, with its own layout and D-pad focus on a television.
 - Add a NOCTURNE server by address (scheme and port are found by trying) or from the list of servers that announce themselves on the network. Sign in with a password or with Quick Connect; several servers and accounts, one in use at a time. Tokens are encrypted with a key of the Android Keystore.

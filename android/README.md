@@ -8,4 +8,4 @@ The Android app for phones, tablets and Android TV: one APK, written in Kotlin w
 | `app/` | The app: screens, player, settings |
 | `scripts/` | Generators for the brand tokens, the icons and the font |
 
-Build with `./gradlew :app:assembleDebug` (JDK 21, Android SDK 35). How it works, how it is tested and what is still missing: [docs/ANDROID.md](../docs/ANDROID.md).
+Build with `./gradlew :app:assembleDebug` (JDK 21, Android SDK 35); the release build and its signing are described in [docs/ANDROID.md](../docs/ANDROID.md). How it works, how it is tested and what is still missing: [docs/ANDROID.md](../docs/ANDROID.md).

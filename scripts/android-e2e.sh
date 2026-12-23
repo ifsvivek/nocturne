@@ -11,9 +11,16 @@ source "$here/android-env.sh"
 # shellcheck source=/dev/null
 source "$NA/run/server.env"
 export ANDROID_SERIAL=emulator-5584
-apk="$NOCTURNE_ANDROID_BUILD/app/outputs/apk" app=io.github.ifsvivek.nocturne.debug
-adb install -r -g "$apk/debug/app-debug.apk" </dev/null >/dev/null
-adb install -r -g "$apk/androidTest/debug/app-debug-androidTest.apk" </dev/null >/dev/null
+apk="$NOCTURNE_ANDROID_BUILD/app/outputs/apk"
+# NOCTURNE_E2E_VARIANT=releaseTest runs the same flows against the minified release code (-Pnocturne.testBuildType=releaseTest :app:assembleReleaseTest :app:assembleReleaseTestAndroidTest); the APK of the emulator's ABI is used.
+if [ "${NOCTURNE_E2E_VARIANT:-debug}" = releaseTest ]; then
+  app=io.github.ifsvivek.nocturne.releasetest
+  main="$apk/releaseTest/app-$(adb shell getprop ro.product.cpu.abi </dev/null | tr -d '\r')-releaseTest.apk" tests="$apk/androidTest/releaseTest/app-releaseTest-androidTest.apk"
+else
+  app=io.github.ifsvivek.nocturne.debug main="$apk/debug/app-debug.apk" tests="$apk/androidTest/debug/app-debug-androidTest.apk"
+fi
+adb install -r -g "$main" </dev/null >/dev/null
+adb install -r -g "$tests" </dev/null >/dev/null
 adb shell pm clear $app </dev/null >/dev/null
 adb shell cmd uimode night yes </dev/null >/dev/null
 adb logcat -c </dev/null
