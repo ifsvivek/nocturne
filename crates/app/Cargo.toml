@@ -48,7 +48,7 @@ qrcode = { version = "0.15", default-features = false }
 libc = "0.2"
 # The desktop's light or dark preference (settings portal); the core crate's MPRIS already brings it.
 [target.'cfg(target_os = "linux")'.dependencies]
-zbus = "5.19"
+zbus = "6.8"
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_System_Console", "Win32_Security", "Win32_System_Pipes", "Win32_Storage_FileSystem", "Win32_System_IO"] }
 
